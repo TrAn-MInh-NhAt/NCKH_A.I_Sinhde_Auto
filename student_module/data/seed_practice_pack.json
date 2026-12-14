@@ -1,0 +1,4716 @@
+[
+  {
+    "public": {
+      "content_uid": "Q_8b92bfcb5dc0",
+      "item_id": "SEED_MCQ_B16_01",
+      "blueprint_id": "SEED_B16_MCQ_01",
+      "bai_hoc": "Bài 16",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong môi trường lập trình Python, khi cần viết một chương trình nhiều dòng lệnh và lưu lại thành tệp có đuôi .py để chạy nhiều lần, học sinh nên sử dụng chế độ nào?",
+      "choices": {
+        "A": "Chế độ gõ lệnh trực tiếp ngay sau dấu nhắc >>>",
+        "B": "Chế độ soạn thảo (Script/Editor mode)",
+        "C": "Chế độ trình duyệt web ngoại tuyến",
+        "D": "Chế độ chỉ đọc không lưu tệp"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Ngôn ngữ lập trình bậc cao",
+        "Chế độ gõ lệnh trực tiếp và chế độ soạn thảo",
+        "Lệnh print()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_8b92bfcb5dc0",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Chế độ soạn thảo cho phép viết nhiều câu lệnh, lưu thành tệp .py và chạy lại toàn bộ chương trình; chế độ trực tiếp >>> chỉ thích hợp thử nhanh từng lệnh đơn lẻ.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 16, trang 90"
+    },
+    "param_fingerprint": "8f033517ab8f20cf",
+    "norm_stem": "trong môi trường lập trình python, khi cần viết một chương trình nhiều dòng lệnh và lưu lại thành tệp có đuôi .py để chạy nhiều lần, học sinh nên sử dụng chế độ nào",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_4057ceea9f63",
+      "item_id": "SEED_MCQ_B17_01",
+      "blueprint_id": "SEED_B17_MCQ_01",
+      "bai_hoc": "Bài 17",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong Python, tên biến nào sau đây là hợp lệ theo quy tắc đặt tên định danh?",
+      "choices": {
+        "A": "2_diem_tin",
+        "B": "for",
+        "C": "diem_tb_hk1",
+        "D": "tong-so"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biến",
+        "Lệnh gán",
+        "Từ khoá"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_4057ceea9f63",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Tên biến chỉ gồm chữ cái, chữ số và dấu gạch dưới (_), không bắt đầu bằng chữ số và không trùng từ khóa. Do đó 'diem_tb_hk1' hợp lệ; '2_diem_tin' bắt đầu bằng số, 'for' là từ khóa, 'tong-so' chứa dấu trừ.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 17, trang 96"
+    },
+    "param_fingerprint": "0d04d104331d692e",
+    "norm_stem": "trong python, tên biến nào sau đây là hợp lệ theo quy tắc đặt tên định danh",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_1fb464a596da",
+      "item_id": "SEED_MCQ_B18_01",
+      "blueprint_id": "SEED_B18_MCQ_01",
+      "bai_hoc": "Bài 18",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Khi người dùng nhập số 2026 từ bàn phím cho câu lệnh `nam = input('Nhập năm: ')`, kết quả của lệnh `type(nam)` trong Python là gì?",
+      "choices": {
+        "A": "<class 'int'>",
+        "B": "<class 'float'>",
+        "C": "<class 'str'>",
+        "D": "<class 'bool'>"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lệnh input()",
+        "Kiểu dữ liệu cơ bản"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_1fb464a596da",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Lệnh input() trong Python luôn trả về dữ liệu kiểu xâu kí tự (str) dù người dùng nhập các chữ số. Muốn chuyển sang số nguyên cần dùng int(input()).",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 18, trang 99"
+    },
+    "param_fingerprint": "26cc68eb7e91c5d2",
+    "norm_stem": "khi người dùng nhập số 2026 từ bàn phím cho câu lệnh nam = input('nhập năm: ') , kết quả của lệnh type(nam) trong python là gì",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_6889b7f9f1cf",
+      "item_id": "SEED_MCQ_B19_01",
+      "blueprint_id": "SEED_B19_MCQ_01",
+      "bai_hoc": "Bài 19",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Với `x = 14`, giá trị của biểu thức lôgic `(x % 2 == 0) and (x > 15 or x == 14)` trong Python là gì?",
+      "choices": {
+        "A": "True",
+        "B": "False",
+        "C": "14",
+        "D": "Báo lỗi cú pháp SyntaxError"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biểu thức lôgic",
+        "Câu lệnh rẽ nhánh if"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_6889b7f9f1cf",
+      "dap_an": "A",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Ta có `14 % 2 == 0` là True; `14 > 15` là False nhưng `14 == 14` là True nên `(x > 15 or x == 14)` cho True. Kết hợp `True and True` cho kết quả True.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 19, trang 103"
+    },
+    "param_fingerprint": "8d21c45eb6ce21c1",
+    "norm_stem": "với x = 14 , giá trị của biểu thức lôgic (x % 2 == 0) and (x > 15 or x == 14) trong python là gì",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_58bae82dfa49",
+      "item_id": "SEED_MCQ_B20_01",
+      "blueprint_id": "SEED_B20_MCQ_01",
+      "bai_hoc": "Bài 20",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Vòng lặp `for k in range(3, 9):` sẽ lần lượt cho biến `k` nhận dãy giá trị nào sau đây?",
+      "choices": {
+        "A": "3, 4, 5, 6, 7, 8, 9",
+        "B": "3, 4, 5, 6, 7, 8",
+        "C": "0, 1, 2, 3, 4, 5, 6, 7, 8",
+        "D": "4, 5, 6, 7, 8, 9"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Câu lệnh lặp for",
+        "Lệnh range()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_58bae82dfa49",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Lệnh range(start, stop) tạo vùng giá trị các số nguyên từ start đến stop - 1, vì vậy range(3, 9) sinh các giá trị 3, 4, 5, 6, 7, 8.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 20, trang 106"
+    },
+    "param_fingerprint": "041e2e2b48ec1b61",
+    "norm_stem": "vòng lặp for k in range(3, 9): sẽ lần lượt cho biến k nhận dãy giá trị nào sau đây",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_8fdf805d2794",
+      "item_id": "SEED_MCQ_B21_01",
+      "blueprint_id": "SEED_B21_MCQ_01",
+      "bai_hoc": "Bài 21",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Câu lệnh lặp `while` trong Python thích hợp nhất cho bài toán nào sau đây?",
+      "choices": {
+        "A": "In đúng 10 dòng lời chào đã biết trước số lần",
+        "B": "Tính tổng bình phương các số từ 1 đến 20",
+        "C": "Lặp lại việc nhập mật khẩu cho đến khi người dùng nhập đúng (chưa biết trước số lần thử)",
+        "D": "Khai báo một biến số nguyên duy nhất"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Câu lệnh lặp while"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_8fdf805d2794",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Câu lệnh while là cấu trúc lặp với số lần chưa biết trước, khối lệnh tiếp tục lặp chừng nào biểu thức điều kiện còn nhận giá trị True.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 21, trang 109"
+    },
+    "param_fingerprint": "5a975897a7dfcd02",
+    "norm_stem": "câu lệnh lặp while trong python thích hợp nhất cho bài toán nào sau đây",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c3e3f5fb5c15",
+      "item_id": "SEED_MCQ_B22_01",
+      "blueprint_id": "SEED_B22_MCQ_01",
+      "bai_hoc": "Bài 22",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho danh sách `diem = [7.5, 8.0, 9.5, 6.5]`. Để bổ sung giá trị `10.0` vào cuối danh sách `diem`, lệnh nào sau đây là đúng?",
+      "choices": {
+        "A": "diem.add(10.0)",
+        "B": "diem.append(10.0)",
+        "C": "append(diem, 10.0)",
+        "D": "diem.push(10.0)"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Danh sách (list)",
+        "Phương thức append()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c3e3f5fb5c15",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Phương thức `<danh sách>.append(<phần tử>)` bổ sung một phần tử mới vào cuối danh sách trong Python.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 22, trang 114"
+    },
+    "param_fingerprint": "2b781ebacd82df39",
+    "norm_stem": "cho danh sách diem = [7.5, 8.0, 9.5, 6.5] . để bổ sung giá trị 10.0 vào cuối danh sách diem , lệnh nào sau đây là đúng",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_b829015ed042",
+      "item_id": "SEED_MCQ_B23_01",
+      "blueprint_id": "SEED_B23_MCQ_01",
+      "bai_hoc": "Bài 23",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC2",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho danh sách `ds = [12, 25, 37, 49]`. Sau khi thực hiện câu lệnh `del ds[1]`, danh sách `ds` có giá trị là gì?",
+      "choices": {
+        "A": "[25, 37, 49]",
+        "B": "[12, 37, 49]",
+        "C": "[12, 25, 49]",
+        "D": "[12, 25, 37]"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Toán tử in"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_b829015ed042",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Chỉ số phần tử danh sách bắt đầu từ 0 nên `ds[1]` là phần tử 25. Lệnh `del ds[1]` xóa phần tử tại vị trí 1, còn lại [12, 37, 49].",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 23, trang 117"
+    },
+    "param_fingerprint": "3049179b51d7ab5c",
+    "norm_stem": "cho danh sách ds = [12, 25, 37, 49] . sau khi thực hiện câu lệnh del ds[1] , danh sách ds có giá trị là gì",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_066dc0bbf6e2",
+      "item_id": "SEED_MCQ_B24_01",
+      "blueprint_id": "SEED_B24_MCQ_01",
+      "bai_hoc": "Bài 24",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Phát biểu nào sau đây là ĐÚNG về kiểu dữ liệu xâu kí tự (`str`) trong Python?",
+      "choices": {
+        "A": "Có thể thay đổi trực tiếp một kí tự của xâu bằng lệnh `s[0] = 'A'`",
+        "B": "Python có kiểu dữ liệu riêng `char` khác với `str` cho từng kí tự đơn",
+        "C": "Xâu kí tự là bất biến, truy cập kí tự qua chỉ số từ 0 đến `len(s) - 1`",
+        "D": "Hàm `len(s)` không đếm dấu cách nằm bên trong xâu kí tự"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Xâu kí tự (str)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_066dc0bbf6e2",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Trong Python, xâu kí tự (`str`) là bất biến (không thể gán `s[0] = ...`), không có kiểu kí tự riêng, chỉ số chạy từ 0 đến `len(s) - 1`, và `len(s)` đếm cả dấu cách.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 24, trang 120"
+    },
+    "param_fingerprint": "2329151f132b2662",
+    "norm_stem": "phát biểu nào sau đây là đúng về kiểu dữ liệu xâu kí tự ( str ) trong python",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_858fed038d27",
+      "item_id": "SEED_MCQ_B25_01",
+      "blueprint_id": "SEED_B25_MCQ_01",
+      "bai_hoc": "Bài 25",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC2",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho `s = 'Tin hoc 10'`. Khi gọi `s.find('Python')`, kết quả trả về là giá trị nào?",
+      "choices": {
+        "A": "0",
+        "B": "-1",
+        "C": "False",
+        "D": "Phát sinh lỗi ValueError"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lệnh find()",
+        "Lệnh split() và join()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_858fed038d27",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Phương thức `find()` trả về chỉ số xuất hiện đầu tiên của xâu con; nếu không tìm thấy xâu con trong xâu mẹ thì trả về -1.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 25, trang 125"
+    },
+    "param_fingerprint": "a86510f20f13e24e",
+    "norm_stem": "cho s = 'tin hoc 10' . khi gọi s.find('python') , kết quả trả về là giá trị nào",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_0ba90e839488",
+      "item_id": "SEED_MCQ_B26_01",
+      "blueprint_id": "SEED_B26_MCQ_01",
+      "bai_hoc": "Bài 26",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong Python, từ khóa nào được dùng để bắt đầu khai báo một hàm tự định nghĩa?",
+      "choices": {
+        "A": "function",
+        "B": "define",
+        "C": "def",
+        "D": "proc"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Hàm trong Python"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_0ba90e839488",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Cú pháp định nghĩa hàm trong Python bắt đầu bằng từ khóa `def`: `def <tên hàm>(<tham số>): <khối lệnh>`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 26, trang 129"
+    },
+    "param_fingerprint": "932299a32acafe1d",
+    "norm_stem": "trong python, từ khóa nào được dùng để bắt đầu khai báo một hàm tự định nghĩa",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_ef2d18fe4cc8",
+      "item_id": "SEED_MCQ_B27_01",
+      "blueprint_id": "SEED_B27_MCQ_01",
+      "bai_hoc": "Bài 27",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét định nghĩa hàm `def tinh_chu_vi(dai, rong): return 2 * (dai + rong)` và lời gọi `kq = tinh_chu_vi(8, 5)`. Nhận định nào sau đây là đúng?",
+      "choices": {
+        "A": "`dai`, `rong` là đối số; `8`, `5` là tham số",
+        "B": "`dai`, `rong` là tham số; `8`, `5` là đối số",
+        "C": "Cả `dai`, `rong` và `8`, `5` đều gọi là từ khóa",
+        "D": "Lời gọi hàm phải đặt trước dòng định nghĩa hàm `def`"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Tham số và đối số của hàm"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_ef2d18fe4cc8",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Theo SGK Bài 27, `dai`, `rong` trong phần khai báo hàm là tham số (parameter), còn `8`, `5` truyền vào khi gọi hàm là đối số (argument).",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 27, trang 132"
+    },
+    "param_fingerprint": "f1f3ad1270f2d74d",
+    "norm_stem": "xét định nghĩa hàm def tinh_chu_vi(dai, rong): return 2 * (dai + rong) và lời gọi kq = tinh_chu_vi(8, 5) . nhận định nào sau đây là đúng",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c12840febf39",
+      "item_id": "SEED_MCQ_B28_01",
+      "blueprint_id": "SEED_B28_MCQ_01",
+      "bai_hoc": "Bài 28",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Để thay đổi giá trị của một biến đã khai báo bên ngoài hàm (biến toàn cục) từ bên trong thân hàm, ta cần dùng từ khóa nào trong hàm?",
+      "choices": {
+        "A": "local",
+        "B": "extern",
+        "C": "global",
+        "D": "public"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": true,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biến cục bộ và biến toàn cục"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c12840febf39",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Trong Python, muốn gán/thay đổi giá trị của biến toàn cục bên trong hàm cần khai báo lại tên biến đó với từ khóa `global`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 28, trang 138"
+    },
+    "param_fingerprint": "774056c8f2a34890",
+    "norm_stem": "để thay đổi giá trị của một biến đã khai báo bên ngoài hàm (biến toàn cục) từ bên trong thân hàm, ta cần dùng từ khóa nào trong hàm",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_99ee267a8fa7",
+      "item_id": "SEED_MCQ_B29_01",
+      "blueprint_id": "SEED_B29_MCQ_01",
+      "bai_hoc": "Bài 29",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho `a = [10, 20, 30]`. Khi chương trình chạy câu lệnh `print(a[5])`, Python sẽ thông báo loại lỗi ngoại lệ nào?",
+      "choices": {
+        "A": "SyntaxError",
+        "B": "ZeroDivisionError",
+        "C": "IndexError",
+        "D": "NameError"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lỗi cú pháp (SyntaxError)",
+        "Lỗi ngoại lệ (Runtime / Exceptions error)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_99ee267a8fa7",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Danh sách `a` chỉ có chỉ số hợp lệ 0, 1, 2; truy cập `a[5]` vượt ngoài phạm vi chỉ số nên phát sinh ngoại lệ `IndexError`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 29, trang 143"
+    },
+    "param_fingerprint": "b73ef9ebb5b6c75d",
+    "norm_stem": "cho a = [10, 20, 30] . khi chương trình chạy câu lệnh print(a[5]) , python sẽ thông báo loại lỗi ngoại lệ nào",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_6c1180368dfe",
+      "item_id": "SEED_MCQ_B30_01",
+      "blueprint_id": "SEED_B30_MCQ_01",
+      "bai_hoc": "Bài 30",
+      "muc_do": "NB",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Khi kiểm thử một chương trình phân loại điểm đạt từ 5.0 trở lên, nhóm dữ liệu test nào giúp phát hiện sớm nhất lỗi nhầm dấu `>` thành `>=`?",
+      "choices": {
+        "A": "Chỉ thử một bộ dữ liệu có điểm 9.5",
+        "B": "Thử các giá trị vùng biên như 4.9, 5.0 và 5.1",
+        "C": "Chỉ kiểm tra xem chương trình có thiếu dấu hai chấm hay không",
+        "D": "Chỉ đổi tên các biến trong chương trình"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lỗi lôgic và kiểm thử chương trình"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_6c1180368dfe",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Kiểm thử bằng dữ liệu vùng biên (như 5.0 và các giá trị sát biên 4.9, 5.1) là kỹ thuật quan trọng nhất để phát hiện lỗi lôgic ở điều kiện so sánh.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 30, trang 146"
+    },
+    "param_fingerprint": "1f4337574571927b",
+    "norm_stem": "khi kiểm thử một chương trình phân loại điểm đạt từ 5.0 trở lên, nhóm dữ liệu test nào giúp phát hiện sớm nhất lỗi nhầm dấu > thành >=",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c6b67cc80f07",
+      "item_id": "SEED_MCQ_B31_01",
+      "blueprint_id": "SEED_B31_MCQ_01",
+      "bai_hoc": "Bài 31",
+      "muc_do": "TH",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong thuật toán tìm kiếm tuần tự một giá trị `x` trong danh sách `A` gồm `n` phần tử, nếu `x` không xuất hiện trong `A` thì vòng lặp cần so sánh bao nhiêu phần tử?",
+      "choices": {
+        "A": "Chỉ 1 phần tử đầu tiên",
+        "B": "Đúng một nửa danh sách",
+        "C": "Toàn bộ `n` phần tử của danh sách",
+        "D": "Không cần so sánh phần tử nào"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_c6b67cc80f07",
+      "dap_an": "C",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Khi `x` không có trong danh sách, tìm kiếm tuần tự phải duyệt qua tất cả `n` phần tử rồi mới kết luận không tìm thấy.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 31, trang 150"
+    },
+    "param_fingerprint": "a8ffb9a550b130d3",
+    "norm_stem": "trong thuật toán tìm kiếm tuần tự một giá trị x trong danh sách a gồm n phần tử, nếu x không xuất hiện trong a thì vòng lặp cần so sánh bao nhiêu phần tử",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_3bbad9417dd5",
+      "item_id": "SEED_MCQ_B32_01",
+      "blueprint_id": "SEED_B32_MCQ_01",
+      "bai_hoc": "Bài 32",
+      "muc_do": "TH",
+      "loai_cau_hoi": "MCQ",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Lợi ích quan trọng nhất của việc chia bài toán lập trình lớn thành các hàm (chương trình con) độc lập khi hoàn thiện ứng dụng Python là gì?",
+      "choices": {
+        "A": "Giúp bỏ qua hoàn toàn bước kiểm thử dữ liệu biên",
+        "B": "Giúp mã nguồn rõ ràng, dễ kiểm thử từng phần, dễ sửa lỗi và tái sử dụng",
+        "C": "Giúp Python tự động sửa mọi lỗi lôgic mà không cần lập trình viên",
+        "D": "Cho phép đặt tên biến trùng với các từ khóa `if`, `for`, `def`"
+      },
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_3bbad9417dd5",
+      "dap_an": "B",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Thiết kế mô-đun theo hàm giúp chia nhỏ bài toán, dễ đọc hiểu, dễ kiểm thử độc lập từng chức năng và tái sử dụng mã hiệu quả.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 32, trang 156"
+    },
+    "param_fingerprint": "c3e54f75009e4112",
+    "norm_stem": "lợi ích quan trọng nhất của việc chia bài toán lập trình lớn thành các hàm (chương trình con) độc lập khi hoàn thiện ứng dụng python là gì",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_b3f6b35ebba8",
+      "item_id": "SEED_TF_B16_01",
+      "blueprint_id": "SEED_B16_TF_01",
+      "bai_hoc": "Bài 16",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn lệnh Python sau:\n```python\nprint(17 // 5)\nprint(17 % 5)\nprint(2 ** 3)\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Dòng lệnh đầu tiên in ra kết quả là 3.",
+        "b": "Dòng lệnh thứ hai in ra kết quả là 2.",
+        "c": "Dòng lệnh thứ ba tính phép nhân 2 * 3 nên in ra 6.",
+        "d": "Cả ba câu lệnh `print()` đều xuất kết quả trên cùng một dòng duy nhất."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Ngôn ngữ lập trình bậc cao",
+        "Chế độ gõ lệnh trực tiếp và chế độ soạn thảo",
+        "Lệnh print()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_b3f6b35ebba8",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": false
+      },
+      "tf_explanations": {
+        "a": "Phép chia lấy phần nguyên `17 // 5` cho kết quả 3.",
+        "b": "Phép chia lấy phần dư `17 % 5` cho kết quả 2.",
+        "c": "Toán tử `**` là phép lũy thừa nên `2 ** 3` cho kết quả 8, không phải 6.",
+        "d": "Mặc định mỗi câu lệnh `print()` kết thúc bằng kí tự xuống dòng `\\n`, nên kết quả in trên 3 dòng khác nhau."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Phép chia lấy phần nguyên `17 // 5` cho kết quả 3.\nb) Phép chia lấy phần dư `17 % 5` cho kết quả 2.\nc) Toán tử `**` là phép lũy thừa nên `2 ** 3` cho kết quả 8, không phải 6.\nd) Mặc định mỗi câu lệnh `print()` kết thúc bằng kí tự xuống dòng `\\n`, nên kết quả in trên 3 dòng khác nhau.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 16, trang 90"
+    },
+    "param_fingerprint": "d3a5a9a21ea79ead",
+    "norm_stem": "xét đoạn lệnh python sau: python print(17 // 5) print(17 % 5) print(2 ** 3)",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_6b6887d9349e",
+      "item_id": "SEED_TF_B18_01",
+      "blueprint_id": "SEED_B18_TF_01",
+      "bai_hoc": "Bài 18",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn chương trình nhập tuổi và điểm trung bình:\n```python\ntuoi = input()\ndiem = float(input())\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Nếu người dùng nhập `16` cho dòng đầu, biểu thức `type(tuoi) == str` cho giá trị True.",
+        "b": "Nếu người dùng nhập `8.5` cho dòng hai, biến `diem` có kiểu `float`.",
+        "c": "Có thể thực hiện ngay phép tính `tuoi + 1` mà không cần chuyển kiểu `int(tuoi)`.",
+        "d": "Nếu người dùng nhập `9` cho dòng hai thì `float('9')` vẫn chạy thành công và cho `9.0`."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lệnh input()",
+        "Kiểu dữ liệu cơ bản"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_6b6887d9349e",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "`input()` luôn trả về `str` nên `type(tuoi)` là `str`.",
+        "b": "Hàm `float()` chuyển xâu `'8.5'` thành số thực `8.5`.",
+        "c": "Cộng `str` với `int` sẽ phát sinh ngoại lệ `TypeError`.",
+        "d": "Chuỗi số nguyên `'9'` chuyển đổi hợp lệ sang số thực `9.0` qua `float()`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) `input()` luôn trả về `str` nên `type(tuoi)` là `str`.\nb) Hàm `float()` chuyển xâu `'8.5'` thành số thực `8.5`.\nc) Cộng `str` với `int` sẽ phát sinh ngoại lệ `TypeError`.\nd) Chuỗi số nguyên `'9'` chuyển đổi hợp lệ sang số thực `9.0` qua `float()`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 18, trang 99"
+    },
+    "param_fingerprint": "81ab867af1c4053c",
+    "norm_stem": "xét đoạn chương trình nhập tuổi và điểm trung bình: python tuoi = input() diem = float(input())",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_1def66b9252c",
+      "item_id": "SEED_TF_B19_01",
+      "blueprint_id": "SEED_B19_TF_01",
+      "bai_hoc": "Bài 19",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn lệnh xếp loại điểm kiểm tra `d`:\n```python\nif d >= 8:\n    loai = 'Gioi'\nelif d >= 6.5:\n    loai = 'Kha'\nelse:\n    loai = 'Dat'\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Khi `d = 8.0`, biến `loai` nhận giá trị `'Gioi'` và chương trình bỏ qua các nhánh `elif`, `else` phía sau.",
+        "b": "Khi `d = 6.5`, biến `loai` nhận giá trị `'Dat'`.",
+        "c": "Nếu thay `elif d >= 6.5:` bằng một câu lệnh `if d >= 6.5:` độc lập, kết quả khi `d = 9` sẽ bị ghi đè thành `'Kha'`.",
+        "d": "Trong Python, dấu hai chấm `:` sau điều kiện `if` có thể bỏ qua nếu thụt lề đúng 4 dấu cách."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biểu thức lôgic",
+        "Câu lệnh rẽ nhánh if"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_1def66b9252c",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": false,
+        "c": true,
+        "d": false
+      },
+      "tf_explanations": {
+        "a": "Nhánh `d >= 8` đúng nên thực hiện `loai = 'Gioi'` và thoát khối rẽ nhánh.",
+        "b": "Với `d = 6.5`, `d >= 8` sai nhưng `d >= 6.5` đúng nên `loai` nhận `'Kha'`.",
+        "c": "Vì `9 >= 6.5` cũng đúng nên câu lệnh `if` độc lập thứ hai sẽ thực thi và ghi đè `loai` thành `'Kha'`.",
+        "d": "Thiếu dấu `:` sau điều kiện `if`/`elif`/`else` luôn gây `SyntaxError`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Nhánh `d >= 8` đúng nên thực hiện `loai = 'Gioi'` và thoát khối rẽ nhánh.\nb) Với `d = 6.5`, `d >= 8` sai nhưng `d >= 6.5` đúng nên `loai` nhận `'Kha'`.\nc) Vì `9 >= 6.5` cũng đúng nên câu lệnh `if` độc lập thứ hai sẽ thực thi và ghi đè `loai` thành `'Kha'`.\nd) Thiếu dấu `:` sau điều kiện `if`/`elif`/`else` luôn gây `SyntaxError`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 19, trang 102"
+    },
+    "param_fingerprint": "3b8ae73a1ca788a8",
+    "norm_stem": "xét đoạn lệnh xếp loại điểm kiểm tra d : python if d >= 8: loai = 'gioi' elif d >= 6.5: loai = 'kha' else: loai = 'dat'",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_1677cb43db3a",
+      "item_id": "SEED_TF_B20_01",
+      "blueprint_id": "SEED_B20_TF_01",
+      "bai_hoc": "Bài 20",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn mã đếm số chẵn:\n```python\ndem = 0\nfor i in range(1, 10):\n    if i % 2 == 0:\n        dem = dem + 1\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Vòng lặp thực hiện đúng 9 lượt ứng với `i` từ 1 đến 9.",
+        "b": "Sau khi vòng lặp kết thúc, giá trị của `dem` bằng 5.",
+        "c": "Số 10 không được kiểm tra trong vòng lặp trên.",
+        "d": "Nếu đặt lệnh `dem = 0` vào bên trong thân vòng `for`, giá trị cuối cùng của `dem` vẫn bằng 4."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Câu lệnh lặp for",
+        "Lệnh range()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_1677cb43db3a",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": false,
+        "c": true,
+        "d": false
+      },
+      "tf_explanations": {
+        "a": "`range(1, 10)` gồm 9 số nguyên: 1, 2, 3, 4, 5, 6, 7, 8, 9.",
+        "b": "Các số chẵn trong đoạn 1..9 là 2, 4, 6, 8 (gồm 4 số) nên `dem == 4`.",
+        "c": "Tham số `stop = 10` không nằm trong vùng giá trị của `range(1, 10)`.",
+        "d": "Đặt `dem = 0` trong vòng lặp khiến `dem` bị xóa về 0 ở mỗi lượt chạy, kết quả cuối cùng sẽ sai (bằng 0 vì `i = 9` lẻ)."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) `range(1, 10)` gồm 9 số nguyên: 1, 2, 3, 4, 5, 6, 7, 8, 9.\nb) Các số chẵn trong đoạn 1..9 là 2, 4, 6, 8 (gồm 4 số) nên `dem == 4`.\nc) Tham số `stop = 10` không nằm trong vùng giá trị của `range(1, 10)`.\nd) Đặt `dem = 0` trong vòng lặp khiến `dem` bị xóa về 0 ở mỗi lượt chạy, kết quả cuối cùng sẽ sai (bằng 0 vì `i = 9` lẻ).",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 20, trang 106"
+    },
+    "param_fingerprint": "7019766f67d431f1",
+    "norm_stem": "xét đoạn mã đếm số chẵn: python dem = 0 for i in range(1, 10): if i % 2 == 0: dem = dem + 1",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_bd3afab9ffa3",
+      "item_id": "SEED_TF_B22_01",
+      "blueprint_id": "SEED_B22_TF_01",
+      "bai_hoc": "Bài 22",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho danh sách `A = [4, 7, 11, 15]` và thực hiện lần lượt:\n```python\nA[1] = 9\nA.append(20)\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Độ dài mới của danh sách `A` là 5.",
+        "b": "Phần tử `A[0]` bị đổi thành 9 sau lệnh `A[1] = 9`.",
+        "c": "Phần tử cuối cùng `A[len(A) - 1]` có giá trị là 20.",
+        "d": "Danh sách trong Python có thể thay đổi trực tiếp giá trị phần tử theo chỉ số."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Danh sách (list)",
+        "Phương thức append()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_bd3afab9ffa3",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": false,
+        "c": true,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "Ban đầu có 4 phần tử, thêm 1 phần tử bằng `append(20)` nên `len(A) == 5`.",
+        "b": "Chỉ số bắt đầu từ 0 nên `A[1]` là phần tử thứ hai (7 -> 9), còn `A[0]` vẫn là 4.",
+        "c": "`append(20)` đưa 20 vào cuối danh sách tại chỉ số `len(A) - 1 = 4`.",
+        "d": "Kiểu `list` là khả biến (mutable), cho phép gán lại `A[i] = ...`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Ban đầu có 4 phần tử, thêm 1 phần tử bằng `append(20)` nên `len(A) == 5`.\nb) Chỉ số bắt đầu từ 0 nên `A[1]` là phần tử thứ hai (7 -> 9), còn `A[0]` vẫn là 4.\nc) `append(20)` đưa 20 vào cuối danh sách tại chỉ số `len(A) - 1 = 4`.\nd) Kiểu `list` là khả biến (mutable), cho phép gán lại `A[i] = ...`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 22, trang 112"
+    },
+    "param_fingerprint": "5a534e03a9a947d0",
+    "norm_stem": "cho danh sách a = [4, 7, 11, 15] và thực hiện lần lượt: python a[1] = 9 a.append(20)",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_9ddfc2c5748d",
+      "item_id": "SEED_TF_B24_01",
+      "blueprint_id": "SEED_B24_TF_01",
+      "bai_hoc": "Bài 24",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho xâu kí tự `s = 'Python 10'`.",
+      "choices": {},
+      "tf_statements": {
+        "a": "Giá trị của `len(s)` bằng 8.",
+        "b": "Biểu thức `'tho' in s` trả về giá trị True.",
+        "c": "Biểu thức `'python' in s` trả về giá trị False do Python phân biệt chữ hoa và chữ thường.",
+        "d": "Kí tự `s[0]` có giá trị là `'P'`."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Xâu kí tự (str)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_9ddfc2c5748d",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": false,
+        "b": true,
+        "c": true,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "Xâu `'Python 10'` gồm 6 chữ cái + 1 dấu cách + 2 chữ số = 9 kí tự.",
+        "b": "`'tho'` là xâu con liên tiếp trong `'Python 10'` nên toán tử `in` cho True.",
+        "c": "Trong `'Python 10'`, chữ `'P'` viết hoa nên `'python'` không khớp.",
+        "d": "Chỉ số đầu tiên của xâu là 0 tương ứng kí tự `'P'`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Xâu `'Python 10'` gồm 6 chữ cái + 1 dấu cách + 2 chữ số = 9 kí tự.\nb) `'tho'` là xâu con liên tiếp trong `'Python 10'` nên toán tử `in` cho True.\nc) Trong `'Python 10'`, chữ `'P'` viết hoa nên `'python'` không khớp.\nd) Chỉ số đầu tiên của xâu là 0 tương ứng kí tự `'P'`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 24, trang 120"
+    },
+    "param_fingerprint": "c956b2bade8760d2",
+    "norm_stem": "cho xâu kí tự s = 'python 10' .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_81c173b0fce8",
+      "item_id": "SEED_TF_B26_01",
+      "blueprint_id": "SEED_B26_TF_01",
+      "bai_hoc": "Bài 26",
+      "muc_do": "VD",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét hai hàm Python sau:\n```python\ndef f1(x):\n    print(x * 2)\n\ndef f2(x):\n    return x * 2\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Khi thực hiện `a = f2(6)`, biến `a` nhận giá trị số nguyên `12`.",
+        "b": "Khi thực hiện `b = f1(6)`, biến `b` nhận giá trị số nguyên `12`.",
+        "c": "Biểu thức `f2(4) + f2(5)` cho kết quả bằng 18.",
+        "d": "Một hàm trong Python bắt buộc phải có ít nhất một lệnh `print()` mới chạy được."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Hàm trong Python"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_81c173b0fce8",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": false,
+        "c": true,
+        "d": false
+      },
+      "tf_explanations": {
+        "a": "Hàm `f2` có câu lệnh `return x * 2` nên trả về giá trị `12` cho biến `a`.",
+        "b": "Hàm `f1` chỉ in ra màn hình mà không có `return`, nên giá trị trả về là `None`.",
+        "c": "`f2(4)` trả về 8 và `f2(5)` trả về 10, tổng bằng 18.",
+        "d": "Hàm hoàn toàn không bắt buộc dùng `print()`; nhiều hàm chỉ tính toán và trả về kết quả bằng `return`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Hàm `f2` có câu lệnh `return x * 2` nên trả về giá trị `12` cho biến `a`.\nb) Hàm `f1` chỉ in ra màn hình mà không có `return`, nên giá trị trả về là `None`.\nc) `f2(4)` trả về 8 và `f2(5)` trả về 10, tổng bằng 18.\nd) Hàm hoàn toàn không bắt buộc dùng `print()`; nhiều hàm chỉ tính toán và trả về kết quả bằng `return`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 26, trang 129"
+    },
+    "param_fingerprint": "f9328ff06ed8ab63",
+    "norm_stem": "xét hai hàm python sau: python def f1(x): print(x * 2) def f2(x): return x * 2",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_8b530af17da9",
+      "item_id": "SEED_TF_B28_01",
+      "blueprint_id": "SEED_B28_TF_01",
+      "bai_hoc": "Bài 28",
+      "muc_do": "VD",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn chương trình về phạm vi biến:\n```python\nn = 10\ndef doi_gia_tri():\n    n = 25\n    return n\n\nkq = doi_gia_tri()\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Biến `n` được gán `n = 25` bên trong hàm là biến cục bộ của hàm `doi_gia_tri`.",
+        "b": "Sau khi gọi hàm, biến `n` ở bên ngoài hàm vẫn giữ giá trị là `10`.",
+        "c": "Biến `kq` nhận giá trị là `10`.",
+        "d": "Nếu thêm dòng `global n` ở đầu thân hàm `doi_gia_tri`, biến `n` bên ngoài sẽ đổi thành `25`."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": true,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biến cục bộ và biến toàn cục"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_8b530af17da9",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "Không có khai báo `global n`, lệnh gán `n = 25` tạo một biến cục bộ riêng bên trong hàm.",
+        "b": "Biến toàn cục `n = 10` không bị ảnh hưởng bởi biến cục bộ cùng tên trong hàm.",
+        "c": "Hàm trả về biến cục bộ `n` có giá trị `25`, nên `kq == 25`.",
+        "d": "Từ khóa `global n` cho phép hàm tác động trực tiếp lên biến toàn cục `n`."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Không có khai báo `global n`, lệnh gán `n = 25` tạo một biến cục bộ riêng bên trong hàm.\nb) Biến toàn cục `n = 10` không bị ảnh hưởng bởi biến cục bộ cùng tên trong hàm.\nc) Hàm trả về biến cục bộ `n` có giá trị `25`, nên `kq == 25`.\nd) Từ khóa `global n` cho phép hàm tác động trực tiếp lên biến toàn cục `n`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 28, trang 139"
+    },
+    "param_fingerprint": "6298e36e59396834",
+    "norm_stem": "xét đoạn chương trình về phạm vi biến: python n = 10 def doi_gia_tri(): n = 25 return n kq = doi_gia_tri()",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_f331262790ac",
+      "item_id": "SEED_TF_B29_01",
+      "blueprint_id": "SEED_B29_TF_01",
+      "bai_hoc": "Bài 29",
+      "muc_do": "TH",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét việc phân loại lỗi trong chương trình Python theo SGK Tin học 10:",
+      "choices": {},
+      "tf_statements": {
+        "a": "Viết thiếu dấu hai chấm `:` ở cuối dòng `for i in range(5)` là lỗi cú pháp (`SyntaxError`).",
+        "b": "Thực hiện `int('abc')` khi chương trình đang chạy sẽ gây ngoại lệ `ValueError`.",
+        "c": "Chia một số cho 0 (`10 / 0`) là lỗi cú pháp phát hiện trước khi chạy chương trình.",
+        "d": "Lỗi lôgic luôn khiến Python dừng đột ngột và in thông báo lỗi đỏ."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lỗi cú pháp (SyntaxError)",
+        "Lỗi ngoại lệ (Runtime / Exceptions error)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_f331262790ac",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": false
+      },
+      "tf_explanations": {
+        "a": "Vi phạm quy tắc cấu trúc câu lệnh Python là lỗi cú pháp `SyntaxError`.",
+        "b": "Xâu `'abc'` không biểu diễn số nguyên hợp lệ nên `int('abc')` sinh `ValueError`.",
+        "c": "`10 / 0` đúng cú pháp Python nhưng phát sinh lỗi ngoại lệ `ZeroDivisionError` trong lúc chạy.",
+        "d": "Chương trình có lỗi lôgic vẫn chạy kết thúc bình thường không báo mã lỗi, nhưng cho kết quả sai so với yêu cầu bài toán."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Vi phạm quy tắc cấu trúc câu lệnh Python là lỗi cú pháp `SyntaxError`.\nb) Xâu `'abc'` không biểu diễn số nguyên hợp lệ nên `int('abc')` sinh `ValueError`.\nc) `10 / 0` đúng cú pháp Python nhưng phát sinh lỗi ngoại lệ `ZeroDivisionError` trong lúc chạy.\nd) Chương trình có lỗi lôgic vẫn chạy kết thúc bình thường không báo mã lỗi, nhưng cho kết quả sai so với yêu cầu bài toán.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 29, trang 144"
+    },
+    "param_fingerprint": "0e4ad60e6b88711b",
+    "norm_stem": "xét việc phân loại lỗi trong chương trình python theo sgk tin học 10:",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_fef25766626b",
+      "item_id": "SEED_TF_B31_01",
+      "blueprint_id": "SEED_B31_TF_01",
+      "bai_hoc": "Bài 31",
+      "muc_do": "VD",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét hàm tìm vị trí đầu tiên của phần tử `x` trong danh sách `ds`:\n```python\ndef tim_vi_tri(ds, x):\n    for i in range(len(ds)):\n        if ds[i] == x:\n            return i\n    return -1\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Với `ds = [5, 8, 5, 2]` và `x = 5`, hàm trả về `0`.",
+        "b": "Với `ds = [5, 8, 5, 2]` và `x = 9`, hàm trả về `-1`.",
+        "c": "Nếu danh sách `ds` rỗng (`[]`), hàm sẽ báo lỗi `IndexError`.",
+        "d": "Đặt câu lệnh `return -1` thụt vào bên trong nhánh `else` của `if` sẽ làm hàm dừng sai ngay ở lượt kiểm tra đầu tiên."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_fef25766626b",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "Gặp `ds[0] == 5` đầu tiên, lệnh `return 0` kết thúc hàm ngay lập tức.",
+        "b": "Duyệt hết danh sách không thấy `9`, hàm thực hiện `return -1`.",
+        "c": "Với `ds = []`, `range(0)` rỗng nên vòng `for` không chạy lượt nào và hàm trả về an toàn `-1`.",
+        "d": "Nếu `ds[0] != x` mà trả về `-1` ngay trong `else`, hàm sẽ không kiểm tra các phần tử còn lại."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Gặp `ds[0] == 5` đầu tiên, lệnh `return 0` kết thúc hàm ngay lập tức.\nb) Duyệt hết danh sách không thấy `9`, hàm thực hiện `return -1`.\nc) Với `ds = []`, `range(0)` rỗng nên vòng `for` không chạy lượt nào và hàm trả về an toàn `-1`.\nd) Nếu `ds[0] != x` mà trả về `-1` ngay trong `else`, hàm sẽ không kiểm tra các phần tử còn lại.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 31, trang 150"
+    },
+    "param_fingerprint": "d8c2c3d5e643e752",
+    "norm_stem": "xét hàm tìm vị trí đầu tiên của phần tử x trong danh sách ds : python def tim_vi_tri(ds, x): for i in range(len(ds)): if ds[i] == x: return i return -1",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_de8913b7795a",
+      "item_id": "SEED_TF_B32_01",
+      "blueprint_id": "SEED_B32_TF_01",
+      "bai_hoc": "Bài 32",
+      "muc_do": "VD",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Xét đoạn mã sắp xếp tăng dần danh sách `a` bằng cách đổi chỗ các cặp nghịch thế:\n```python\nn = len(a)\nfor i in range(n - 1):\n    for j in range(i + 1, n):\n        if a[i] > a[j]:\n            a[i], a[j] = a[j], a[i]\n```",
+      "choices": {},
+      "tf_statements": {
+        "a": "Sau khi kết thúc lượt đầu tiên (`i = 0`), phần tử nhỏ nhất của danh sách chắc chắn nằm tại `a[0]`.",
+        "b": "Để đổi sang sắp xếp giảm dần, chỉ cần đổi điều kiện `a[i] > a[j]` thành `a[i] < a[j]`.",
+        "c": "Lệnh `a[i], a[j] = a[j], a[i]` cần thêm một biến tạm thứ ba thì mới hoán đổi đúng trong Python.",
+        "d": "Với danh sách `a = [9, 3, 6]`, tổng số lần so sánh của điều kiện `if` là 3."
+      },
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_de8913b7795a",
+      "dap_an": "",
+      "tf_truth_map": {
+        "a": true,
+        "b": true,
+        "c": false,
+        "d": true
+      },
+      "tf_explanations": {
+        "a": "Tại `i = 0`, `a[0]` được so sánh với mọi `a[j]` (`j >= 1`) và đổi chỗ bất cứ khi nào có phần tử nhỏ hơn.",
+        "b": "Đổi chiều so sánh thành `<` sẽ đưa phần tử lớn hơn về trước.",
+        "c": "Python hỗ trợ gán đồng thời (tuple unpacking) nên `a[i], a[j] = a[j], a[i]` hoán đổi chính xác không cần biến tạm.",
+        "d": "Với `n = 3`, các cặp `(i, j)` là `(0, 1)`, `(0, 2)`, `(1, 2)` — đúng 3 lần so sánh."
+      },
+      "dap_an_ngan": "",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "a) Tại `i = 0`, `a[0]` được so sánh với mọi `a[j]` (`j >= 1`) và đổi chỗ bất cứ khi nào có phần tử nhỏ hơn.\nb) Đổi chiều so sánh thành `<` sẽ đưa phần tử lớn hơn về trước.\nc) Python hỗ trợ gán đồng thời (tuple unpacking) nên `a[i], a[j] = a[j], a[i]` hoán đổi chính xác không cần biến tạm.\nd) Với `n = 3`, các cặp `(i, j)` là `(0, 1)`, `(0, 2)`, `(1, 2)` — đúng 3 lần so sánh.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 32, trang 154"
+    },
+    "param_fingerprint": "82272a1346c74975",
+    "norm_stem": "xét đoạn mã sắp xếp tăng dần danh sách a bằng cách đổi chỗ các cặp nghịch thế: python n = len(a) for i in range(n - 1): for j in range(i + 1, n): if a[i] > a[j]: a[i], a[j] = a[j], a[i]",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_a63617eb6c10",
+      "item_id": "SEED_SA_B17_01",
+      "blueprint_id": "SEED_B17_SA_01",
+      "bai_hoc": "Bài 17",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn lệnh Python:\n```python\na = 6\nb = 4\na = a + b\nb = a - b\nprint(a * b)\n```\nGiá trị in ra màn hình là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biến",
+        "Lệnh gán",
+        "Từ khoá"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_a63617eb6c10",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "60",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Sau `a = a + b`, `a = 10`. Tiếp theo `b = a - b = 10 - 4 = 6`. Vậy `a * b = 10 * 6 = 60`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 17, trang 92"
+    },
+    "param_fingerprint": "4be73b6ce54035ac",
+    "norm_stem": "cho đoạn lệnh python: python a = 6 b = 4 a = a + b b = a - b print(a * b) giá trị in ra màn hình là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_03b6a3129e94",
+      "item_id": "SEED_SA_B19_01",
+      "blueprint_id": "SEED_B19_SA_01",
+      "bai_hoc": "Bài 19",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn mã Python:\n```python\nx = 23\nif x % 5 == 0:\n    kq = x // 5\nelif x % 5 >= 3:\n    kq = x // 5 + 1\nelse:\n    kq = x // 5 - 1\nprint(kq)\n```\nKết quả in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biểu thức lôgic",
+        "Câu lệnh rẽ nhánh if"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_03b6a3129e94",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "5",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Ta có `23 % 5 = 3` (khác 0 nhưng `>= 3`), nên nhánh `elif` chạy: `kq = 23 // 5 + 1 = 4 + 1 = 5`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 19, trang 102"
+    },
+    "param_fingerprint": "7d94b82bcaad7047",
+    "norm_stem": "cho đoạn mã python: python x = 23 if x % 5 == 0: kq = x // 5 elif x % 5 >= 3: kq = x // 5 + 1 else: kq = x // 5 - 1 print(kq) kết quả in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_ad2143d993ea",
+      "item_id": "SEED_SA_B20_01",
+      "blueprint_id": "SEED_B20_SA_01",
+      "bai_hoc": "Bài 20",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn chương trình:\n```python\ntong = 0\nfor i in range(2, 11, 2):\n    tong = tong + i\nprint(tong)\n```\nKết quả in ra màn hình là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Câu lệnh lặp for",
+        "Lệnh range()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_ad2143d993ea",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "30",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "`range(2, 11, 2)` gồm các số 2, 4, 6, 8, 10. Tổng `2 + 4 + 6 + 8 + 10 = 30`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 20, trang 106"
+    },
+    "param_fingerprint": "a523b86f8b626b5b",
+    "norm_stem": "cho đoạn chương trình: python tong = 0 for i in range(2, 11, 2): tong = tong + i print(tong) kết quả in ra màn hình là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_70c7464193fc",
+      "item_id": "SEED_SA_B21_01",
+      "blueprint_id": "SEED_B21_SA_01",
+      "bai_hoc": "Bài 21",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn chương trình:\n```python\nn = 1\ndem = 0\nwhile n < 25:\n    n = n * 2\n    dem = dem + 1\nprint(dem)\n```\nGiá trị của `dem` in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Câu lệnh lặp while"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_70c7464193fc",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "5",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "`n` lần lượt biến đổi: 1 -> 2 (dem=1) -> 4 (2) -> 8 (3) -> 16 (4) -> 32 (5). Khi `n = 32 >= 25`, vòng lặp dừng và in `5`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 21, trang 109"
+    },
+    "param_fingerprint": "853409ccab8287b9",
+    "norm_stem": "cho đoạn chương trình: python n = 1 dem = 0 while n < 25: n = n * 2 dem = dem + 1 print(dem) giá trị của dem in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_9f426c80b5a2",
+      "item_id": "SEED_SA_B23_01",
+      "blueprint_id": "SEED_B23_SA_01",
+      "bai_hoc": "Bài 23",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC2",
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn lệnh:\n```python\nds = [3, 6, 9, 12, 15]\ndel ds[2]\nds.append(4)\nprint(sum(ds))\n```\nKết quả in ra màn hình là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Toán tử in"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_9f426c80b5a2",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "40",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Xóa `ds[2]` (giá trị 9) còn `[3, 6, 12, 15]`, thêm `4` thành `[3, 6, 12, 15, 4]`. Tổng `3 + 6 + 12 + 15 + 4 = 40`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 23, trang 116"
+    },
+    "param_fingerprint": "f8d5d60f0dc800c1",
+    "norm_stem": "cho đoạn lệnh: python ds = [3, 6, 9, 12, 15] del ds[2] ds.append(4) print(sum(ds)) kết quả in ra màn hình là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c307c477df33",
+      "item_id": "SEED_SA_B25_01",
+      "blueprint_id": "SEED_B25_SA_01",
+      "bai_hoc": "Bài 25",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC1",
+        "CC2",
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn lệnh xử lý xâu:\n```python\ns = 'lap trinh python lop 10'\ntu = s.split()\nprint(len(tu))\n```\nKết quả in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lệnh find()",
+        "Lệnh split() và join()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c307c477df33",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "5",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "`s.split()` tách xâu thành 5 từ `['lap', 'trinh', 'python', 'lop', '10']`, do đó `len(tu) == 5`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 25, trang 125"
+    },
+    "param_fingerprint": "6a5de90a930d382b",
+    "norm_stem": "cho đoạn lệnh xử lý xâu: python s = 'lap trinh python lop 10' tu = s.split() print(len(tu)) kết quả in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c1822383bf98",
+      "item_id": "SEED_SA_B27_01",
+      "blueprint_id": "SEED_B27_SA_01",
+      "bai_hoc": "Bài 27",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho hàm và lời gọi:\n```python\ndef tinh(a, b, c):\n    return a * b - c\n\nprint(tinh(4, 7, 5))\n```\nKết quả in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Tham số và đối số của hàm"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c1822383bf98",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "23",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Truyền đúng thứ tự đối số `a = 4, b = 7, c = 5`, hàm trả về `4 * 7 - 5 = 23`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 27, trang 132"
+    },
+    "param_fingerprint": "817e8a9cfad0b6e8",
+    "norm_stem": "cho hàm và lời gọi: python def tinh(a, b, c): return a * b - c print(tinh(4, 7, 5)) kết quả in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_9301c57e52c2",
+      "item_id": "SEED_SA_B28_01",
+      "blueprint_id": "SEED_B28_SA_01",
+      "bai_hoc": "Bài 28",
+      "muc_do": "VD",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn chương trình:\n```python\ntong = 5\ndef tang(k):\n    global tong\n    tong = tong + k\n\ntang(7)\ntang(4)\nprint(tong)\n```\nKết quả in ra màn hình là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": true,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Biến cục bộ và biến toàn cục"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_9301c57e52c2",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "16",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Vì có `global tong`, lần gọi `tang(7)` đổi `tong` thành 12, lần gọi `tang(4)` đổi `tong` thành 16.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 28, trang 139"
+    },
+    "param_fingerprint": "8214e50fad290145",
+    "norm_stem": "cho đoạn chương trình: python tong = 5 def tang(k): global tong tong = tong + k tang(7) tang(4) print(tong) kết quả in ra màn hình là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_6df8230ecc9c",
+      "item_id": "SEED_SA_B30_01",
+      "blueprint_id": "SEED_B30_SA_01",
+      "bai_hoc": "Bài 30",
+      "muc_do": "TH",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một học sinh viết hàm tính tổng các số từ 1 đến `n` nhưng bị lỗi biên như sau:\n```python\ndef tong_den(n):\n    s = 0\n    for i in range(1, n):\n        s = s + i\n    return s\n```\nKhi chạy thử `print(tong_den(5))`, chương trình đang in ra kết quả sai là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [],
+      "glossary_terms": [
+        "Lỗi lôgic và kiểm thử chương trình"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_6df8230ecc9c",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "10",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Do viết `range(1, n)` thay vì `range(1, n + 1)`, vòng lặp chỉ cộng `1 + 2 + 3 + 4 = 10` (thiếu số 5).",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 30, trang 146"
+    },
+    "param_fingerprint": "c4de716c76e63952",
+    "norm_stem": "một học sinh viết hàm tính tổng các số từ 1 đến n nhưng bị lỗi biên như sau: python def tong_den(n): s = 0 for i in range(1, n): s = s + i return s khi chạy thử print(tong_den(5)) , chương trình đang in ra kết quả sai là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_5c3a5e466a25",
+      "item_id": "SEED_SA_B31_01",
+      "blueprint_id": "SEED_B31_SA_01",
+      "bai_hoc": "Bài 31",
+      "muc_do": "VD",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn chương trình thống kê:\n```python\ndiem = [6, 8, 9, 5, 10, 7, 8]\ndem = 0\nfor x in diem:\n    if x >= 8:\n        dem += 1\nprint(dem)\n```\nKết quả in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_5c3a5e466a25",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "4",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Các phần tử `>= 8` trong danh sách là `8, 9, 10, 8` gồm 4 phần tử.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 31, trang 150"
+    },
+    "param_fingerprint": "f88a76a5a20d2808",
+    "norm_stem": "cho đoạn chương trình thống kê: python diem = [6, 8, 9, 5, 10, 7, 8] dem = 0 for x in diem: if x >= 8: dem += 1 print(dem) kết quả in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_83abc37c9b33",
+      "item_id": "SEED_SA_B32_01",
+      "blueprint_id": "SEED_B32_SA_01",
+      "bai_hoc": "Bài 32",
+      "muc_do": "VD",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "chi_bao_NLc": [
+        "CC2",
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cho đoạn chương trình:\n```python\nchuoi = '12,15,8,20'\nds = [int(x) for x in chuoi.split(',')]\nprint(max(ds) - min(ds))\n```\nKết quả in ra là bao nhiêu?",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "",
+      "yeu_cau_hoc_sinh": "",
+      "visible_tests": [],
+      "grading_mode": "",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_83abc37c9b33",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "12",
+      "dap_an_mau": "",
+      "hidden_tests": [],
+      "ast_rubric_checks": {},
+      "verified_explanation": "Danh sách số nguyên thu được là `[12, 15, 8, 20]`. Hiệu giữa lớn nhất và nhỏ nhất là `20 - 8 = 12`.",
+      "tieu_chi_cham_diem": [],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 32, trang 154"
+    },
+    "param_fingerprint": "c7de86ad92622d1a",
+    "norm_stem": "cho đoạn chương trình: python chuoi = '12,15,8,20' ds = [int(x) for x in chuoi.split(',')] print(max(ds) - min(ds)) kết quả in ra là bao nhiêu",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_35f58ebbf0d2",
+      "item_id": "SEED_EC_B16_01",
+      "blueprint_id": "SEED_B16_EC_01",
+      "bai_hoc": "Bài 16",
+      "muc_do": "NB",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một cửa hàng văn phòng phẩm cần tính nhanh tổng số lượng và tổng tiền đơn giản từ hai số nguyên nhập vào.\nViết chương trình nhập hai số nguyên `a` và `b` (mỗi số trên một dòng) rồi in ra trên 2 dòng lần lượt: tổng `a + b` và tích `a * b`.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một cửa hàng văn phòng phẩm cần tính nhanh tổng số lượng và tổng tiền đơn giản từ hai số nguyên nhập vào.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập hai số nguyên `a` và `b` (mỗi số trên một dòng) rồi in ra trên 2 dòng lần lượt: tổng `a + b` và tích `a * b`.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "4\n7\n",
+          "expected_stdout": "11\n28",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Đọc đúng hai số nguyên từ bàn phím bằng input() và int() (0.3đ)",
+        "Tính và in chính xác tổng và tích trên 2 dòng (0.5đ)",
+        "Vượt qua các bộ kiểm thử ẩn kể cả số 0 và số âm (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Ngôn ngữ lập trình bậc cao",
+        "Chế độ gõ lệnh trực tiếp và chế độ soạn thảo",
+        "Lệnh print()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_35f58ebbf0d2",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "a = int(input())\nb = int(input())\nprint(a + b)\nprint(a * b)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "0\n9\n",
+          "expected_stdout": "9\n0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "-5\n6\n",
+          "expected_stdout": "1\n-30",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "12\n15\n",
+          "expected_stdout": "27\n180",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_input": true,
+        "require_calls": [
+          "print"
+        ]
+      },
+      "verified_explanation": "Đọc hai số nguyên bằng `int(input())`, sau đó dùng hai lệnh `print()` in tổng và tích trên hai dòng riêng biệt.",
+      "tieu_chi_cham_diem": [
+        "Đọc đúng hai số nguyên từ bàn phím bằng input() và int() (0.3đ)",
+        "Tính và in chính xác tổng và tích trên 2 dòng (0.5đ)",
+        "Vượt qua các bộ kiểm thử ẩn kể cả số 0 và số âm (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 16, trang 90"
+    },
+    "param_fingerprint": "acfffaccf628e8e6",
+    "norm_stem": "một cửa hàng văn phòng phẩm cần tính nhanh tổng số lượng và tổng tiền đơn giản từ hai số nguyên nhập vào. viết chương trình nhập hai số nguyên a và b (mỗi số trên một dòng) rồi in ra trên 2 dòng lần lượt: tổng a + b và tích a * b .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_4d5cd41dcfbe",
+      "item_id": "SEED_EC_B17_01",
+      "blueprint_id": "SEED_B17_EC_01",
+      "bai_hoc": "Bài 17",
+      "muc_do": "TH",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một lớp học cần tính chu vi và diện tích bảng tin hình chữ nhật có chiều dài `dai` và chiều rộng `rong` (đơn vị mét).\nNhập hai số thực `dai` và `rong` (mỗi số một dòng). Dùng biến `chu_vi` và `dien_tich` để tính và in trên 1 dòng cách nhau bởi dấu cách: chu vi trước, diện tích sau.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một lớp học cần tính chu vi và diện tích bảng tin hình chữ nhật có chiều dài `dai` và chiều rộng `rong` (đơn vị mét).",
+      "yeu_cau_hoc_sinh": "Nhập hai số thực `dai` và `rong` (mỗi số một dòng). Dùng biến `chu_vi` và `dien_tich` để tính và in trên 1 dòng cách nhau bởi dấu cách: chu vi trước, diện tích sau.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "5.0\n3.0\n",
+          "expected_stdout": "16.0 15.0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Khai báo và gán đúng biến chiều dài, chiều rộng (0.3đ)",
+        "Tính chính xác chu vi và diện tích (0.5đ)",
+        "Đạt chính xác trên dữ liệu số thực ẩn (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Biến",
+        "Lệnh gán",
+        "Từ khoá"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_4d5cd41dcfbe",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "dai = float(input())\nrong = float(input())\nchu_vi = 2 * (dai + rong)\ndien_tich = dai * rong\nprint(chu_vi, dien_tich)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "4.5\n2.0\n",
+          "expected_stdout": "13.0 9.0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "10.2\n5.5\n",
+          "expected_stdout": "31.4 56.1",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "1.5\n1.5\n",
+          "expected_stdout": "6.0 2.25",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_input": true,
+        "min_stmt_count": 3
+      },
+      "verified_explanation": "Chuyển đổi dữ liệu nhập sang `float`, tính `chu_vi = 2 * (dai + rong)` và `dien_tich = dai * rong`, rồi in ra trên cùng một dòng.",
+      "tieu_chi_cham_diem": [
+        "Khai báo và gán đúng biến chiều dài, chiều rộng (0.3đ)",
+        "Tính chính xác chu vi và diện tích (0.5đ)",
+        "Đạt chính xác trên dữ liệu số thực ẩn (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 17, trang 92"
+    },
+    "param_fingerprint": "cef4ccc0c9866c25",
+    "norm_stem": "một lớp học cần tính chu vi và diện tích bảng tin hình chữ nhật có chiều dài dai và chiều rộng rong (đơn vị mét). nhập hai số thực dai và rong (mỗi số một dòng). dùng biến chu_vi và dien_tich để tính và in trên 1 dòng cách nhau bởi dấu cách: chu vi trước, diện tích sau.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_37e8d4083c38",
+      "item_id": "SEED_EC_B18_01",
+      "blueprint_id": "SEED_B18_EC_01",
+      "bai_hoc": "Bài 18",
+      "muc_do": "TH",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trạm thời tiết tự động đọc nhiệt độ theo độ C (`c`) và cần đổi sang độ F theo công thức `f = c * 9 / 5 + 32`.\nViết chương trình nhập một số thực `c` từ bàn phím, tính nhiệt độ độ F tương ứng và in ra làm tròn đến 1 chữ số thập phân (dùng `round(f, 1)`).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trạm thời tiết tự động đọc nhiệt độ theo độ C (`c`) và cần đổi sang độ F theo công thức `f = c * 9 / 5 + 32`.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập một số thực `c` từ bàn phím, tính nhiệt độ độ F tương ứng và in ra làm tròn đến 1 chữ số thập phân (dùng `round(f, 1)`).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "25\n",
+          "expected_stdout": "77.0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Đọc và chuyển đổi sang kiểu số thực float() (0.3đ)",
+        "Áp dụng đúng công thức quy đổi sang độ F (0.5đ)",
+        "Làm tròn chính xác trên cả nhiệt độ âm và biên 0 độ (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Lệnh input()",
+        "Kiểu dữ liệu cơ bản"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_37e8d4083c38",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "c = float(input())\nf = c * 9 / 5 + 32\nprint(round(f, 1))",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "0\n",
+          "expected_stdout": "32.0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "-10\n",
+          "expected_stdout": "14.0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "37.5\n",
+          "expected_stdout": "99.5",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "float_tol",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_input": true,
+        "require_calls": [
+          "float"
+        ]
+      },
+      "verified_explanation": "Dùng `float(input())` để đọc số thực `c`, áp dụng công thức `c * 9 / 5 + 32` và làm tròn 1 chữ số thập phân bằng `round(f, 1)`.",
+      "tieu_chi_cham_diem": [
+        "Đọc và chuyển đổi sang kiểu số thực float() (0.3đ)",
+        "Áp dụng đúng công thức quy đổi sang độ F (0.5đ)",
+        "Làm tròn chính xác trên cả nhiệt độ âm và biên 0 độ (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 18, trang 99"
+    },
+    "param_fingerprint": "7489b67053231999",
+    "norm_stem": "trạm thời tiết tự động đọc nhiệt độ theo độ c ( c ) và cần đổi sang độ f theo công thức f = c * 9 / 5 + 32 . viết chương trình nhập một số thực c từ bàn phím, tính nhiệt độ độ f tương ứng và in ra làm tròn đến 1 chữ số thập phân (dùng round(f, 1) ).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_e2ccb0eab386",
+      "item_id": "SEED_EC_B19_01",
+      "blueprint_id": "SEED_B19_EC_01",
+      "bai_hoc": "Bài 19",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Tiền nước sinh hoạt theo bậc thang: 10 m3 đầu giá 6000đ/m3; từ m3 thứ 11 đến 20 giá 8000đ/m3; từ m3 thứ 21 trở lên giá 10000đ/m3.\nViết chương trình nhập số nguyên không âm `m3` (số mét khối nước) và sử dụng cấu trúc `if / elif / else` để tính và in ra tổng tiền nước phải trả (số nguyên).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Tiền nước sinh hoạt theo bậc thang: 10 m3 đầu giá 6000đ/m3; từ m3 thứ 11 đến 20 giá 8000đ/m3; từ m3 thứ 21 trở lên giá 10000đ/m3.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập số nguyên không âm `m3` (số mét khối nước) và sử dụng cấu trúc `if / elif / else` để tính và in ra tổng tiền nước phải trả (số nguyên).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "15\n",
+          "expected_stdout": "100000",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Sử dụng đúng cấu trúc rẽ nhánh if/elif/else (0.3đ)",
+        "Tính lũy tiến chính xác cho cả 3 bậc giá (0.5đ)",
+        "Xử lý đúng các giá trị biên 0, 10, 20 và trên 20 (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Biểu thức lôgic",
+        "Câu lệnh rẽ nhánh if"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_e2ccb0eab386",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "m3 = int(input())\nif m3 <= 10:\n    tien = m3 * 6000\nelif m3 <= 20:\n    tien = 10 * 6000 + (m3 - 10) * 8000\nelse:\n    tien = 10 * 6000 + 10 * 8000 + (m3 - 20) * 10000\nprint(tien)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "0\n",
+          "expected_stdout": "0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "10\n",
+          "expected_stdout": "60000",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "25\n",
+          "expected_stdout": "190000",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_if": true,
+        "require_elif": true,
+        "require_input": true
+      },
+      "verified_explanation": "Chia đúng 3 ngưỡng `<= 10`, `<= 20` và `> 20` bằng `if / elif / else`, cộng lũy tiến từng bậc.",
+      "tieu_chi_cham_diem": [
+        "Sử dụng đúng cấu trúc rẽ nhánh if/elif/else (0.3đ)",
+        "Tính lũy tiến chính xác cho cả 3 bậc giá (0.5đ)",
+        "Xử lý đúng các giá trị biên 0, 10, 20 và trên 20 (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 19, trang 102"
+    },
+    "param_fingerprint": "580877934a03825d",
+    "norm_stem": "tiền nước sinh hoạt theo bậc thang: 10 m3 đầu giá 6000đ/m3 từ m3 thứ 11 đến 20 giá 8000đ/m3 từ m3 thứ 21 trở lên giá 10000đ/m3. viết chương trình nhập số nguyên không âm m3 (số mét khối nước) và sử dụng cấu trúc if / elif / else để tính và in ra tổng tiền nước phải trả (số nguyên).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_cc0d0fd61f8d",
+      "item_id": "SEED_EC_B20_01",
+      "blueprint_id": "SEED_B20_EC_01",
+      "bai_hoc": "Bài 20",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cần tính tổng các số nguyên dương chia hết cho 3 trong đoạn từ 1 đến `n`.\nViết chương trình nhập số nguyên dương `n`, sử dụng vòng lặp `for` với `range()` để tính và in ra tổng tất cả các số từ 1 đến `n` chia hết cho 3.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Cần tính tổng các số nguyên dương chia hết cho 3 trong đoạn từ 1 đến `n`.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập số nguyên dương `n`, sử dụng vòng lặp `for` với `range()` để tính và in ra tổng tất cả các số từ 1 đến `n` chia hết cho 3.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "10\n",
+          "expected_stdout": "18",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Dùng vòng lặp for kết hợp range() đúng biên n + 1 (0.3đ)",
+        "Kiểm tra điều kiện chia hết cho 3 và cộng dồn chính xác (0.5đ)",
+        "Đạt 100% các bộ test ẩn gồm trường hợp nhỏ hơn 3 và bội của 3 (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Câu lệnh lặp for",
+        "Lệnh range()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_cc0d0fd61f8d",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "n = int(input())\ntong = 0\nfor i in range(1, n + 1):\n    if i % 3 == 0:\n        tong += i\nprint(tong)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "2\n",
+          "expected_stdout": "0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "6\n",
+          "expected_stdout": "9",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "15\n",
+          "expected_stdout": "45",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_for": true,
+        "require_calls": [
+          "range"
+        ],
+        "require_input": true
+      },
+      "verified_explanation": "Duyệt `i` từ 1 đến `n` bằng `range(1, n + 1)`, kiểm tra `i % 3 == 0` để cộng dồn vào biến `tong`.",
+      "tieu_chi_cham_diem": [
+        "Dùng vòng lặp for kết hợp range() đúng biên n + 1 (0.3đ)",
+        "Kiểm tra điều kiện chia hết cho 3 và cộng dồn chính xác (0.5đ)",
+        "Đạt 100% các bộ test ẩn gồm trường hợp nhỏ hơn 3 và bội của 3 (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 20, trang 106"
+    },
+    "param_fingerprint": "8365d4a88e00bb7e",
+    "norm_stem": "cần tính tổng các số nguyên dương chia hết cho 3 trong đoạn từ 1 đến n . viết chương trình nhập số nguyên dương n , sử dụng vòng lặp for với range() để tính và in ra tổng tất cả các số từ 1 đến n chia hết cho 3.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_dc49560b1cbb",
+      "item_id": "SEED_EC_B21_01",
+      "blueprint_id": "SEED_B21_EC_01",
+      "bai_hoc": "Bài 21",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một kế hoạch tiết kiệm ngày thứ `k` bỏ vào quỹ `k` nghìn đồng (`1 + 2 + ... + k`). Cần tìm số ngày ít nhất để tổng tiền đạt tối thiểu `M` nghìn đồng.\nViết chương trình nhập số nguyên dương `M`, sử dụng vòng lặp `while` tìm và in ra số nguyên dương `k` nhỏ nhất sao cho `1 + 2 + ... + k >= M`.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một kế hoạch tiết kiệm ngày thứ `k` bỏ vào quỹ `k` nghìn đồng (`1 + 2 + ... + k`). Cần tìm số ngày ít nhất để tổng tiền đạt tối thiểu `M` nghìn đồng.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập số nguyên dương `M`, sử dụng vòng lặp `while` tìm và in ra số nguyên dương `k` nhỏ nhất sao cho `1 + 2 + ... + k >= M`.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "10\n",
+          "expected_stdout": "4",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Sử dụng đúng cấu trúc vòng lặp while với điều kiện dừng an toàn (0.4đ)",
+        "Tìm chính xác giá trị k nhỏ nhất thỏa mãn tổng >= M (0.4đ)",
+        "Đạt chính xác trên giá trị biên M = 1 và các bộ kiểm thử ẩn (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Câu lệnh lặp while"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_dc49560b1cbb",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "M = int(input())\ntong = 0\nk = 0\nwhile tong < M:\n    k += 1\n    tong += k\nprint(k)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "1\n",
+          "expected_stdout": "1",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "11\n",
+          "expected_stdout": "5",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "55\n",
+          "expected_stdout": "10",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_while": true,
+        "require_input": true
+      },
+      "verified_explanation": "Khởi tạo `tong = 0, k = 0`; lặp `while tong < M` để tăng `k` lên 1 và cộng `k` vào `tong` cho tới khi `tong >= M`.",
+      "tieu_chi_cham_diem": [
+        "Sử dụng đúng cấu trúc vòng lặp while với điều kiện dừng an toàn (0.4đ)",
+        "Tìm chính xác giá trị k nhỏ nhất thỏa mãn tổng >= M (0.4đ)",
+        "Đạt chính xác trên giá trị biên M = 1 và các bộ kiểm thử ẩn (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 21, trang 109"
+    },
+    "param_fingerprint": "870369a6ceda62b8",
+    "norm_stem": "một kế hoạch tiết kiệm ngày thứ k bỏ vào quỹ k nghìn đồng ( 1 + 2 + ... + k ). cần tìm số ngày ít nhất để tổng tiền đạt tối thiểu m nghìn đồng. viết chương trình nhập số nguyên dương m , sử dụng vòng lặp while tìm và in ra số nguyên dương k nhỏ nhất sao cho 1 + 2 + ... + k >= m .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_7b1df6cec1fb",
+      "item_id": "SEED_EC_B22_01",
+      "blueprint_id": "SEED_B22_EC_MAX_01",
+      "bai_hoc": "Bài 22",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trạm khí tượng lưu nhiệt độ các ngày trong tuần vào danh sách `nhiet_do = [26, 31, 29, 34, 30]`.\nViết đoạn chương trình bắt đầu bằng `nhiet_do = [26, 31, 29, 34, 30]` để tìm và in ra nhiệt độ cao nhất trong danh sách bằng vòng lặp `for` (**không sử dụng hàm `max()`**).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trạm khí tượng lưu nhiệt độ các ngày trong tuần vào danh sách `nhiet_do = [26, 31, 29, 34, 30]`.",
+      "yeu_cau_hoc_sinh": "Viết đoạn chương trình bắt đầu bằng `nhiet_do = [26, 31, 29, 34, 30]` để tìm và in ra nhiệt độ cao nhất trong danh sách bằng vòng lặp `for` (**không sử dụng hàm `max()`**).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": "34",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "nhiet_do": [
+              26,
+              31,
+              29,
+              34,
+              30
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "legacy_var_override",
+      "entry_function": "",
+      "input_var_names": [
+        "nhiet_do"
+      ],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Khởi tạo giá trị lớn nhất từ phần tử đầu tiên của danh sách (0.3đ)",
+        "Duyệt danh sách bằng for và so sánh cập nhật, không dùng hàm max() (0.5đ)",
+        "Chạy đúng trên các bộ kiểm thử ẩn gồm cả nhiệt độ âm (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Danh sách (list)",
+        "Phương thức append()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_7b1df6cec1fb",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "nhiet_do = [26, 31, 29, 34, 30]\nlon_nhat = nhiet_do[0]\nfor t in nhiet_do:\n    if t > lon_nhat:\n        lon_nhat = t\nprint(lon_nhat)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "-3",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "nhiet_do": [
+              -8,
+              -3,
+              -12,
+              -5
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "19",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "nhiet_do": [
+              19
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "41",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "nhiet_do": [
+              22,
+              22,
+              41,
+              18,
+              41
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_for": true,
+        "require_if": true,
+        "forbid_calls": [
+          "max"
+        ]
+      },
+      "verified_explanation": "Khởi tạo `lon_nhat = nhiet_do[0]` (để xử lý đúng cả danh sách toàn số âm), duyệt bằng `for` và cập nhật khi gặp phần tử lớn hơn.",
+      "tieu_chi_cham_diem": [
+        "Khởi tạo giá trị lớn nhất từ phần tử đầu tiên của danh sách (0.3đ)",
+        "Duyệt danh sách bằng for và so sánh cập nhật, không dùng hàm max() (0.5đ)",
+        "Chạy đúng trên các bộ kiểm thử ẩn gồm cả nhiệt độ âm (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 22, trang 112"
+    },
+    "param_fingerprint": "14ca30a2d1f415d8",
+    "norm_stem": "trạm khí tượng lưu nhiệt độ các ngày trong tuần vào danh sách nhiet_do = [26, 31, 29, 34, 30] . viết đoạn chương trình bắt đầu bằng nhiet_do = [26, 31, 29, 34, 30] để tìm và in ra nhiệt độ cao nhất trong danh sách bằng vòng lặp for (**không sử dụng hàm max() **).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c9f81e78c65f",
+      "item_id": "SEED_EC_B22_02",
+      "blueprint_id": "SEED_B22_EC_APPEND_02",
+      "bai_hoc": "Bài 22",
+      "muc_do": "TH",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Giáo viên muốn lọc ra các điểm kiểm tra đạt loại giỏi (`>= 8`) từ danh sách điểm nguyên nhập vào.\nNhập số nguyên `n`, sau đó nhập `n` số nguyên trên các dòng tiếp theo. Dùng phương thức `append()` tạo danh sách các điểm `>= 8` theo đúng thứ tự nhập và in danh sách đó ra màn hình.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Giáo viên muốn lọc ra các điểm kiểm tra đạt loại giỏi (`>= 8`) từ danh sách điểm nguyên nhập vào.",
+      "yeu_cau_hoc_sinh": "Nhập số nguyên `n`, sau đó nhập `n` số nguyên trên các dòng tiếp theo. Dùng phương thức `append()` tạo danh sách các điểm `>= 8` theo đúng thứ tự nhập và in danh sách đó ra màn hình.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "4\n7\n9\n8\n6\n",
+          "expected_stdout": "[9, 8]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Khởi tạo danh sách rỗng và đọc đủ n phần tử (0.3đ)",
+        "Dùng phương thức append() lọc đúng phần tử >= 8 (0.5đ)",
+        "Chạy đúng cả trường hợp không có điểm nào >= 8 (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Danh sách (list)",
+        "Phương thức append()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c9f81e78c65f",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "n = int(input())\ngioi = []\nfor i in range(n):\n    x = int(input())\n    if x >= 8:\n        gioi.append(x)\nprint(gioi)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "3\n5\n6\n7\n",
+          "expected_stdout": "[]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "3\n10\n8\n10\n",
+          "expected_stdout": "[10, 8, 10]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "5\n4\n8\n7\n9\n10\n",
+          "expected_stdout": "[8, 9, 10]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_for": true,
+        "require_calls": [
+          "append"
+        ],
+        "require_input": true
+      },
+      "verified_explanation": "Khởi tạo danh sách rỗng `gioi = []`, duyệt `n` lượt đọc điểm, nếu `x >= 8` thì gọi `gioi.append(x)` và cuối cùng in `gioi`.",
+      "tieu_chi_cham_diem": [
+        "Khởi tạo danh sách rỗng và đọc đủ n phần tử (0.3đ)",
+        "Dùng phương thức append() lọc đúng phần tử >= 8 (0.5đ)",
+        "Chạy đúng cả trường hợp không có điểm nào >= 8 (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 22, trang 114"
+    },
+    "param_fingerprint": "f0cc6791324a7cd1",
+    "norm_stem": "giáo viên muốn lọc ra các điểm kiểm tra đạt loại giỏi ( >= 8 ) từ danh sách điểm nguyên nhập vào. nhập số nguyên n , sau đó nhập n số nguyên trên các dòng tiếp theo. dùng phương thức append() tạo danh sách các điểm >= 8 theo đúng thứ tự nhập và in danh sách đó ra màn hình.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_0e78ff967aac",
+      "item_id": "SEED_EC_B23_01",
+      "blueprint_id": "SEED_B23_EC_01",
+      "bai_hoc": "Bài 23",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một thiết bị cảm biến ghi lại danh sách số đo `so_lieu = [12, 4, 18, 7, 25]` và cần giữ lại các giá trị đạt từ `nguong = 10` trở lên.\nViết đoạn chương trình bắt đầu bằng `so_lieu = [12, 4, 18, 7, 25]` và `nguong = 10`, loại bỏ các phần tử nhỏ hơn `nguong` (giữ nguyên thứ tự các phần tử còn lại) rồi in danh sách kết quả.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một thiết bị cảm biến ghi lại danh sách số đo `so_lieu = [12, 4, 18, 7, 25]` và cần giữ lại các giá trị đạt từ `nguong = 10` trở lên.",
+      "yeu_cau_hoc_sinh": "Viết đoạn chương trình bắt đầu bằng `so_lieu = [12, 4, 18, 7, 25]` và `nguong = 10`, loại bỏ các phần tử nhỏ hơn `nguong` (giữ nguyên thứ tự các phần tử còn lại) rồi in danh sách kết quả.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": "[12, 18, 25]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_lieu": [
+              12,
+              4,
+              18,
+              7,
+              25
+            ],
+            "nguong": 10
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "legacy_var_override",
+      "entry_function": "",
+      "input_var_names": [
+        "so_lieu",
+        "nguong"
+      ],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Duyệt danh sách và so sánh chính xác với ngưỡng (0.4đ)",
+        "Giữ nguyên thứ tự các phần tử >= nguong (0.4đ)",
+        "Vượt qua các test ẩn kể cả trường hợp kết quả rỗng (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Toán tử in"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_0e78ff967aac",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "so_lieu = [12, 4, 18, 7, 25]\nnguong = 10\nkq = []\nfor x in so_lieu:\n    if x >= nguong:\n        kq.append(x)\nprint(kq)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "[]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_lieu": [
+              1,
+              2,
+              3
+            ],
+            "nguong": 5
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "[10, 10, 11]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_lieu": [
+              10,
+              9,
+              10,
+              11
+            ],
+            "nguong": 10
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "[0, 5]",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_lieu": [
+              -5,
+              0,
+              5,
+              -2
+            ],
+            "nguong": 0
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_loop": true,
+        "require_if": true
+      },
+      "verified_explanation": "Duyệt qua từng phần tử của `so_lieu`, giữ lại các phần tử thỏa `x >= nguong` vào danh sách kết quả (tránh lỗi bỏ sót phần tử khi xóa trực tiếp trong lúc duyệt xuôi).",
+      "tieu_chi_cham_diem": [
+        "Duyệt danh sách và so sánh chính xác với ngưỡng (0.4đ)",
+        "Giữ nguyên thứ tự các phần tử >= nguong (0.4đ)",
+        "Vượt qua các test ẩn kể cả trường hợp kết quả rỗng (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 23, trang 116"
+    },
+    "param_fingerprint": "e10edc6e09cc2cdc",
+    "norm_stem": "một thiết bị cảm biến ghi lại danh sách số đo so_lieu = [12, 4, 18, 7, 25] và cần giữ lại các giá trị đạt từ nguong = 10 trở lên. viết đoạn chương trình bắt đầu bằng so_lieu = [12, 4, 18, 7, 25] và nguong = 10 , loại bỏ các phần tử nhỏ hơn nguong (giữ nguyên thứ tự các phần tử còn lại) rồi in danh sách kết quả.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_b17fb483d04f",
+      "item_id": "SEED_EC_B24_01",
+      "blueprint_id": "SEED_B24_EC_REV_01",
+      "bai_hoc": "Bài 24",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong trò chơi mã hóa đơn giản, cần đảo ngược thứ tự các kí tự của một xâu nhập vào bằng vòng lặp.\nViết chương trình nhập một xâu kí tự `s`, dùng vòng lặp `for` tạo và in ra xâu đảo ngược của `s` (**không sử dụng `reversed()` và không dùng lát cắt bước âm `[::-1]`**).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trong trò chơi mã hóa đơn giản, cần đảo ngược thứ tự các kí tự của một xâu nhập vào bằng vòng lặp.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập một xâu kí tự `s`, dùng vòng lặp `for` tạo và in ra xâu đảo ngược của `s` (**không sử dụng `reversed()` và không dùng lát cắt bước âm `[::-1]`**).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "Python\n",
+          "expected_stdout": "nohtyP",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Đọc xâu đầu vào và dùng vòng lặp for duyệt kí tự (0.3đ)",
+        "Ghép đảo ngược chính xác không dùng reversed() hay [::-1] (0.5đ)",
+        "Chạy đúng với xâu 1 kí tự, xâu có dấu cách và chữ số (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Xâu kí tự (str)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_b17fb483d04f",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "s = input()\ndao = ''\nfor ch in s:\n    dao = ch + dao\nprint(dao)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "Tin10\n",
+          "expected_stdout": "01niT",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "A\n",
+          "expected_stdout": "A",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "ab cd\n",
+          "expected_stdout": "dc ba",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_for": true,
+        "require_input": true,
+        "forbid_calls": [
+          "reversed"
+        ],
+        "forbid_neg_step_slice": true
+      },
+      "verified_explanation": "Khởi tạo xâu rỗng `dao = ''`, duyệt từng kí tự `ch` trong `s` và ghép lên đầu (`dao = ch + dao`).",
+      "tieu_chi_cham_diem": [
+        "Đọc xâu đầu vào và dùng vòng lặp for duyệt kí tự (0.3đ)",
+        "Ghép đảo ngược chính xác không dùng reversed() hay [::-1] (0.5đ)",
+        "Chạy đúng với xâu 1 kí tự, xâu có dấu cách và chữ số (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 24, trang 121"
+    },
+    "param_fingerprint": "3964eaefa4e227e0",
+    "norm_stem": "trong trò chơi mã hóa đơn giản, cần đảo ngược thứ tự các kí tự của một xâu nhập vào bằng vòng lặp. viết chương trình nhập một xâu kí tự s , dùng vòng lặp for tạo và in ra xâu đảo ngược của s (**không sử dụng reversed() và không dùng lát cắt bước âm [::-1] **).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_8b1334de75e1",
+      "item_id": "SEED_EC_B25_01",
+      "blueprint_id": "SEED_B25_EC_NORM_01",
+      "bai_hoc": "Bài 25",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS2"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Hệ thống đăng ký câu lạc bộ nhận được xâu họ tên chứa nhiều dấu cách thừa và viết hoa/thường lộn xộn: `ho_ten = '  nGuYeN   mInH   aN  '`.\nViết đoạn chương trình bắt đầu bằng `ho_ten = '  nGuYeN   mInH   aN  '`, sử dụng `split()` và `join()` để xóa khoảng trắng thừa và viết hoa chữ cái đầu mỗi từ, sau đó in kết quả.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Hệ thống đăng ký câu lạc bộ nhận được xâu họ tên chứa nhiều dấu cách thừa và viết hoa/thường lộn xộn: `ho_ten = '  nGuYeN   mInH   aN  '`.",
+      "yeu_cau_hoc_sinh": "Viết đoạn chương trình bắt đầu bằng `ho_ten = '  nGuYeN   mInH   aN  '`, sử dụng `split()` và `join()` để xóa khoảng trắng thừa và viết hoa chữ cái đầu mỗi từ, sau đó in kết quả.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": "Nguyen Minh An",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "ho_ten": "  nGuYeN   mInH   aN  "
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "legacy_var_override",
+      "entry_function": "",
+      "input_var_names": [
+        "ho_ten"
+      ],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Sử dụng split() để loại bỏ khoảng trắng thừa (0.3đ)",
+        "Chuẩn hóa chữ hoa đầu từ và ghép lại bằng join() (0.5đ)",
+        "Đạt chính xác trên các bộ họ tên ẩn (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Lệnh find()",
+        "Lệnh split() và join()"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_8b1334de75e1",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "ho_ten = '  nGuYeN   mInH   aN  '\ntu = ho_ten.split()\nchuan = [t.capitalize() for t in tu]\nprint(' '.join(chuan))",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "Tran Thi Binh",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "ho_ten": "tran    thi   binh"
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "Le Hoang Nam",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "ho_ten": "   LE HOANG NAM   "
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "Pham Khanh",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "ho_ten": "pHaM   kHaNh"
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_calls": [
+          "split",
+          "join"
+        ]
+      },
+      "verified_explanation": "Dùng `ho_ten.split()` tách sạch mọi dấu cách thừa thành danh sách từ, chuẩn hóa từng từ bằng `capitalize()` rồi nối lại bằng `' '.join(...)`.",
+      "tieu_chi_cham_diem": [
+        "Sử dụng split() để loại bỏ khoảng trắng thừa (0.3đ)",
+        "Chuẩn hóa chữ hoa đầu từ và ghép lại bằng join() (0.5đ)",
+        "Đạt chính xác trên các bộ họ tên ẩn (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 25, trang 125"
+    },
+    "param_fingerprint": "e461d6525ca41079",
+    "norm_stem": "hệ thống đăng ký câu lạc bộ nhận được xâu họ tên chứa nhiều dấu cách thừa và viết hoa/thường lộn xộn: ho_ten = ' nguyen minh an ' . viết đoạn chương trình bắt đầu bằng ho_ten = ' nguyen minh an ' , sử dụng split() và join() để xóa khoảng trắng thừa và viết hoa chữ cái đầu mỗi từ, sau đó in kết quả.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_9fdcf41c869e",
+      "item_id": "SEED_EC_B26_01",
+      "blueprint_id": "SEED_B26_EC_FUNC_01",
+      "bai_hoc": "Bài 26",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong bài toán số học, ta thường cần biết một số nguyên dương có bao nhiêu ước nguyên dương.\nViết hàm `dem_uoc_so(n)` nhận một số nguyên `n` và trả về (`return`) số lượng ước nguyên dương của `n` (nếu `n <= 0` thì trả về `0`).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trong bài toán số học, ta thường cần biết một số nguyên dương có bao nhiêu ước nguyên dương.",
+      "yeu_cau_hoc_sinh": "Viết hàm `dem_uoc_so(n)` nhận một số nguyên `n` và trả về (`return`) số lượng ước nguyên dương của `n` (nếu `n <= 0` thì trả về `0`).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            12
+          ],
+          "call_kwargs": {},
+          "expected_return": 6,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "function_call",
+      "entry_function": "dem_uoc_so",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Định nghĩa đúng hàm `dem_uoc_so(n)` và trả về giá trị bằng `return` (0.3đ)",
+        "Đếm chính xác số ước nguyên dương bằng vòng lặp `for` (0.5đ)",
+        "Xử lý đúng trường hợp biên `n <= 0`, `n = 1` và số nguyên tố (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Hàm trong Python"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_9fdcf41c869e",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "def dem_uoc_so(n):\n    if n <= 0:\n        return 0\n    dem = 0\n    for i in range(1, n + 1):\n        if n % i == 0:\n            dem += 1\n    return dem",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            1
+          ],
+          "call_kwargs": {},
+          "expected_return": 1,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            7
+          ],
+          "call_kwargs": {},
+          "expected_return": 2,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            0
+          ],
+          "call_kwargs": {},
+          "expected_return": 0,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_def": true,
+        "required_functions": [
+          "dem_uoc_so"
+        ],
+        "require_return": true,
+        "require_for": true
+      },
+      "verified_explanation": "Kiểm tra biên `n <= 0` trả về `0`, sau đó dùng vòng `for` duyệt `1..n` đếm các số `i` thỏa `n % i == 0` và `return dem`.",
+      "tieu_chi_cham_diem": [
+        "Định nghĩa đúng hàm `dem_uoc_so(n)` và trả về giá trị bằng `return` (0.3đ)",
+        "Đếm chính xác số ước nguyên dương bằng vòng lặp `for` (0.5đ)",
+        "Xử lý đúng trường hợp biên `n <= 0`, `n = 1` và số nguyên tố (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 26, trang 129"
+    },
+    "param_fingerprint": "5e8e6d7d5d3f73f9",
+    "norm_stem": "trong bài toán số học, ta thường cần biết một số nguyên dương có bao nhiêu ước nguyên dương. viết hàm dem_uoc_so(n) nhận một số nguyên n và trả về ( return ) số lượng ước nguyên dương của n (nếu n <= 0 thì trả về 0 ).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_5a3a5acff766",
+      "item_id": "SEED_EC_B27_01",
+      "blueprint_id": "SEED_B27_EC_FUNC_01",
+      "bai_hoc": "Bài 27",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Cần xây dựng hàm hình học tính diện tích tam giác khi biết độ dài 3 cạnh `a, b, c` bằng công thức Heron.\nViết hàm `tinh_dien_tich_tam_giac(a, b, c)` (có dùng `math.sqrt`): nếu `a, b, c` lập thành tam giác hợp lệ thì trả về diện tích làm tròn 2 chữ số thập phân; ngược lại trả về `-1.0`.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Cần xây dựng hàm hình học tính diện tích tam giác khi biết độ dài 3 cạnh `a, b, c` bằng công thức Heron.",
+      "yeu_cau_hoc_sinh": "Viết hàm `tinh_dien_tich_tam_giac(a, b, c)` (có dùng `math.sqrt`): nếu `a, b, c` lập thành tam giác hợp lệ thì trả về diện tích làm tròn 2 chữ số thập phân; ngược lại trả về `-1.0`.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            3,
+            4,
+            5
+          ],
+          "call_kwargs": {},
+          "expected_return": 6.0,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "function_call",
+      "entry_function": "tinh_dien_tich_tam_giac",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Định nghĩa đúng hàm 3 tham số và trả về bằng `return` (0.3đ)",
+        "Kiểm tra bất đẳng thức tam giác và tính Heron bằng `math.sqrt` (0.5đ)",
+        "Trả về `-1.0` cho tam giác không hợp lệ ở các test ẩn (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Tham số và đối số của hàm"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_5a3a5acff766",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "import math\ndef tinh_dien_tich_tam_giac(a, b, c):\n    if a <= 0 or b <= 0 or c <= 0 or a + b <= c or a + c <= b or b + c <= a:\n        return -1.0\n    p = (a + b + c) / 2\n    s = math.sqrt(p * (p - a) * (p - b) * (p - c))\n    return round(s, 2)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            1,
+            2,
+            3
+          ],
+          "call_kwargs": {},
+          "expected_return": -1.0,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            5,
+            12,
+            13
+          ],
+          "call_kwargs": {},
+          "expected_return": 30.0,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            5,
+            5,
+            6
+          ],
+          "call_kwargs": {},
+          "expected_return": 12.0,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_def": true,
+        "required_functions": [
+          "tinh_dien_tich_tam_giac"
+        ],
+        "require_return": true,
+        "require_calls": [
+          "sqrt"
+        ]
+      },
+      "verified_explanation": "Kiểm tra điều kiện 3 cạnh dương và bất đẳng thức tam giác; nếu hợp lệ thì tính nửa chu vi `p` và diện tích `math.sqrt(p*(p-a)*(p-b)*(p-c))`.",
+      "tieu_chi_cham_diem": [
+        "Định nghĩa đúng hàm 3 tham số và trả về bằng `return` (0.3đ)",
+        "Kiểm tra bất đẳng thức tam giác và tính Heron bằng `math.sqrt` (0.5đ)",
+        "Trả về `-1.0` cho tam giác không hợp lệ ở các test ẩn (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 27, trang 132"
+    },
+    "param_fingerprint": "442df25f26c3f3f6",
+    "norm_stem": "cần xây dựng hàm hình học tính diện tích tam giác khi biết độ dài 3 cạnh a, b, c bằng công thức heron. viết hàm tinh_dien_tich_tam_giac(a, b, c) (có dùng math.sqrt ): nếu a, b, c lập thành tam giác hợp lệ thì trả về diện tích làm tròn 2 chữ số thập phân ngược lại trả về -1.0 .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_c630159db6d0",
+      "item_id": "SEED_EC_B28_01",
+      "blueprint_id": "SEED_B28_EC_GLOBAL_01",
+      "bai_hoc": "Bài 28",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một trò chơi giáo dục quản lý tổng điểm bằng biến toàn cục `tong_diem = 10` và cập nhật điểm thưởng thông qua hàm.\nKhai báo biến toàn cục `tong_diem = 10`. Viết hàm `cong_diem_tich_luy(diem_them)` dùng từ khóa `global tong_diem` để cộng `diem_them` vào `tong_diem` (nếu `diem_them > 0`) rồi trả về giá trị `tong_diem` sau cập nhật.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một trò chơi giáo dục quản lý tổng điểm bằng biến toàn cục `tong_diem = 10` và cập nhật điểm thưởng thông qua hàm.",
+      "yeu_cau_hoc_sinh": "Khai báo biến toàn cục `tong_diem = 10`. Viết hàm `cong_diem_tich_luy(diem_them)` dùng từ khóa `global tong_diem` để cộng `diem_them` vào `tong_diem` (nếu `diem_them > 0`) rồi trả về giá trị `tong_diem` sau cập nhật.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            5
+          ],
+          "call_kwargs": {},
+          "expected_return": 15,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "function_call",
+      "entry_function": "cong_diem_tich_luy",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": true,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Khai báo đúng biến toàn cục `tong_diem = 10` và dùng từ khóa `global` (0.4đ)",
+        "Cộng điểm dương và trả về đúng giá trị `tong_diem` mới (0.4đ)",
+        "Giữ nguyên điểm khi `diem_them <= 0` ở test ẩn (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Biến cục bộ và biến toàn cục"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_c630159db6d0",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "tong_diem = 10\ndef cong_diem_tich_luy(diem_them):\n    global tong_diem\n    if diem_them > 0:\n        tong_diem += diem_them\n    return tong_diem",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            0
+          ],
+          "call_kwargs": {},
+          "expected_return": 10,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            -4
+          ],
+          "call_kwargs": {},
+          "expected_return": 10,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            12
+          ],
+          "call_kwargs": {},
+          "expected_return": 22,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_def": true,
+        "required_functions": [
+          "cong_diem_tich_luy"
+        ],
+        "require_return": true,
+        "require_if": true
+      },
+      "verified_explanation": "Khai báo `global tong_diem` bên trong hàm giúp cập nhật trực tiếp biến toàn cục `tong_diem` khởi tạo bằng 10, chỉ cộng khi `diem_them > 0`.",
+      "tieu_chi_cham_diem": [
+        "Khai báo đúng biến toàn cục `tong_diem = 10` và dùng từ khóa `global` (0.4đ)",
+        "Cộng điểm dương và trả về đúng giá trị `tong_diem` mới (0.4đ)",
+        "Giữ nguyên điểm khi `diem_them <= 0` ở test ẩn (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 28, trang 139"
+    },
+    "param_fingerprint": "0fed9c439fa84442",
+    "norm_stem": "một trò chơi giáo dục quản lý tổng điểm bằng biến toàn cục tong_diem = 10 và cập nhật điểm thưởng thông qua hàm. khai báo biến toàn cục tong_diem = 10 . viết hàm cong_diem_tich_luy(diem_them) dùng từ khóa global tong_diem để cộng diem_them vào tong_diem (nếu diem_them > 0 ) rồi trả về giá trị tong_diem sau cập nhật.",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_781b2db3fa0f",
+      "item_id": "SEED_EC_B29_01",
+      "blueprint_id": "SEED_B29_EC_TRY_01",
+      "bai_hoc": "Bài 29",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Một chương trình chia phần nguyên hai số cần xử lý an toàn trường hợp người dùng nhập số chia bằng 0 hoặc nhập sai định dạng số.\nViết chương trình đọc 2 dòng dữ liệu `a` và `b`, dùng `try / except` để: in kết quả `a // b` nếu hợp lệ; in `LOI_CHIA_0` nếu xảy ra `ZeroDivisionError`; in `LOI_DU_LIEU` nếu xảy ra `ValueError`.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Một chương trình chia phần nguyên hai số cần xử lý an toàn trường hợp người dùng nhập số chia bằng 0 hoặc nhập sai định dạng số.",
+      "yeu_cau_hoc_sinh": "Viết chương trình đọc 2 dòng dữ liệu `a` và `b`, dùng `try / except` để: in kết quả `a // b` nếu hợp lệ; in `LOI_CHIA_0` nếu xảy ra `ZeroDivisionError`; in `LOI_DU_LIEU` nếu xảy ra `ValueError`.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "20\n4\n",
+          "expected_stdout": "5",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [
+        "Đọc dữ liệu và chia nguyên đúng trong khối try (0.3đ)",
+        "Bắt đúng ngoại lệ ZeroDivisionError và in LOI_CHIA_0 (0.4đ)",
+        "Bắt đúng ngoại lệ ValueError và in LOI_DU_LIEU (0.3đ)"
+      ],
+      "glossary_terms": [
+        "Lỗi cú pháp (SyntaxError)",
+        "Lỗi ngoại lệ (Runtime / Exceptions error)"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_781b2db3fa0f",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "try:\n    a = int(input())\n    b = int(input())\n    print(a // b)\nexcept ZeroDivisionError:\n    print('LOI_CHIA_0')\nexcept ValueError:\n    print('LOI_DU_LIEU')",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "15\n0\n",
+          "expected_stdout": "LOI_CHIA_0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "abc\n3\n",
+          "expected_stdout": "LOI_DU_LIEU",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "27\n4\n",
+          "expected_stdout": "6",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_input": true
+      },
+      "verified_explanation": "Bọc thao tác chuyển đổi `int(input())` và phép chia `a // b` trong khối `try`, bắt riêng hai ngoại lệ `ZeroDivisionError` và `ValueError`.",
+      "tieu_chi_cham_diem": [
+        "Đọc dữ liệu và chia nguyên đúng trong khối try (0.3đ)",
+        "Bắt đúng ngoại lệ ZeroDivisionError và in LOI_CHIA_0 (0.4đ)",
+        "Bắt đúng ngoại lệ ValueError và in LOI_DU_LIEU (0.3đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 29, trang 142"
+    },
+    "param_fingerprint": "5daa844988e64b83",
+    "norm_stem": "một chương trình chia phần nguyên hai số cần xử lý an toàn trường hợp người dùng nhập số chia bằng 0 hoặc nhập sai định dạng số. viết chương trình đọc 2 dòng dữ liệu a và b , dùng try / except để: in kết quả a // b nếu hợp lệ in loi_chia_0 nếu xảy ra zerodivisionerror in loi_du_lieu nếu xảy ra valueerror .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_fbd0022dfc1f",
+      "item_id": "SEED_EC_B30_01",
+      "blueprint_id": "SEED_B30_EC_BOUND_01",
+      "bai_hoc": "Bài 30",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong thí nghiệm vật lý ở áp suất chuẩn, trạng thái của nước phụ thuộc chặt vào hai điểm biên nhiệt độ `0` độ C và `100` độ C.\nViết chương trình nhập số thực `t` (nhiệt độ nước theo độ C), dùng `if / elif / else` in ra: `RAN` nếu `t <= 0`, `LONG` nếu `0 < t < 100`, và `KHI` nếu `t >= 100`.",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trong thí nghiệm vật lý ở áp suất chuẩn, trạng thái của nước phụ thuộc chặt vào hai điểm biên nhiệt độ `0` độ C và `100` độ C.",
+      "yeu_cau_hoc_sinh": "Viết chương trình nhập số thực `t` (nhiệt độ nước theo độ C), dùng `if / elif / else` in ra: `RAN` nếu `t <= 0`, `LONG` nếu `0 < t < 100`, và `KHI` nếu `t >= 100`.",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "25.5\n",
+          "expected_stdout": "LONG",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "stdin_stdout",
+      "entry_function": "",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": true,
+      "public_rubric_summary": [
+        "Đọc đúng số thực nhiệt độ và rẽ nhánh 3 trường hợp (0.3đ)",
+        "Xử lý chuẩn hai giá trị vùng biên t = 0 và t = 100 (0.5đ)",
+        "Đạt chính xác trên mọi giá trị âm, giữa và lớn hơn 100 (0.2đ)"
+      ],
+      "glossary_terms": [
+        "Lỗi lôgic và kiểm thử chương trình"
+      ]
+    },
+    "secret": {
+      "content_uid": "Q_fbd0022dfc1f",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "t = float(input())\nif t <= 0:\n    print('RAN')\nelif t < 100:\n    print('LONG')\nelse:\n    print('KHI')",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "0\n",
+          "expected_stdout": "RAN",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "100\n",
+          "expected_stdout": "KHI",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "-12.5\n",
+          "expected_stdout": "RAN",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_if": true,
+        "require_elif": true,
+        "require_input": true
+      },
+      "verified_explanation": "Chú ý chính xác các dấu bằng ở hai điểm biên: `t == 0` thuộc `RAN` (`<= 0`), còn `t == 100` thuộc `KHI` (`>= 100`).",
+      "tieu_chi_cham_diem": [
+        "Đọc đúng số thực nhiệt độ và rẽ nhánh 3 trường hợp (0.3đ)",
+        "Xử lý chuẩn hai giá trị vùng biên t = 0 và t = 100 (0.5đ)",
+        "Đạt chính xác trên mọi giá trị âm, giữa và lớn hơn 100 (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 30, trang 146"
+    },
+    "param_fingerprint": "d5850e7ddd55b5d3",
+    "norm_stem": "trong thí nghiệm vật lý ở áp suất chuẩn, trạng thái của nước phụ thuộc chặt vào hai điểm biên nhiệt độ 0 độ c và 100 độ c. viết chương trình nhập số thực t (nhiệt độ nước theo độ c), dùng if / elif / else in ra: ran nếu t <= 0 , long nếu 0 < t < 100 , và khi nếu t >= 100 .",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_74010130cef3",
+      "item_id": "SEED_EC_B31_01",
+      "blueprint_id": "SEED_B31_EC_STAT_01",
+      "bai_hoc": "Bài 31",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Ban quản lý chung cư có danh sách điện năng tiêu thụ (kWh) của các căn hộ: `so_kwh = [85, 140, 100, 165, 92]`.\nViết chương trình bắt đầu bằng `so_kwh = [85, 140, 100, 165, 92]`, đếm số hộ tiêu thụ **trên 100 kWh** (`> 100`) và tính tổng kWh của riêng các hộ đó; in ra 2 số trên cùng 1 dòng cách nhau bởi dấu cách (`so_ho tong_kwh`).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Ban quản lý chung cư có danh sách điện năng tiêu thụ (kWh) của các căn hộ: `so_kwh = [85, 140, 100, 165, 92]`.",
+      "yeu_cau_hoc_sinh": "Viết chương trình bắt đầu bằng `so_kwh = [85, 140, 100, 165, 92]`, đếm số hộ tiêu thụ **trên 100 kWh** (`> 100`) và tính tổng kWh của riêng các hộ đó; in ra 2 số trên cùng 1 dòng cách nhau bởi dấu cách (`so_ho tong_kwh`).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": "2 305",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_kwh": [
+              85,
+              140,
+              100,
+              165,
+              92
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "legacy_var_override",
+      "entry_function": "",
+      "input_var_names": [
+        "so_kwh"
+      ],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Duyệt danh sách và lọc đúng điều kiện x > 100 (0.4đ)",
+        "Tính chính xác số hộ và tổng điện năng vượt ngưỡng (0.4đ)",
+        "Chạy đúng cả khi không có hộ nào vượt 100 kWh (0.2đ)"
+      ],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_74010130cef3",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "so_kwh = [85, 140, 100, 165, 92]\nso_ho = 0\ntong_kwh = 0\nfor x in so_kwh:\n    if x > 100:\n        so_ho += 1\n        tong_kwh += x\nprint(so_ho, tong_kwh)",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "0 0",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_kwh": [
+              60,
+              100,
+              80
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "3 451",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_kwh": [
+              101,
+              200,
+              150
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": "1 120",
+          "call_args": [],
+          "call_kwargs": {},
+          "expected_return": null,
+          "var_overrides": {
+            "so_kwh": [
+              120
+            ]
+          },
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_for": true,
+        "require_if": true
+      },
+      "verified_explanation": "Duyệt danh sách `so_kwh`, kiểm tra nghiêm ngặt điều kiện `x > 100` (không tính bằng 100), tăng biến đếm và cộng dồn tổng.",
+      "tieu_chi_cham_diem": [
+        "Duyệt danh sách và lọc đúng điều kiện x > 100 (0.4đ)",
+        "Tính chính xác số hộ và tổng điện năng vượt ngưỡng (0.4đ)",
+        "Chạy đúng cả khi không có hộ nào vượt 100 kWh (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 31, trang 150"
+    },
+    "param_fingerprint": "f0bbde79e6462701",
+    "norm_stem": "ban quản lý chung cư có danh sách điện năng tiêu thụ (kwh) của các căn hộ: so_kwh = [85, 140, 100, 165, 92] . viết chương trình bắt đầu bằng so_kwh = [85, 140, 100, 165, 92] , đếm số hộ tiêu thụ **trên 100 kwh** ( > 100 ) và tính tổng kwh của riêng các hộ đó in ra 2 số trên cùng 1 dòng cách nhau bởi dấu cách ( so_ho tong_kwh ).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  },
+  {
+    "public": {
+      "content_uid": "Q_cf6141beb16c",
+      "item_id": "SEED_EC_B32_01",
+      "blueprint_id": "SEED_B32_EC_SORT_01",
+      "bai_hoc": "Bài 32",
+      "muc_do": "VD",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "chi_bao_NLc": [
+        "CC4",
+        "CS1",
+        "CS2",
+        "CS3"
+      ],
+      "usage_scope": "PRACTICE",
+      "stem": "Trong bài ôn tập tổng hợp, học sinh cần tự cài đặt thuật toán sắp xếp danh sách số nguyên mà không gọi hàm sắp xếp dựng sẵn.\nViết hàm `sap_xep_tang(ds)` nhận một danh sách số nguyên `ds`, trả về danh sách mới đã sắp xếp theo thứ tự tăng dần (**không sử dụng `sorted()` và không sử dụng `.sort()`**).",
+      "choices": {},
+      "tf_statements": {},
+      "tinh_huong": "Trong bài ôn tập tổng hợp, học sinh cần tự cài đặt thuật toán sắp xếp danh sách số nguyên mà không gọi hàm sắp xếp dựng sẵn.",
+      "yeu_cau_hoc_sinh": "Viết hàm `sap_xep_tang(ds)` nhận một danh sách số nguyên `ds`, trả về danh sách mới đã sắp xếp theo thứ tự tăng dần (**không sử dụng `sorted()` và không sử dụng `.sort()`**).",
+      "visible_tests": [
+        {
+          "name": "visible_1",
+          "is_hidden": false,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            [
+              7,
+              2,
+              9,
+              4
+            ]
+          ],
+          "call_kwargs": {},
+          "expected_return": [
+            2,
+            4,
+            7,
+            9
+          ],
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "grading_mode": "function_call",
+      "entry_function": "sap_xep_tang",
+      "input_var_names": [],
+      "allowed_imports": [
+        "math"
+      ],
+      "allow_global": false,
+      "allow_try_except": false,
+      "public_rubric_summary": [
+        "Định nghĩa đúng hàm `sap_xep_tang(ds)` có `return` (0.3đ)",
+        "Tự cài đặt thuật toán sắp xếp bằng vòng lặp, không dùng sorted()/sort() (0.5đ)",
+        "Xử lý chính xác danh sách âm, trùng giá trị và danh sách 1 phần tử (0.2đ)"
+      ],
+      "glossary_terms": []
+    },
+    "secret": {
+      "content_uid": "Q_cf6141beb16c",
+      "dap_an": "",
+      "tf_truth_map": {},
+      "tf_explanations": {},
+      "dap_an_ngan": "",
+      "dap_an_mau": "def sap_xep_tang(ds):\n    a = list(ds)\n    n = len(a)\n    for i in range(n - 1):\n        for j in range(i + 1, n):\n            if a[i] > a[j]:\n                a[i], a[j] = a[j], a[i]\n    return a",
+      "hidden_tests": [
+        {
+          "name": "hidden_1",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            [
+              5,
+              -3,
+              0,
+              5,
+              -1
+            ]
+          ],
+          "call_kwargs": {},
+          "expected_return": [
+            -3,
+            -1,
+            0,
+            5,
+            5
+          ],
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_2",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            [
+              42
+            ]
+          ],
+          "call_kwargs": {},
+          "expected_return": [
+            42
+          ],
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        },
+        {
+          "name": "hidden_3",
+          "is_hidden": true,
+          "stdin": "",
+          "expected_stdout": null,
+          "call_args": [
+            [
+              10,
+              8,
+              6,
+              4,
+              2
+            ]
+          ],
+          "call_kwargs": {},
+          "expected_return": [
+            2,
+            4,
+            6,
+            8,
+            10
+          ],
+          "var_overrides": {},
+          "match_mode": "exact_trimmed",
+          "float_rel_tol": 0.0001,
+          "float_abs_tol": 0.01
+        }
+      ],
+      "ast_rubric_checks": {
+        "require_def": true,
+        "required_functions": [
+          "sap_xep_tang"
+        ],
+        "require_return": true,
+        "require_for": true,
+        "forbid_calls": [
+          "sorted",
+          "sort"
+        ]
+      },
+      "verified_explanation": "Tạo bản sao danh sách `a = list(ds)` rồi dùng hai vòng lặp `for` lồng nhau so sánh và hoán đổi mọi cặp nghịch thế `a[i] > a[j]`.",
+      "tieu_chi_cham_diem": [
+        "Định nghĩa đúng hàm `sap_xep_tang(ds)` có `return` (0.3đ)",
+        "Tự cài đặt thuật toán sắp xếp bằng vòng lặp, không dùng sorted()/sort() (0.5đ)",
+        "Xử lý chính xác danh sách âm, trùng giá trị và danh sách 1 phần tử (0.2đ)"
+      ],
+      "trich_dan_sgk": "SGK Tin học 10 KNTT, Bài 32, trang 154"
+    },
+    "param_fingerprint": "683c1e78874c578c",
+    "norm_stem": "trong bài ôn tập tổng hợp, học sinh cần tự cài đặt thuật toán sắp xếp danh sách số nguyên mà không gọi hàm sắp xếp dựng sẵn. viết hàm sap_xep_tang(ds) nhận một danh sách số nguyên ds , trả về danh sách mới đã sắp xếp theo thứ tự tăng dần (**không sử dụng sorted() và không sử dụng .sort() **).",
+    "quarantined": false,
+    "quarantine_reason": "",
+    "has_executable_oracle": true,
+    "source_file": "PY10_PRACTICE_SEED_2026_DISJOINT_V1",
+    "approved_at": "2026-12-14T00:00:00Z"
+  }
+]

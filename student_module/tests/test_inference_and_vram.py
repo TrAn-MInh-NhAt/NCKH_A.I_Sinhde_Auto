@@ -1,0 +1,480 @@
+# -*- coding: utf-8 -*-
+"""
+Bộ kiểm thử tự động `AS-5` (`test_inference_and_vram.py`):
+- Kiểm thử `VRAMCoordinator`: tuần tự hóa 2 luồng trong cùng tiến trình, tuần tự hóa
+  liên tiến trình (cross-process) qua `msvcrt.locking` / `fcntl.flock`, và tự động hạ cấp
+  khi gặp `VRAMLockTimeoutError`.
+- Kiểm thử `OllamaLocalAdapter`: xác nhận payload gửi `/api/chat` có `num_ctx=2048`,
+  `num_predict=120/180`, `temperature=0.20`, ngân sách prompt `<= 900` tokens, `unload_model()`,
+  và tự động fallback sang `DeterministicTemplateAdapter` khi timeout VRAM hoặc lỗi mạng.
+- Kiểm thử `PayloadRedactor` & `PrivacyRedactedAPIAdapter`:
+  * Ném `PermissionError` trong `classroom_pilot`, khi `allow_external_api_fallback=False`,
+    hoặc trên câu hỏi Vault A (`SUMMATIVE`).
+  * Tẩy 100% PII Việt Nam (email, SĐT VN, mã số HS/CCCD 8–12 số, URL, IP, họ tên, lớp 10, trường THPT).
+  * Không có trường nào của `SecretEnvelope` trong payload gửi đi.
+  * Ghi `redaction_audit.jsonl` chỉ gồm SHA-256 & số liệu (0 PII thô).
+  * Tự động hạ cấp êm sang `DeterministicTemplateAdapter` khi gặp HTTP 429 / lỗi mạng.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import requests
+
+from student_module.config import StudentModuleConfig
+from student_module.data_access.sgk_store import SGKStore
+from student_module.inference.adapter import (
+    MAX_PROMPT_TOKENS,
+    DeterministicTemplateAdapter,
+    OllamaLocalAdapter,
+    PrivacyRedactedAPIAdapter,
+    build_socratic_messages,
+    create_inference_adapter,
+)
+from student_module.inference.redactor import PayloadRedactor, scrub_vietnamese_pii
+from student_module.inference.vram_lock import VRAMCoordinator, VRAMLockTimeoutError
+from student_module.schemas.models import (
+    SECRET_FIELD_NAMES,
+    DeterministicErrorDiagnosisPacket,
+    PublicItemDTO,
+    TestCase,
+    VisibleTestDiff,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+GLOSSARY_PATH = REPO_ROOT / "data" / "grounded_glossary.json"
+CHROMA_SQLITE_PATH = REPO_ROOT / "data" / "chroma_db_v2" / "chroma.sqlite3"
+
+
+def _make_practice_item(
+    usage_scope: str = "PRACTICE",
+    loai_cau_hoi: str = "ESSAY_CODE",
+    bai_hoc: str = "Bài 22",
+) -> PublicItemDTO:
+    return PublicItemDTO(
+        content_uid="Q_test_inf_001",
+        item_id="P_INF_001",
+        blueprint_id="EC_LIST_SUM_POS",
+        bai_hoc=bai_hoc,
+        muc_do="VD",
+        loai_cau_hoi=loai_cau_hoi,
+        chi_bao_NLc=("CC4", "CS2"),
+        usage_scope=usage_scope,
+        stem="Viết chương trình tính tổng các số dương trong danh sách a.",
+        visible_tests=(
+            TestCase(name="vis_1", is_hidden=False, stdin="1 -2 3", expected_stdout="4"),
+        ),
+        grading_mode="stdin_stdout",
+        glossary_terms=("Danh sách (list)", "Câu lệnh lặp for"),
+    )
+
+
+def _make_diagnosis(
+    status: str = "RUNTIME_ERROR",
+    error_type: str | None = "IndexError",
+    error_line: int | None = 4,
+) -> DeterministicErrorDiagnosisPacket:
+    return DeterministicErrorDiagnosisPacket(
+        status=status,
+        passed_visible=0,
+        total_visible=1,
+        passed_hidden=0,
+        total_hidden=3,
+        raw_score=0.0,
+        error_type=error_type,
+        error_line=error_line,
+        sanitized_error_msg="list index out of range",
+        visible_diffs=(
+            VisibleTestDiff(
+                test_name="vis_1",
+                passed=False,
+                input_summary="1 -2 3",
+                expected_output="4",
+                actual_output="",
+                status="RUNTIME_ERROR",
+            ),
+        ),
+    )
+
+
+class TestVRAMCoordinator(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+
+    def tearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    def test_two_threads_serialized_cleanly(self) -> None:
+        """2 luồng đồng thời qua cùng VRAMCoordinator phải chạy tuần tự (không chồng lấn)."""
+        lock_file = self.tmp / ".gpu_vram.lock"
+        injected = threading.Lock()
+        coord = VRAMCoordinator(
+            injected_lock=injected,
+            lock_file_path=lock_file,
+            acquire_timeout_sec=5.0,
+            poll_interval_sec=0.01,
+        )
+
+        intervals: list[tuple[str, float, float]] = []
+        wait_times: list[float] = []
+        errors: list[Exception] = []
+
+        def worker(name: str) -> None:
+            try:
+                with coord.acquire() as wait_ms:
+                    wait_times.append(wait_ms)
+                    t_start = time.monotonic()
+                    time.sleep(0.12)
+                    t_end = time.monotonic()
+                    intervals.append((name, t_start, t_end))
+            except Exception as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=worker, args=("T1",))
+        t2 = threading.Thread(target=worker, args=("T2",))
+        t1.start()
+        time.sleep(0.02)
+        t2.start()
+        t1.join(timeout=5.0)
+        t2.join(timeout=5.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(intervals), 2)
+        # Khoảng thời gian của luồng sau phải bắt đầu sau khi luồng trước kết thúc
+        intervals.sort(key=lambda x: x[1])
+        self.assertGreaterEqual(intervals[1][1], intervals[0][2] - 0.005)
+        self.assertGreater(max(wait_times), 20.0)
+
+    def test_cross_process_file_lock_serialization_and_timeout(self) -> None:
+        """Khóa tệp liên tiến trình phải chặn tiến trình thứ 2 và ném VRAMLockTimeoutError khi quá hạn."""
+        lock_file = self.tmp / ".cross_proc.lock"
+        ready_file = self.tmp / "ready.flag"
+
+        # Tiến trình con giữ khóa tệp trong 0.55 giây
+        child_code = (
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
+            "from student_module.inference.vram_lock import VRAMCoordinator\n"
+            f"coord = VRAMCoordinator(lock_file_path=Path({str(lock_file)!r}), acquire_timeout_sec=5.0)\n"
+            "with coord.acquire():\n"
+            f"    Path({str(ready_file)!r}).write_text('locked', encoding='utf-8')\n"
+            "    time.sleep(0.55)\n"
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-c", child_code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            # Chờ tiến trình con đã giành được khóa tệp
+            deadline = time.monotonic() + 5.0
+            while not ready_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready_file.exists(), "Tiến trình con không khởi động kịp.")
+
+            # Timeout ngắn 0.12s phải ném VRAMLockTimeoutError
+            short_coord = VRAMCoordinator(
+                lock_file_path=lock_file,
+                acquire_timeout_sec=0.12,
+                poll_interval_sec=0.02,
+            )
+            with self.assertRaises(VRAMLockTimeoutError):
+                with short_coord.acquire():
+                    pass
+
+            # Timeout dài 3.0s phải đợi tiến trình con nhả khóa rồi thành công
+            long_coord = VRAMCoordinator(
+                lock_file_path=lock_file,
+                acquire_timeout_sec=3.0,
+                poll_interval_sec=0.02,
+            )
+            with long_coord.acquire() as wait_ms:
+                self.assertGreater(wait_ms, 50.0)
+        finally:
+            proc.communicate(timeout=5.0)
+
+
+class TestPayloadRedactorAndPrivacyAPI(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+        self.audit_path = self.tmp / "redaction_audit.jsonl"
+
+    def tearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    def test_vietnamese_pii_scrubbing_100_percent(self) -> None:
+        """Tẩy sạch 100% email, SĐT VN, mã HS/CCCD 8–12 số, URL, IP, họ tên, lớp 10, trường THPT."""
+        raw_student_code = (
+            "# Họ và tên: Nguyễn Văn An, lớp 10A3, Trường THPT Phan Châu Trinh\n"
+            "# Email: nguyenvanan10a3@gmail.com, SĐT: 0912345678 hoặc +84987654321\n"
+            "# CCCD: 048209012345, SBD: HS20260099, IP: 192.168.1.45, Web: https://thpt-abc.edu.vn/nopbai\n"
+            "ds = [1, -2, 3]\n"
+            "print(sum(ds))\n"
+        )
+        cleaned, count = scrub_vietnamese_pii(raw_student_code)
+        self.assertGreaterEqual(count, 8)
+        for pii in (
+            "Nguyễn Văn An",
+            "10A3",
+            "Phan Châu Trinh",
+            "nguyenvanan10a3@gmail.com",
+            "0912345678",
+            "+84987654321",
+            "048209012345",
+            "192.168.1.45",
+            "https://thpt-abc.edu.vn/nopbai",
+        ):
+            self.assertNotIn(pii, cleaned, f"PII chưa được tẩy sạch: {pii}")
+        self.assertIn("[REDACTED_EMAIL]", cleaned)
+        self.assertIn("[REDACTED_PHONE]", cleaned)
+        self.assertIn("[REDACTED_URL]", cleaned)
+        self.assertIn("[REDACTED_IP]", cleaned)
+        self.assertIn("[REDACTED_SCHOOL]", cleaned)
+        self.assertIn("[REDACTED_NAME]", cleaned)
+        self.assertIn("[REDACTED_CLASS]", cleaned)
+        self.assertIn("print(sum(ds))", cleaned)
+
+    def test_redactor_rejects_vault_a_and_logs_clean_audit(self) -> None:
+        """PayloadRedactor từ chối Vault A (SUMMATIVE) và ghi audit JSONL không chứa PII thô."""
+        redactor = PayloadRedactor(audit_log_path=self.audit_path)
+        vault_a_item = _make_practice_item(usage_scope="SUMMATIVE")
+        with self.assertRaises(PermissionError):
+            redactor.build_redacted_payload(vault_a_item, _make_diagnosis(), "x = 1")
+
+        practice_item = _make_practice_item(usage_scope="PRACTICE")
+        student_code = "# SĐT: 0912345678, email hs@school.edu.vn\nx = [1, 2]\nprint(x[5])"
+        payload, r_count = redactor.build_redacted_payload(
+            public_item=practice_item,
+            diagnosis=_make_diagnosis(),
+            student_code_or_ans=student_code,
+            glossary_keywords=["Danh sách (list)"],
+            tier=1,
+        )
+        self.assertGreaterEqual(r_count, 2)
+        self.assertEqual(set(payload.keys()) & SECRET_FIELD_NAMES, set())
+        self.assertNotIn("0912345678", json.dumps(payload, ensure_ascii=False))
+        self.assertNotIn("hs@school.edu.vn", json.dumps(payload, ensure_ascii=False))
+
+        entry = redactor.log_audit(payload, r_count, provider="openai_compatible_redacted")
+        self.assertTrue(entry["vault_verified_practice"])
+        self.assertEqual(entry["redaction_count"], r_count)
+        self.assertTrue(self.audit_path.is_file())
+        raw_audit = self.audit_path.read_text(encoding="utf-8")
+        self.assertNotIn("0912345678", raw_audit)
+        self.assertNotIn("hs@school.edu.vn", raw_audit)
+        parsed = json.loads(raw_audit.strip().splitlines()[-1])
+        self.assertEqual(len(parsed["sha256_payload"]), 64)
+        self.assertGreater(parsed["bytes_sent"], 0)
+
+    def test_privacy_api_permission_gates(self) -> None:
+        """PrivacyRedactedAPIAdapter ném PermissionError trong classroom_pilot, khi tắt fallback hoặc Vault A."""
+        practice_item = _make_practice_item(usage_scope="PRACTICE")
+        summative_item = _make_practice_item(usage_scope="SUMMATIVE")
+
+        # 1. Cấm tuyệt đối trong classroom_pilot
+        pilot_cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="classroom_pilot",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://api.example.com/v1",
+            api_key="sk-test",
+            api_model="llama-3.2-3b",
+        )
+        pilot_adapter = PrivacyRedactedAPIAdapter(pilot_cfg)
+        with self.assertRaises(PermissionError):
+            pilot_adapter.generate_hint(practice_item, _make_diagnosis(), "x = 1", tier=1)
+
+        # 2. Cấm khi allow_external_api_fallback=False
+        disabled_cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=False,
+            api_base_url="https://api.example.com/v1",
+            api_key="sk-test",
+            api_model="llama-3.2-3b",
+        )
+        disabled_adapter = PrivacyRedactedAPIAdapter(disabled_cfg)
+        with self.assertRaises(PermissionError):
+            disabled_adapter.generate_hint(practice_item, _make_diagnosis(), "x = 1", tier=1)
+
+        # 3. Cấm trên câu hỏi Vault A (SUMMATIVE) kể cả khi bật dev API
+        dev_cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://api.example.com/v1",
+            api_key="sk-test",
+            api_model="llama-3.2-3b",
+        )
+        dev_adapter = PrivacyRedactedAPIAdapter(dev_cfg)
+        with self.assertRaises(PermissionError):
+            dev_adapter.generate_hint(summative_item, _make_diagnosis(), "x = 1", tier=1)
+
+    def test_privacy_api_success_and_429_auto_fallback(self) -> None:
+        """Kiểm tra gọi OpenAI-compatible thành công (đóng dấu provider & redaction_count) và fallback khi HTTP 429."""
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://api.groq.com/openai/v1",
+            api_key="sk-synthetic",
+            api_model="llama-3.2-3b-preview",
+            redaction_audit_path=self.audit_path,
+        )
+        adapter = PrivacyRedactedAPIAdapter(cfg, provider_label="openai_compatible_redacted")
+        item = _make_practice_item(usage_scope="PRACTICE")
+        pii_code = "# Nguyễn Minh Tâm - 0987654321\na = [1, 2]\nprint(a[5])"
+
+        # Trường hợp 1: HTTP 200 thành công
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "Em hãy kiểm tra lại chỉ số truy cập danh sách ở dòng 4 nhé!"
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 210, "completion_tokens": 28},
+        }
+        with patch("student_module.inference.adapter.requests.post", return_value=ok_resp) as mock_post:
+            res = adapter.generate_hint(item, _make_diagnosis(), pii_code, tier=1)
+            self.assertEqual(res.inference_provider, "openai_compatible_redacted")
+            self.assertFalse(res.fallback_used)
+            self.assertGreaterEqual(res.redaction_count, 1)
+            sent_body = json.dumps(mock_post.call_args.kwargs["json"], ensure_ascii=False)
+            self.assertNotIn("0987654321", sent_body)
+
+        # Trường hợp 2: HTTP 429 Rate Limit -> tự động hạ cấp sang DeterministicTemplateAdapter
+        rl_resp = MagicMock()
+        rl_resp.status_code = 429
+        with patch("student_module.inference.adapter.requests.post", return_value=rl_resp):
+            fb_res = adapter.generate_hint(item, _make_diagnosis(), pii_code, tier=1)
+            self.assertTrue(fb_res.fallback_used)
+            self.assertEqual(fb_res.inference_provider, "deterministic_offline")
+            self.assertGreater(len(fb_res.text), 20)
+
+
+class TestOllamaAndDeterministicAdapters(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+        self.sgk_store = SGKStore(GLOSSARY_PATH, CHROMA_SQLITE_PATH)
+
+    def tearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    def test_ollama_payload_num_ctx_2048_and_unload(self) -> None:
+        """OllamaLocalAdapter gửi đúng num_ctx=2048, num_predict=120/180, prompt <= 900 tokens và unload_model."""
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            inference_mode="local_ollama",
+            ollama_host="http://localhost:11434",
+            ollama_model="llama3.2_tinhoc10",
+            ollama_num_ctx=2048,
+            tier1_num_predict=120,
+            tier2_num_predict=180,
+            ollama_temperature=0.20,
+        )
+        coord = VRAMCoordinator(lock_file_path=self.tmp / ".vram.lock")
+        adapter = OllamaLocalAdapter(
+            cfg,
+            vram_coordinator=coord,
+            fallback_adapter=DeterministicTemplateAdapter(self.sgk_store),
+        )
+        item = _make_practice_item()
+        diag = _make_diagnosis()
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "message": {"content": "Em hãy xem lại phạm vi chỉ số từ 0 đến len(a)-1 ở dòng 4 nhé!"},
+            "prompt_eval_count": 320,
+            "eval_count": 35,
+        }
+
+        with patch("student_module.inference.adapter.requests.post", return_value=mock_resp) as mock_post:
+            res_t1 = adapter.generate_hint(item, diag, "a=[1,2]\nprint(a[5])", tier=1)
+            self.assertEqual(res_t1.inference_provider, "local_ollama")
+            self.assertFalse(res_t1.fallback_used)
+            sent_t1 = mock_post.call_args.kwargs["json"]
+            self.assertEqual(sent_t1["options"]["num_ctx"], 2048)
+            self.assertEqual(sent_t1["options"]["num_predict"], 120)
+            self.assertAlmostEqual(sent_t1["options"]["temperature"], 0.20)
+            self.assertEqual(sent_t1["keep_alive"], "5m")
+
+            adapter.generate_hint(item, diag, "a=[1,2]\nprint(a[5])", tier=2)
+            sent_t2 = mock_post.call_args.kwargs["json"]
+            self.assertEqual(sent_t2["options"]["num_predict"], 180)
+
+            # Kiểm tra unload_model() gửi keep_alive: 0
+            self.assertTrue(adapter.unload_model())
+            unload_call = mock_post.call_args
+            self.assertTrue(unload_call.args[0].endswith("/api/generate"))
+            self.assertEqual(unload_call.kwargs["json"]["keep_alive"], 0)
+
+        # Kiểm tra ngân sách prompt luôn <= 900 tokens kể cả khi bài làm rất dài
+        _, est_tokens = build_socratic_messages(
+            public_item=item,
+            diagnosis=diag,
+            student_submission="x = 1\n" * 600,
+            tier=2,
+            sgk_cue=self.sgk_store.get_conceptual_cue("Bài 22"),
+        )
+        self.assertLessEqual(est_tokens, MAX_PROMPT_TOKENS)
+
+    def test_ollama_timeout_and_connection_error_fallback(self) -> None:
+        """Khi khóa VRAM hết hạn hoặc Ollama ngắt kết nối, tự động hạ cấp sang deterministic_offline."""
+        busy_lock = threading.Lock()
+        busy_lock.acquire()
+        try:
+            cfg = StudentModuleConfig(
+                repo_root=self.tmp,
+                inference_mode="local_ollama",
+                vram_acquire_timeout_sec=0.1,
+            )
+            coord = VRAMCoordinator(injected_lock=busy_lock, acquire_timeout_sec=0.1)
+            adapter = OllamaLocalAdapter(
+                cfg,
+                vram_coordinator=coord,
+                fallback_adapter=DeterministicTemplateAdapter(self.sgk_store),
+            )
+            res = adapter.generate_hint(_make_practice_item(), _make_diagnosis(), "print(1)", tier=1)
+            self.assertTrue(res.fallback_used)
+            self.assertEqual(res.inference_provider, "deterministic_offline")
+            self.assertGreater(res.vram_wait_ms, 50.0)
+        finally:
+            busy_lock.release()
+
+        # Lỗi kết nối mạng tới Ollama -> fallback êm
+        cfg2 = StudentModuleConfig(repo_root=self.tmp, inference_mode="local_ollama")
+        adapter2 = create_inference_adapter(cfg2, sgk_store=self.sgk_store)
+        with patch(
+            "student_module.inference.adapter.requests.post",
+            side_effect=requests.ConnectionError("Connection refused"),
+        ):
+            res2 = adapter2.generate_hint(_make_practice_item(), _make_diagnosis(), "print(1)", tier=2)
+            self.assertTrue(res2.fallback_used)
+            self.assertEqual(res2.inference_provider, "deterministic_offline")
+            self.assertIn("___", res2.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

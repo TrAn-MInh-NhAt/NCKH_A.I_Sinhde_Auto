@@ -1,0 +1,713 @@
+# -*- coding: utf-8 -*-
+"""
+QuestionVault: Kiến trúc Kho Kép Chống Rò rỉ (Dual-Vault — Vault A SUMMATIVE vs
+Vault B PRACTICE), ghi JSON nguyên tử (`tmp + flush + fsync + os.replace`),
+bộ lọc chống nhiễm chéo (`param_fingerprint` + Cosine/Token >= 0.85) và
+cấp phát biến thể đẳng cấu cho Phân hệ Học sinh (Mục 3.2–3.3 & Mục 5.2).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import random
+import threading
+import time
+import uuid
+from collections import Counter
+from pathlib import Path
+from typing import Any, Collection, Mapping, Optional
+
+from student_module.config import StudentModuleConfig
+from student_module.schemas.models import (
+    CanonicalQuestion,
+    PublicItemDTO,
+    SecretEnvelope,
+)
+from student_module.schemas.normalizer import (
+    SchemaNormalizer,
+    cosine_similarity,
+    normalize_lesson,
+    normalize_question_type,
+    token_tf_vector,
+)
+
+logger = logging.getLogger(__name__)
+
+_WRITE_LOCK = threading.RLock()
+
+
+class ContaminationError(ValueError):
+    """Ném ra khi một câu luyện tập nhiễm chéo với Vault A (kho đề thi SUMMATIVE)."""
+
+
+def atomic_write_json(path: Path | str, data: Any) -> None:
+    """
+    Ghi tệp JSON nguyên tử chống hỏng tệp khi mất điện hoặc tranh chấp trên Windows:
+    ghi vào tệp tạm cùng thư mục -> flush -> os.fsync -> os.replace.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    serialized = json.dumps(data, ensure_ascii=False, indent=2)
+
+    with _WRITE_LOCK:
+        try:
+            with tmp_path.open("w", encoding="utf-8", newline="\n") as fh:
+                fh.write(serialized)
+                fh.flush()
+                os.fsync(fh.fileno())
+
+            last_err: Optional[OSError] = None
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_path, target)
+                    last_err = None
+                    break
+                except PermissionError as exc:
+                    last_err = exc
+                    time.sleep(0.05 * (attempt + 1))
+            if last_err is not None:
+                raise last_err
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise
+
+
+def _load_json_list(path: Optional[Path]) -> list[dict[str, Any]]:
+    if path is None or not path.is_file():
+        return []
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+        if isinstance(data, dict):
+            for key in ("items", "questions", "records"):
+                val = data.get(key)
+                if isinstance(val, list):
+                    return [x for x in val if isinstance(x, dict)]
+    except Exception as exc:
+        logger.warning("Không thể đọc tệp JSON %s: %s", path, exc)
+    return []
+
+
+def _similarity_text_for_item(item: CanonicalQuestion) -> str:
+    """Tạo văn bản đại diện công khai cho kiểm tra độ tương đồng Token-TF Cosine."""
+    pub = item.public
+    parts: list[str] = [pub.stem]
+    if pub.tinh_huong and pub.tinh_huong not in pub.stem:
+        parts.append(pub.tinh_huong)
+    if pub.yeu_cau_hoc_sinh and pub.yeu_cau_hoc_sinh not in pub.stem:
+        parts.append(pub.yeu_cau_hoc_sinh)
+    if pub.choices:
+        parts.extend(pub.choices[k] for k in sorted(pub.choices))
+    if pub.tf_statements:
+        parts.extend(pub.tf_statements[k] for k in sorted(pub.tf_statements))
+    return "\n".join(p for p in parts if p)
+
+
+class QuestionVault:
+    """
+    Quản lý Dual-Vault cho `student_module`:
+    - Vault A (`exam_vault.json` + tùy chọn đọc `question_bank.json` legacy):
+      CHỈ trích xuất `content_uid`, `param_fingerprint` và véc-tơ TF token để
+      chống nhiễm chéo — TUYỆT ĐỐI KHÔNG trả câu hỏi Vault A cho API học sinh.
+    - Vault B (`practice_vault.json`):
+      Kho luyện tập chính thức (`usage_scope='PRACTICE'`), tự khởi tạo từ
+      `seed_practice_pack.json` khi chưa tồn tại.
+    """
+
+    def __init__(
+        self,
+        config: StudentModuleConfig,
+        normalizer: Optional[SchemaNormalizer] = None,
+        similarity_threshold: float = 0.85,
+    ) -> None:
+        self.config = config
+        self.normalizer = normalizer or SchemaNormalizer(
+            ma_tran_path=config.ma_tran_path,
+            glossary_path=config.glossary_path,
+        )
+        self.similarity_threshold = float(similarity_threshold)
+
+        # Chỉ mục chống nhiễm chéo của Vault A (tuyệt đối không lưu bản ghi để phát cho HS)
+        self._vault_a_uids: set[str] = set()
+        self._vault_a_fingerprints: set[str] = set()
+        self._vault_a_vectors: list[tuple[str, Counter[str]]] = []
+
+        # Kho luyện tập Vault B được đánh chỉ mục theo content_uid
+        self._practice_items: dict[str, CanonicalQuestion] = {}
+        self._practice_order: list[str] = []
+
+        self.reload()
+
+    def reload(self) -> None:
+        """Nạp lại chỉ mục dấu vân tay Vault A và kho luyện tập Vault B."""
+        self._load_vault_a_index()
+        self._load_or_bootstrap_vault_b()
+
+    def _index_vault_a_item(self, item: CanonicalQuestion) -> None:
+        self._vault_a_uids.add(item.public.content_uid)
+        if item.param_fingerprint:
+            self._vault_a_fingerprints.add(item.param_fingerprint)
+        vec = token_tf_vector(_similarity_text_for_item(item))
+        if vec:
+            self._vault_a_vectors.append((item.public.content_uid, vec))
+
+    def _load_vault_a_index(self) -> None:
+        self._vault_a_uids = set()
+        self._vault_a_fingerprints = set()
+        self._vault_a_vectors = []
+
+        raw_exam_records: list[dict[str, Any]] = []
+        raw_exam_records.extend(_load_json_list(self.config.exam_vault_path))
+        if (
+            self.config.legacy_question_bank_path is not None
+            and self.config.legacy_question_bank_path != self.config.exam_vault_path
+        ):
+            raw_exam_records.extend(
+                _load_json_list(self.config.legacy_question_bank_path)
+            )
+
+        if not raw_exam_records:
+            return
+
+        normalized_exam = self.normalizer.normalize_batch(
+            raw_exam_records, usage_scope="SUMMATIVE", skip_invalid=True
+        )
+        for item in normalized_exam:
+            self._index_vault_a_item(item)
+
+    def _load_or_bootstrap_vault_b(self) -> None:
+        self._practice_items = {}
+        self._practice_order = []
+
+        practice_path = self.config.practice_vault_path
+        seed_path = self.config.seed_pack_path
+        bootstrapped = False
+
+        if practice_path is not None and practice_path.is_file():
+            raw_records = _load_json_list(practice_path)
+        elif seed_path is not None and seed_path.is_file():
+            raw_records = _load_json_list(seed_path)
+            bootstrapped = True
+        else:
+            raw_records = []
+
+        normalized = self.normalizer.normalize_batch(
+            raw_records, usage_scope="PRACTICE", skip_invalid=True
+        )
+        for item in normalized:
+            contaminated, reason = self.check_contamination(item)
+            if contaminated:
+                logger.warning(
+                    "Bỏ qua câu %s khi nạp Vault B do nhiễm chéo Vault A (%s).",
+                    item.public.content_uid,
+                    reason,
+                )
+                continue
+            uid = item.public.content_uid
+            if uid not in self._practice_items:
+                self._practice_order.append(uid)
+            self._practice_items[uid] = item
+
+        if bootstrapped and practice_path is not None:
+            self.save_practice_vault()
+
+    def save_practice_vault(self) -> None:
+        """Ghi nguyên tử toàn bộ Vault B ra `practice_vault.json`."""
+        if self.config.practice_vault_path is None:
+            return
+        payload = [
+            self._practice_items[uid].to_dict()
+            for uid in self._practice_order
+            if uid in self._practice_items
+        ]
+        atomic_write_json(self.config.practice_vault_path, payload)
+
+    def _coerce_canonical(
+        self, item: CanonicalQuestion | Mapping[str, Any], usage_scope: str = "PRACTICE"
+    ) -> CanonicalQuestion:
+        if isinstance(item, CanonicalQuestion):
+            return item
+        return self.normalizer.normalize_item(item, usage_scope=usage_scope)
+
+    def check_contamination(
+        self,
+        item: CanonicalQuestion | Mapping[str, Any],
+        similarity_threshold: Optional[float] = None,
+    ) -> tuple[bool, str]:
+        """
+        Kiểm tra nhiễm chéo đối với Vault A (SUMMATIVE).
+        Trả về `(True, reason)` nếu:
+        1. Trùng `content_uid` với Vault A; HOẶC
+        2. Trùng chính xác `param_fingerprint` với Vault A; HOẶC
+        3. Độ tương đồng Token-TF Cosine >= `similarity_threshold` (mặc định 0.85).
+        """
+        threshold = (
+            self.similarity_threshold
+            if similarity_threshold is None
+            else float(similarity_threshold)
+        )
+        canonical = self._coerce_canonical(item, usage_scope="PRACTICE")
+
+        if canonical.public.content_uid in self._vault_a_uids:
+            return True, "vault_a_exact_uid"
+
+        if (
+            canonical.param_fingerprint
+            and canonical.param_fingerprint in self._vault_a_fingerprints
+        ):
+            return True, "vault_a_param_fingerprint_match"
+
+        cand_vec = token_tf_vector(_similarity_text_for_item(canonical))
+        if cand_vec and self._vault_a_vectors:
+            max_sim = 0.0
+            matched_uid = ""
+            for exam_uid, exam_vec in self._vault_a_vectors:
+                sim = cosine_similarity(cand_vec, exam_vec)
+                if sim > max_sim:
+                    max_sim = sim
+                    matched_uid = exam_uid
+                if max_sim >= threshold:
+                    return (
+                        True,
+                        f"vault_a_cosine_similarity:{max_sim:.3f}>={threshold:.2f}({matched_uid})",
+                    )
+
+        return False, ""
+
+    def is_contaminated(
+        self,
+        item: CanonicalQuestion | Mapping[str, Any],
+        similarity_threshold: Optional[float] = None,
+    ) -> bool:
+        """Trả về True nếu câu hỏi nhiễm chéo với Vault A (SUMMATIVE)."""
+        contaminated, _ = self.check_contamination(
+            item, similarity_threshold=similarity_threshold
+        )
+        return contaminated
+
+    def register_exam_vault_item(
+        self, raw_item: CanonicalQuestion | Mapping[str, Any]
+    ) -> CanonicalQuestion:
+        """
+        Ghi 1 câu đề thi chính thức vào Vault A (`exam_vault.json`, usage_scope='SUMMATIVE')
+        và cập nhật tức thời chỉ mục chống nhiễm chéo. Không bao giờ đưa vào Vault B.
+        """
+        canonical = self._coerce_canonical(raw_item, usage_scope="SUMMATIVE")
+        if canonical.public.usage_scope != "SUMMATIVE":
+            canonical = self.normalizer.normalize_item(
+                canonical.to_dict(), usage_scope="SUMMATIVE"
+            )
+
+        exam_path = self.config.exam_vault_path
+        if exam_path is not None:
+            existing = _load_json_list(exam_path)
+            existing.append(canonical.to_dict())
+            atomic_write_json(exam_path, existing)
+
+        self._index_vault_a_item(canonical)
+
+        # Loại bỏ ngay khỏi bộ nhớ Vault B nếu câu cũ trùng khớp đề thi vừa đăng ký
+        to_remove = [
+            uid
+            for uid, p_item in self._practice_items.items()
+            if self.is_contaminated(p_item)
+        ]
+        if to_remove:
+            for uid in to_remove:
+                self._practice_items.pop(uid, None)
+                if uid in self._practice_order:
+                    self._practice_order.remove(uid)
+            self.save_practice_vault()
+
+        return canonical
+
+    def release_teacher_item_to_practice(
+        self,
+        raw_item: CanonicalQuestion | Mapping[str, Any],
+        similarity_threshold: Optional[float] = None,
+    ) -> CanonicalQuestion:
+        """
+        Cơ chế Giáo viên Phát hành Tường minh (Teacher Explicit Release — opt-in):
+        đưa 1 câu hỏi đã kiểm duyệt vào Vault B (`practice_vault.json`) sau khi
+        vượt qua cổng cách ly (quarantine) và bộ lọc chống nhiễm chéo Vault A.
+        """
+        seen_ids = {
+            it.public.item_id: uid for uid, it in self._practice_items.items()
+        }
+        canonical = (
+            self.normalizer.normalize_item(
+                raw_item.to_dict(), usage_scope="PRACTICE", seen_item_ids=seen_ids
+            )
+            if isinstance(raw_item, CanonicalQuestion)
+            else self.normalizer.normalize_item(
+                raw_item, usage_scope="PRACTICE", seen_item_ids=seen_ids
+            )
+        )
+
+        if canonical.quarantined:
+            raise ValueError(
+                f"Không thể phát hành câu bị cách ly '{canonical.public.content_uid}': "
+                f"{canonical.quarantine_reason}"
+            )
+        if (
+            canonical.public.loai_cau_hoi == "ESSAY_CODE"
+            and not canonical.has_executable_oracle
+        ):
+            raise ValueError(
+                f"Không thể phát hành câu ESSAY_CODE '{canonical.public.content_uid}' "
+                "do không có mã mẫu thực thi được."
+            )
+
+        contaminated, reason = self.check_contamination(
+            canonical, similarity_threshold=similarity_threshold
+        )
+        if contaminated:
+            raise ContaminationError(
+                f"Từ chối phát hành câu '{canonical.public.content_uid}' vào Vault B "
+                f"do nhiễm chéo Vault A: {reason}"
+            )
+
+        uid = canonical.public.content_uid
+        if uid not in self._practice_items:
+            self._practice_order.append(uid)
+        self._practice_items[uid] = canonical
+        self.save_practice_vault()
+        return canonical
+
+    def _is_student_eligible(self, item: CanonicalQuestion) -> bool:
+        if item.public.usage_scope != "PRACTICE":
+            return False
+        if item.quarantined:
+            return False
+        if item.public.loai_cau_hoi == "ESSAY_CODE" and not item.has_executable_oracle:
+            return False
+        return True
+
+    def get_public_items(
+        self,
+        bai_hoc: Optional[str] = None,
+        loai_cau_hoi: Optional[str] = None,
+        muc_do: Optional[str] = None,
+        chi_bao_nlc: Optional[str] = None,
+        exclude_uids: Optional[Collection[str]] = None,
+        exclude_item_ids: Optional[Collection[str]] = None,
+        limit: Optional[int] = None,
+    ) -> list[PublicItemDTO]:
+        """
+        API phía học sinh: CHỈ trả về `PublicItemDTO` hợp lệ từ Vault B
+        (đã lọc bỏ toàn bộ câu cách ly, câu lỗi oracle, và TUYỆT ĐỐI không có câu Vault A).
+        """
+        norm_lesson = normalize_lesson(bai_hoc) if bai_hoc else None
+        norm_type = normalize_question_type(loai_cau_hoi) if loai_cau_hoi else None
+        norm_diff = str(muc_do).strip().upper() if muc_do else None
+        norm_nlc = str(chi_bao_nlc).strip().upper() if chi_bao_nlc else None
+        excl_uids = set(exclude_uids or ())
+        excl_ids = set(exclude_item_ids or ())
+
+        results: list[PublicItemDTO] = []
+        for uid in self._practice_order:
+            item = self._practice_items.get(uid)
+            if item is None or not self._is_student_eligible(item):
+                continue
+            pub = item.public
+            if pub.content_uid in excl_uids or pub.item_id in excl_ids:
+                continue
+            if norm_lesson and pub.bai_hoc != norm_lesson:
+                continue
+            if norm_type and pub.loai_cau_hoi != norm_type:
+                continue
+            if norm_diff and pub.muc_do != norm_diff:
+                continue
+            if norm_nlc and norm_nlc not in pub.chi_bao_NLc:
+                continue
+            results.append(pub)
+            if limit is not None and len(results) >= limit:
+                break
+        return results
+
+    def get_public_item(self, content_uid: str) -> Optional[PublicItemDTO]:
+        """Lấy 1 `PublicItemDTO` hợp lệ từ Vault B theo `content_uid`."""
+        item = self._practice_items.get(str(content_uid))
+        if item is None or not self._is_student_eligible(item):
+            return None
+        return item.public
+
+    def get_secret_envelope(self, content_uid: str) -> Optional[SecretEnvelope]:
+        """
+        CHỈ DÙNG PHÍA SERVER: lấy `SecretEnvelope` của câu hỏi trong Vault B
+        (phục vụ AutoGrader và mở khóa tại S_SOLVED / S6 Tier 3).
+        """
+        item = self._practice_items.get(str(content_uid))
+        if item is None:
+            return None
+        return item.secret
+
+    def get_canonical_item(self, content_uid: str) -> Optional[CanonicalQuestion]:
+        """CHỈ DÙNG PHÍA SERVER: lấy toàn bộ `CanonicalQuestion` từ Vault B."""
+        return self._practice_items.get(str(content_uid))
+
+    def list_quarantined_items(self) -> list[CanonicalQuestion]:
+        """Trả về danh sách các câu đang bị cách ly (phục vụ kiểm duyệt giáo viên)."""
+        return [
+            self._practice_items[uid]
+            for uid in self._practice_order
+            if uid in self._practice_items and self._practice_items[uid].quarantined
+        ]
+
+    def _record_practice_recent_blueprint(self, blueprint_id: str) -> None:
+        if not blueprint_id or self.config.practice_recent_path is None:
+            return
+        raw_list: list[str] = []
+        if self.config.practice_recent_path.is_file():
+            try:
+                with self.config.practice_recent_path.open("r", encoding="utf-8") as fh:
+                    parsed = json.load(fh)
+                if isinstance(parsed, list):
+                    raw_list = [str(x) for x in parsed if isinstance(x, str)]
+            except Exception:
+                raw_list = []
+        raw_list.append(blueprint_id)
+        atomic_write_json(self.config.practice_recent_path, raw_list[-60:])
+
+    def _try_generate_from_symbolic_engine(
+        self,
+        blueprint_id: str,
+        exclude_uids: set[str],
+        bai_hoc: Optional[str],
+        loai_cau_hoi: Optional[str],
+        max_attempts: int,
+        similarity_threshold: float,
+    ) -> Optional[CanonicalQuestion]:
+        """
+        Gọi động 157 Blueprints từ `core.symbolic_engine` trong không gian hạt giống
+        RNG tách biệt hoàn toàn để sinh biến thể đẳng cấu mới không trùng Vault A.
+        """
+        try:
+            from core import symbolic_engine
+        except Exception:
+            return None
+
+        try:
+            registry = symbolic_engine._build_registry()
+        except Exception:
+            return None
+
+        target_bp = str(blueprint_id or "").strip().upper()
+        candidate_fns = []
+
+        # Suy luận (lesson_num, loai_cau_hoi) từ tham số hoặc tiền tố blueprint_id để tránh gọi thừa
+        target_lesson_num: Optional[int] = None
+        if bai_hoc:
+            try:
+                target_lesson_num = int(normalize_lesson(bai_hoc).split()[-1])
+            except Exception:
+                target_lesson_num = None
+        if target_lesson_num is None and target_bp:
+            import re as _re
+
+            m_l = _re.search(r"(?:^|_)B(1[6-9]|2\d|3[0-2])(?:_|$)", target_bp)
+            if m_l:
+                target_lesson_num = int(m_l.group(1))
+
+        target_type = normalize_question_type(loai_cau_hoi) if loai_cau_hoi else None
+        if target_type is None and target_bp:
+            if target_bp.startswith("EC_") or "_EC_" in target_bp:
+                target_type = "ESSAY_CODE"
+            elif "MCQ" in target_bp:
+                target_type = "MCQ"
+            elif "TF_" in target_bp or "_TF_" in target_bp:
+                target_type = "TRUE_FALSE"
+            elif "SA_" in target_bp or "_SA_" in target_bp:
+                target_type = "SHORT_ANSWER"
+
+        if target_lesson_num is not None and target_type is not None:
+            candidate_fns = list(registry.get((target_lesson_num, target_type), []))
+        elif target_lesson_num is not None or target_type is not None:
+            for (l_num, q_type), fns in registry.items():
+                if target_type and q_type != target_type:
+                    continue
+                if target_lesson_num is not None and l_num != target_lesson_num:
+                    continue
+                candidate_fns.extend(fns)
+
+        if not candidate_fns:
+            return None
+
+        # Ưu tiên các hàm có tên gần với blueprint_id để tránh chạy subprocess không cần thiết
+        if target_bp:
+            bp_tokens = {
+                tok
+                for tok in target_bp.split("_")
+                if len(tok) >= 2 and tok not in ("MCQ", "TF", "SA", "EC")
+            }
+
+            def _fn_affinity(fn: Any) -> int:
+                fn_name = getattr(fn, "__name__", "").upper()
+                return sum(1 for tok in bp_tokens if tok in fn_name)
+
+            candidate_fns.sort(key=_fn_affinity, reverse=True)
+            candidate_fns = candidate_fns[:12]
+
+        # Lưu trạng thái RNG toàn cục để không ảnh hưởng luồng sinh đề Giáo viên
+        saved_state = random.getstate()
+        try:
+            practice_seed = int.from_bytes(os.urandom(8), "big")
+            random.seed(practice_seed)
+
+            matched_fn = None
+            if target_bp:
+                for fn in candidate_fns:
+                    try:
+                        sample = fn()
+                        if str(sample.get("blueprint_id", "")).strip().upper() == target_bp:
+                            matched_fn = fn
+                            cand = self.normalizer.normalize_item(
+                                sample, usage_scope="PRACTICE"
+                            )
+                            if (
+                                self._is_student_eligible(cand)
+                                and cand.public.content_uid not in exclude_uids
+                                and not self.is_contaminated(cand, similarity_threshold)
+                            ):
+                                return cand
+                            break
+                    except Exception:
+                        continue
+                if matched_fn is None:
+                    return None
+
+            fns_to_try = [matched_fn] if matched_fn is not None else candidate_fns
+            for _ in range(max(1, max_attempts)):
+                fn = random.choice(fns_to_try)
+                try:
+                    raw_pack = fn()
+                except Exception:
+                    continue
+                if (
+                    target_bp
+                    and matched_fn is not None
+                    and str(raw_pack.get("blueprint_id", "")).strip().upper() != target_bp
+                ):
+                    continue
+                try:
+                    cand = self.normalizer.normalize_item(
+                        raw_pack, usage_scope="PRACTICE"
+                    )
+                except Exception:
+                    continue
+                if (
+                    self._is_student_eligible(cand)
+                    and cand.public.content_uid not in exclude_uids
+                    and not self.is_contaminated(cand, similarity_threshold)
+                ):
+                    return cand
+        finally:
+            random.setstate(saved_state)
+
+        return None
+
+    def get_isomorphic_variant(
+        self,
+        blueprint_id: str,
+        exclude_uids: Optional[Collection[str]] = None,
+        bai_hoc: Optional[str] = None,
+        loai_cau_hoi: Optional[str] = None,
+        muc_do: Optional[str] = None,
+        max_attempts: int = 8,
+        similarity_threshold: Optional[float] = None,
+    ) -> Optional[CanonicalQuestion]:
+        """
+        Tìm hoặc sinh mới 1 biến thể đẳng cấu không trùng `exclude_uids` và không nhiễm chéo Vault A:
+        1. Tìm trong Vault B câu hợp lệ cùng `blueprint_id` chưa nằm trong `exclude_uids`.
+        2. Nếu chưa có sẵn, sinh biến thể mới từ 157 Neuro-Symbolic Blueprints với RNG riêng.
+        3. Fallback sang câu cùng `(bai_hoc, loai_cau_hoi)` khác trong Vault B nếu vẫn chưa tìm được.
+        """
+        excl = set(exclude_uids or ())
+        target_bp = str(blueprint_id or "").strip().upper()
+        threshold = (
+            self.similarity_threshold
+            if similarity_threshold is None
+            else float(similarity_threshold)
+        )
+
+        # Suy ra (bai_hoc, loai_cau_hoi) từ câu mẫu cùng blueprint nếu caller không truyền
+        inferred_lesson = bai_hoc
+        inferred_type = loai_cau_hoi
+        for uid in self._practice_order:
+            item = self._practice_items.get(uid)
+            if item is None:
+                continue
+            if target_bp and item.public.blueprint_id.upper() == target_bp:
+                inferred_lesson = inferred_lesson or item.public.bai_hoc
+                inferred_type = inferred_type or item.public.loai_cau_hoi
+                if (
+                    self._is_student_eligible(item)
+                    and uid not in excl
+                    and not self.is_contaminated(item, threshold)
+                ):
+                    return item
+
+        # Bước 2: Thử sinh biến thể đẳng cấu tươi từ symbolic_engine
+        generated = self._try_generate_from_symbolic_engine(
+            blueprint_id=target_bp,
+            exclude_uids=excl,
+            bai_hoc=inferred_lesson,
+            loai_cau_hoi=inferred_type,
+            max_attempts=max_attempts,
+            similarity_threshold=threshold,
+        )
+        if generated is not None:
+            uid = generated.public.content_uid
+            if uid not in self._practice_items:
+                self._practice_order.append(uid)
+            self._practice_items[uid] = generated
+            self.save_practice_vault()
+            self._record_practice_recent_blueprint(generated.public.blueprint_id)
+            return generated
+
+        # Bước 3: Fallback sang câu hợp lệ cùng bài học / dạng câu hỏi trong Vault B
+        norm_lesson = normalize_lesson(inferred_lesson) if inferred_lesson else None
+        norm_type = normalize_question_type(inferred_type) if inferred_type else None
+        norm_diff = str(muc_do).strip().upper() if muc_do else None
+        for uid in self._practice_order:
+            item = self._practice_items.get(uid)
+            if item is None or uid in excl or not self._is_student_eligible(item):
+                continue
+            if norm_lesson and item.public.bai_hoc != norm_lesson:
+                continue
+            if norm_type and item.public.loai_cau_hoi != norm_type:
+                continue
+            if norm_diff and item.public.muc_do != norm_diff:
+                continue
+            if not self.is_contaminated(item, threshold):
+                return item
+
+        return None
+
+    @property
+    def practice_count(self) -> int:
+        """Tổng số câu luyện tập hợp lệ cho học sinh trong Vault B."""
+        return sum(
+            1 for item in self._practice_items.values() if self._is_student_eligible(item)
+        )
+
+    @property
+    def vault_a_fingerprint_count(self) -> int:
+        """Số dấu vân tay đề thi đã khóa trong chỉ mục chống nhiễm chéo Vault A."""
+        return len(self._vault_a_fingerprints)
+
+
+__all__ = [
+    "ContaminationError",
+    "QuestionVault",
+    "atomic_write_json",
+]
