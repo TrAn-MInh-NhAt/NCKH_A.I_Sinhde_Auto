@@ -17,7 +17,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-import streamlit as st
+try:
+    import streamlit as st
+except ImportError:  # pragma: no cover
+    class _HeadlessStreamlitStub:
+        def __init__(self) -> None:
+            self.session_state: dict[str, Any] = {}
+
+    st = _HeadlessStreamlitStub()  # type: ignore[assignment]
 
 from student_module.adaptive import AdaptiveRecommender, MasteryEngine
 from student_module.config import (

@@ -105,6 +105,16 @@ def _lexical_faithfulness_proxy(answer_text: str, sgk_context: str) -> float:
     return round(min(1.0, 0.55 + 1.5 * (overlap / len(ans_tokens))), 4)
 
 
+def _resolve_judge_credentials(cfg: StudentModuleConfig) -> tuple[str, str, str]:
+    """Ưu tiên khóa giám khảo độc lập RAGAS_JUDGE_*, fallback về INFERENCE_* / API_*."""
+    import os
+
+    base_url = (os.environ.get("RAGAS_JUDGE_BASE_URL") or cfg.api_base_url or "").strip()
+    api_key = (os.environ.get("RAGAS_JUDGE_API_KEY") or cfg.api_key or "").strip()
+    model = (os.environ.get("RAGAS_JUDGE_MODEL") or cfg.api_model or "").strip()
+    return base_url, api_key, model
+
+
 def _call_llm_ragas_judge(
     cfg: StudentModuleConfig,
     *,
@@ -113,6 +123,7 @@ def _call_llm_ragas_judge(
     generated_text: str,
 ) -> tuple[float, float]:
     """Chấm độc lập 2 chỉ số RAGAs (Faithfulness & Answer Relevance) qua OpenAI-compatible Judge API."""
+    judge_url, judge_key, judge_model = _resolve_judge_credentials(cfg)
     prompt = (
         "Bạn là giám khảo đánh giá độc lập theo giao thức RAGAs cho hệ thống giáo dục Tin học 10.\n"
         "Hãy chấm điểm đoạn phản hồi theo thang [0.0, 1.0] trên 2 tiêu chí:\n"
@@ -123,15 +134,15 @@ def _call_llm_ragas_judge(
         f"[NGỮ CẢNH SGK]: {sgk_context}\n"
         f"[PHẢN HỒI HỆ THỐNG]: {generated_text}\n"
     )
-    url = cfg.api_base_url.rstrip("/") + "/chat/completions"
+    url = judge_url.rstrip("/") + "/chat/completions"
     resp = requests.post(
         url,
         headers={
-            "Authorization": f"Bearer {cfg.api_key}",
+            "Authorization": f"Bearer {judge_key}",
             "Content-Type": "application/json",
         },
         json={
-            "model": cfg.api_model,
+            "model": judge_model,
             "temperature": 0.0,
             "messages": [{"role": "user", "content": prompt}],
         },
@@ -154,9 +165,10 @@ def run_exp5(*, live: bool = False) -> dict[str, Any]:
     started = time.perf_counter()
 
     cfg = load_config(repo_root=REPO_ROOT)
-    if live and (not cfg.api_base_url or not cfg.api_key or not cfg.api_model):
+    judge_url, judge_key, judge_model = _resolve_judge_credentials(cfg)
+    if live and (not judge_url or not judge_key or not judge_model):
         raise RuntimeError(
-            "Chế độ --live yêu cầu cấu hình đầy đủ API_BASE_URL, API_KEY, API_MODEL trong tệp .env!"
+            "Chế độ --live yêu cầu cấu hình RAGAS_JUDGE_* (hoặc INFERENCE_BASE_URL, INFERENCE_API_KEY, INFERENCE_MODEL / API_*) trong tệp .env!"
         )
 
     normalizer = SchemaNormalizer(cfg.ma_tran_path, cfg.glossary_path)
@@ -256,7 +268,7 @@ def run_exp5(*, live: bool = False) -> dict[str, Any]:
         "inference_providers_logged": sorted({r["inference_provider"] for r in rows}),
         "ready_for_live_rtx3050_and_cloud_judge": True,
         "elapsed_sec": round(time.perf_counter() - started, 3),
-        "csv_output": str(csv_path),
+        "csv_output": csv_path.relative_to(REPO_ROOT).as_posix(),
     }
     json_path = RESULTS_DIR / f"exp5_ragas_ablation_{suffix}_summary.json"
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

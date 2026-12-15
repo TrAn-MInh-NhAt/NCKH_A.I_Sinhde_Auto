@@ -26,7 +26,20 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any, Mapping, Optional, Sequence
 
-import requests
+try:
+    import requests
+except ImportError:
+    class _MissingRequestsStub:  # pragma: no cover
+        Timeout = TimeoutError
+        ConnectionError = ConnectionError
+
+        @staticmethod
+        def post(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionError(
+                "Thư viện 'requests' chưa được cài đặt; chuyển sang chế độ offline."
+            )
+
+    requests = _MissingRequestsStub()  # type: ignore[assignment]
 
 from student_module.config import StudentModuleConfig
 from student_module.data_access.sgk_store import SGKStore

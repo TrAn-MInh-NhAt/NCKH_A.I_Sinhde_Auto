@@ -18,5 +18,5 @@
   "fp_block_rate_pct": 0.0,
   "thresholds_met": true,
   "elapsed_sec": 44.38,
-  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp2_spss_trials.csv"
+  "csv_output": "student_module/experiments/results/exp2_spss_trials.csv"
 }

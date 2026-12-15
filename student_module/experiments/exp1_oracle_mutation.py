@@ -286,7 +286,7 @@ def run_exp1(max_workers: int = 4) -> dict[str, Any]:
             and overall_kill_pct >= 98.0
         ),
         "elapsed_sec": round(time.perf_counter() - started, 3),
-        "csv_output": str(csv_path),
+        "csv_output": csv_path.relative_to(REPO_ROOT).as_posix(),
     }
     json_path = RESULTS_DIR / "exp1_oracle_mutation_summary.json"
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

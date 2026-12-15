@@ -9,13 +9,13 @@
   "expected_mastery_snapshots": 920,
   "persisted_mastery_snapshots": 920,
   "lost_updates_count": 0,
-  "median_submit_attempt_latency_ms": 223.9,
-  "p95_submit_attempt_latency_ms": 6103.37,
+  "median_submit_attempt_latency_ms": 221.46,
+  "p95_submit_attempt_latency_ms": 4856.08,
   "vram_fifo_requests": 12,
   "vram_fifo_100_percent_exact": true,
   "unique_student_session_keys": 40,
   "fake_tier3_reveal_rows": 0,
   "thresholds_met": true,
-  "elapsed_sec": 15.208,
-  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp4_spss_sessions.csv"
+  "elapsed_sec": 13.555,
+  "csv_output": "student_module/experiments/results/exp4_spss_sessions.csv"
 }

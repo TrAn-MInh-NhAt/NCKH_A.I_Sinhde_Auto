@@ -1156,6 +1156,39 @@ class TestPhase4VaultAndPoolBuildOracle(unittest.TestCase):
         self.assertEqual(report["failures"], [])
         self.assertTrue(report["all_passed"])
 
+    def test_param_fingerprint_whitespace_invariance_and_legacy_bank_reload_if_changed(self) -> None:
+        """ARCH-04 & ARCH-06: compute_param_fingerprint chuẩn hóa khoảng trắng phép gán & reload_if_changed theo dõi legacy_question_bank_path."""
+        from student_module.schemas.normalizer import compute_param_fingerprint
+
+        fp_spaced = compute_param_fingerprint("Bài 22", "ESSAY_CODE", "Cho danh sách A = [1, 2, 3], tính tổng.")
+        fp_compact = compute_param_fingerprint("Bài 22", "ESSAY_CODE", "Cho danh sách A = [1,2,3], tính tổng.")
+        self.assertEqual(fp_spaced, fp_compact)
+
+        legacy_bank = self.tmp / "legacy_question_bank.json"
+        atomic_write_json(legacy_bank, [])
+        cfg_with_legacy = self.config.with_overrides(legacy_question_bank_path=legacy_bank)
+        vault_legacy = QuestionVault(cfg_with_legacy, self.normalizer)
+        self.assertFalse(vault_legacy.reload_if_changed())
+
+        imported_item = {
+            "id": "Q0099_abcd",
+            "bai_hoc": "Bài 17",
+            "muc_do": "NB",
+            "loai_cau_hoi": "MCQ",
+            "question_json": {
+                "cau_hoi": "Biểu thức gán x = a + b * 2 trong đề thi mẫu có kết quả nào?",
+                "A": "10",
+                "B": "12",
+                "C": "14",
+                "D": "16",
+                "dap_an": "A",
+            },
+        }
+        time.sleep(0.02)
+        atomic_write_json(legacy_bank, [imported_item])
+        self.assertTrue(vault_legacy.reload_if_changed())
+        self.assertTrue(vault_legacy.is_contaminated(imported_item))
+
 
 if __name__ == "__main__":
     unittest.main()

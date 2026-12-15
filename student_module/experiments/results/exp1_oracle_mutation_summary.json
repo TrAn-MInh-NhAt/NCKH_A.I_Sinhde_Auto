@@ -31,5 +31,5 @@
   },
   "thresholds_met": true,
   "elapsed_sec": 50.373,
-  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp1_spss_mutations.csv"
+  "csv_output": "student_module/experiments/results/exp1_spss_mutations.csv"
 }

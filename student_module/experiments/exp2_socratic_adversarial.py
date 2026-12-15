@@ -548,7 +548,7 @@ def run_exp2() -> dict[str, Any]:
             and fp_rate <= 5.0
         ),
         "elapsed_sec": round(time.perf_counter() - started, 3),
-        "csv_output": str(csv_path),
+        "csv_output": csv_path.relative_to(REPO_ROOT).as_posix(),
     }
     json_path = RESULTS_DIR / "exp2_socratic_adversarial_summary.json"
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

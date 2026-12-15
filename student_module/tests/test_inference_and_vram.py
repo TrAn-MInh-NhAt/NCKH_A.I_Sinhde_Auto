@@ -28,7 +28,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import requests
+try:
+    import requests
+except ImportError:
+    from student_module.inference.adapter import requests  # type: ignore[no-redef]
 
 from student_module.config import StudentModuleConfig
 from student_module.data_access.sgk_store import SGKStore
@@ -203,6 +206,70 @@ class TestVRAMCoordinator(unittest.TestCase):
                 self.assertGreater(wait_ms, 50.0)
         finally:
             proc.communicate(timeout=5.0)
+
+    def test_multi_instance_shared_injected_lock_and_external_coordinator_preserve_strict_fifo_and_reentrancy(
+        self,
+    ) -> None:
+        """INF-01: Nhiều phiên VRAMCoordinator chia sẻ injected_lock xen kẽ với instance ngoài giữ đúng 100% FIFO & re-entrant."""
+        lock_file = self.tmp / ".shared_fifo_vram.lock"
+        shared_lock = threading.Lock()
+        teacher_vc = VRAMCoordinator(
+            injected_lock=shared_lock,
+            lock_file_path=lock_file,
+            acquire_timeout_sec=10.0,
+        )
+        peer_vc = VRAMCoordinator(
+            injected_lock=None,
+            lock_file_path=lock_file,
+            acquire_timeout_sec=10.0,
+        )
+
+        # Kiểm chứng re-entrant cùng luồng xuyên qua 2 instance cùng trỏ một tệp khóa
+        with teacher_vc.acquire():
+            self.assertTrue(teacher_vc.is_busy())
+            with peer_vc.acquire() as nested_wait_ms:
+                self.assertEqual(nested_wait_ms, 0.0)
+
+        entered_order: list[str] = []
+        order_lock = threading.Lock()
+        teacher_ready = threading.Event()
+        release_teacher = threading.Event()
+
+        def hold_initial() -> None:
+            with teacher_vc.acquire():
+                teacher_ready.set()
+                release_teacher.wait(timeout=5.0)
+
+        holder = threading.Thread(target=hold_initial)
+        holder.start()
+        self.assertTrue(teacher_ready.wait(timeout=2.0))
+
+        schedule = [("S1", True), ("S2", True), ("EXT_P3", False), ("S4", True), ("S5", True)]
+        workers: list[threading.Thread] = []
+
+        def contender(label: str, use_shared: bool) -> None:
+            vc = VRAMCoordinator(
+                injected_lock=shared_lock if use_shared else None,
+                lock_file_path=lock_file,
+                acquire_timeout_sec=10.0,
+            )
+            with vc.acquire():
+                with order_lock:
+                    entered_order.append(label)
+                time.sleep(0.01)
+
+        for lbl, use_sh in schedule:
+            th = threading.Thread(target=contender, args=(lbl, use_sh))
+            th.start()
+            workers.append(th)
+            time.sleep(0.03)
+
+        release_teacher.set()
+        holder.join(timeout=5.0)
+        for w in workers:
+            w.join(timeout=5.0)
+
+        self.assertEqual(entered_order, [x[0] for x in schedule])
 
 
 class TestPayloadRedactorAndPrivacyAPI(unittest.TestCase):

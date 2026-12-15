@@ -121,6 +121,52 @@ def _open_lock_fd(lock_path: Path) -> int:
     return fd
 
 
+class _ProcessFIFOGate:
+    """Hàng đợi vé FIFO dùng chung cấp tiến trình cho cùng một khóa tài nguyên VRAM."""
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition(threading.Lock())
+        self.wait_queue: deque[int] = deque()
+        self.ticket_seq: int = 0
+        self.active_owner_tid: Optional[int] = None
+        self.reentrant_depth: int = 0
+
+
+_PROCESS_GATES_LOCK = threading.Lock()
+_PROCESS_GATES: dict[str, _ProcessFIFOGate] = {}
+_TICKET_NS_LOCK = threading.Lock()
+_LAST_TICKET_NS: int = 0
+
+
+def _next_monotonic_ticket_ns() -> int:
+    """Sinh nhãn thời gian nanosecond đơn điệu nghiêm ngặt để bảo toàn thứ tự vé FIFO."""
+    global _LAST_TICKET_NS
+    with _TICKET_NS_LOCK:
+        now_ns = time.time_ns()
+        if now_ns <= _LAST_TICKET_NS:
+            now_ns = _LAST_TICKET_NS + 1
+        _LAST_TICKET_NS = now_ns
+        return now_ns
+
+
+def _get_process_fifo_gate(
+    lock_file_path: Optional[Path], injected_lock: Optional[Any], fallback_id: int
+) -> _ProcessFIFOGate:
+    if lock_file_path is not None:
+        norm = os.path.normcase(os.path.abspath(str(lock_file_path)))
+        key = f"file:{norm}"
+    elif injected_lock is not None:
+        key = f"lock:{id(injected_lock)}"
+    else:
+        key = f"inst:{fallback_id}"
+    with _PROCESS_GATES_LOCK:
+        gate = _PROCESS_GATES.get(key)
+        if gate is None:
+            gate = _ProcessFIFOGate()
+            _PROCESS_GATES[key] = gate
+        return gate
+
+
 class VRAMCoordinator:
     """
     Bộ điều phối khóa 4GB VRAM đảm bảo thứ tự FIFO 100% cả nội tiến trình lẫn liên tiến trình.
@@ -134,48 +180,79 @@ class VRAMCoordinator:
         poll_interval_sec: float = 0.02,
     ) -> None:
         self._injected_lock: Optional[Any] = injected_lock
-        self._fifo_cond = threading.Condition(threading.Lock())
-        self._wait_queue: deque[int] = deque()
-        self._ticket_seq: int = 0
-        self._active_owner_tid: Optional[int] = None
-        self._reentrant_depth: int = 0
-
         self.lock_file_path: Optional[Path] = (
             Path(lock_file_path) if lock_file_path is not None else None
+        )
+        self._gate = _get_process_fifo_gate(
+            self.lock_file_path, self._injected_lock, id(self)
         )
         self.acquire_timeout_sec: float = max(0.01, float(acquire_timeout_sec))
         self.poll_interval_sec: float = max(0.005, float(poll_interval_sec))
 
-    def _acquire_fifo_in_process(self, tid: int, deadline: float) -> bool:
-        with self._fifo_cond:
-            self._ticket_seq += 1
-            my_ticket = self._ticket_seq
-            self._wait_queue.append(my_ticket)
+    def is_busy(self) -> bool:
+        """Kiểm tra nhanh khóa VRAM hiện đang có luồng hoặc tiến trình khác nắm giữ hay không."""
+        with self._gate.cond:
+            if self._gate.active_owner_tid is not None or bool(self._gate.wait_queue):
+                return True
+        if self._injected_lock is not None and hasattr(self._injected_lock, "locked"):
+            try:
+                if bool(self._injected_lock.locked()):
+                    return True
+            except Exception:
+                pass
+        if self.lock_file_path is not None:
+            queue_dir = (
+                self.lock_file_path.parent / f"{self.lock_file_path.name}.queue"
+            )
+            try:
+                if queue_dir.is_dir() and any(
+                    p.suffix == ".ticket" for p in queue_dir.iterdir()
+                ):
+                    return True
+            except OSError:
+                pass
+        return False
+
+    def _enqueue_fifo_in_process(self) -> int:
+        with self._gate.cond:
+            self._gate.ticket_seq += 1
+            my_ticket = self._gate.ticket_seq
+            self._gate.wait_queue.append(my_ticket)
+            return my_ticket
+
+    def _wait_fifo_in_process(self, tid: int, my_ticket: int, deadline: float) -> bool:
+        with self._gate.cond:
             try:
                 while True:
                     if (
-                        self._active_owner_tid is None
-                        and self._wait_queue
-                        and self._wait_queue[0] == my_ticket
+                        self._gate.active_owner_tid is None
+                        and self._gate.wait_queue
+                        and self._gate.wait_queue[0] == my_ticket
                     ):
-                        self._wait_queue.popleft()
-                        self._active_owner_tid = tid
-                        self._reentrant_depth = 1
+                        self._gate.wait_queue.popleft()
+                        self._gate.active_owner_tid = tid
+                        self._gate.reentrant_depth = 1
                         return True
                     rem = deadline - time.monotonic()
                     if rem <= 0.0:
                         return False
-                    self._fifo_cond.wait(timeout=rem)
+                    self._gate.cond.wait(timeout=rem)
             finally:
-                if my_ticket in self._wait_queue:
-                    self._wait_queue.remove(my_ticket)
-                    self._fifo_cond.notify_all()
+                if my_ticket in self._gate.wait_queue:
+                    self._gate.wait_queue.remove(my_ticket)
+                    self._gate.cond.notify_all()
+
+    def _cancel_fifo_ticket(self, my_ticket: int) -> None:
+        with self._gate.cond:
+            if my_ticket in self._gate.wait_queue:
+                self._gate.wait_queue.remove(my_ticket)
+                self._gate.cond.notify_all()
 
     def _release_fifo_in_process(self) -> None:
-        with self._fifo_cond:
-            self._active_owner_tid = None
-            self._reentrant_depth = 0
-            self._fifo_cond.notify_all()
+        with self._gate.cond:
+            self._gate.active_owner_tid = None
+            self._gate.reentrant_depth = 0
+            self._gate.cond.notify_all()
 
     def _acquire_injected_lock(self, deadline: float) -> bool:
         if self._injected_lock is None:
@@ -237,9 +314,9 @@ class VRAMCoordinator:
         Trả về `vram_wait_ms` (thời gian chờ khóa tính theo ms) hoặc ném `VRAMLockTimeoutError`.
         """
         tid = threading.get_ident()
-        with self._fifo_cond:
-            if self._active_owner_tid == tid:
-                self._reentrant_depth += 1
+        with self._gate.cond:
+            if self._gate.active_owner_tid == tid:
+                self._gate.reentrant_depth += 1
                 reentrant = True
             else:
                 reentrant = False
@@ -248,8 +325,8 @@ class VRAMCoordinator:
             try:
                 yield 0.0
             finally:
-                with self._fifo_cond:
-                    self._reentrant_depth = max(1, self._reentrant_depth - 1)
+                with self._gate.cond:
+                    self._gate.reentrant_depth = max(1, self._gate.reentrant_depth - 1)
             return
 
         timeout = (
@@ -260,39 +337,42 @@ class VRAMCoordinator:
         start = time.monotonic()
         deadline = start + timeout
 
+        my_fifo_ticket: Optional[int] = None
         fifo_acquired = False
         injected_acquired = False
         fd: Optional[int] = None
         file_locked = False
         queue_dir: Optional[Path] = None
+        ticket_name: str = ""
         ticket_path: Optional[Path] = None
 
         try:
-            fifo_acquired = self._acquire_fifo_in_process(tid, deadline)
+            # Đăng ký đồng bộ cả vé hàng đợi luồng nội tiến trình lẫn vé tệp liên tiến trình ngay lúc đến
+            with self._gate.cond:
+                self._gate.ticket_seq += 1
+                my_fifo_ticket = self._gate.ticket_seq
+                self._gate.wait_queue.append(my_fifo_ticket)
+                if self.lock_file_path is not None:
+                    queue_dir = (
+                        self.lock_file_path.parent / f"{self.lock_file_path.name}.queue"
+                    )
+                    queue_dir.mkdir(parents=True, exist_ok=True)
+                    ts_ns = _next_monotonic_ticket_ns()
+                    ticket_name = (
+                        f"{ts_ns:020d}_{os.getpid():08d}_{uuid.uuid4().hex[:8]}.ticket"
+                    )
+                    ticket_path = queue_dir / ticket_name
+                    ticket_path.write_text(
+                        f"{os.getpid()}\n{time.time():.6f}\n", encoding="utf-8"
+                    )
+
+            fifo_acquired = self._wait_fifo_in_process(tid, my_fifo_ticket, deadline)
             if not fifo_acquired:
                 raise VRAMLockTimeoutError(
                     f"Hết thời gian chờ hàng đợi FIFO luồng GPU VRAM ({timeout:.2f}s)."
                 )
 
-            injected_acquired = self._acquire_injected_lock(deadline)
-            if not injected_acquired:
-                raise VRAMLockTimeoutError(
-                    f"Hết thời gian chờ khóa chia sẻ GPU VRAM ({timeout:.2f}s)."
-                )
-
-            if self.lock_file_path is not None:
-                queue_dir = (
-                    self.lock_file_path.parent / f"{self.lock_file_path.name}.queue"
-                )
-                queue_dir.mkdir(parents=True, exist_ok=True)
-                ticket_name = (
-                    f"{time.time_ns():020d}_{os.getpid():08d}_{uuid.uuid4().hex[:8]}.ticket"
-                )
-                ticket_path = queue_dir / ticket_name
-                ticket_path.write_text(
-                    f"{os.getpid()}\n{time.time():.6f}\n", encoding="utf-8"
-                )
-
+            if self.lock_file_path is not None and queue_dir is not None:
                 stale_ttl = max(120.0, timeout * 4.0)
                 fd = _open_lock_fd(self.lock_file_path)
                 while True:
@@ -315,9 +395,20 @@ class VRAMCoordinator:
                         )
                     time.sleep(min(self.poll_interval_sec, rem))
 
+            injected_acquired = self._acquire_injected_lock(deadline)
+            if not injected_acquired:
+                raise VRAMLockTimeoutError(
+                    f"Hết thời gian chờ khóa chia sẻ GPU VRAM ({timeout:.2f}s)."
+                )
+
             wait_ms = round((time.monotonic() - start) * 1000.0, 3)
             yield wait_ms
         finally:
+            if injected_acquired and self._injected_lock is not None:
+                try:
+                    self._injected_lock.release()
+                except RuntimeError:
+                    pass
             if ticket_path is not None:
                 try:
                     ticket_path.unlink(missing_ok=True)
@@ -335,11 +426,8 @@ class VRAMCoordinator:
                     queue_dir.rmdir()
                 except OSError:
                     pass
-            if injected_acquired and self._injected_lock is not None:
-                try:
-                    self._injected_lock.release()
-                except RuntimeError:
-                    pass
+            if my_fifo_ticket is not None and not fifo_acquired:
+                self._cancel_fifo_ticket(my_fifo_ticket)
             if fifo_acquired:
                 self._release_fifo_in_process()
 

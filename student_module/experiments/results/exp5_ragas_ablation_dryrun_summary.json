@@ -12,6 +12,6 @@
     "deterministic_offline"
   ],
   "ready_for_live_rtx3050_and_cloud_judge": true,
-  "elapsed_sec": 11.075,
-  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp5_spss_ablation_dryrun.csv"
+  "elapsed_sec": 9.044,
+  "csv_output": "student_module/experiments/results/exp5_spss_ablation_dryrun.csv"
 }

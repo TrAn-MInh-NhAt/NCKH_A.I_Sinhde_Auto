@@ -24,10 +24,10 @@ streamlit run student_module/app_student.py
 
 ## 2. Chạy toàn bộ bộ kiểm thử (`unittest`)
 
-Không cần cài `pytest` — toàn bộ kiểm thử dùng chuẩn `unittest` của Python 3.14+:
+Không cần cài `pytest` — toàn bộ kiểm thử dùng chuẩn `unittest` tương thích cả Python 3.11+ lẫn Python 3.14+:
 
 ```powershell
-python -m unittest discover -s student_module/tests -p "test_*.py" -v
+python -B -m unittest discover -s student_module/tests -p "test_*.py" -v
 ```
 
 ---
@@ -36,29 +36,35 @@ python -m unittest discover -s student_module/tests -p "test_*.py" -v
 
 1. **Cấu hình Secrets / `.env` (Hồ sơ A — CPU-only / Redacted API hoặc Offline 0-VRAM):**
    - Đặt `DEPLOYMENT_ENV=internet_cloud`
-   - Đặt `CLASSROOM_PASSCODE=<mã_lớp_bí_mật>` để khóa cổng luyện tập theo lớp.
-   - Nếu dùng Gia sư AI miễn phí (Groq / OpenRouter / Gemini):
+   - Đặt `CLASSROOM_PASSCODE=<mã_lớp_bí_mật>` và `STUDENT_TEACHER_PIN=<mã_pin_giáo_viên>` để phân quyền HS/GV.
+   - Nếu dùng Gia sư AI miễn phí (Groq / OpenRouter / Gemini) qua `PayloadRedactor` (hỗ trợ đồng thời biến chuẩn `INFERENCE_*` và bí danh `API_*` / `STUDENT_API_*`):
      ```env
      INFERENCE_MODE=openai_compatible_redacted
      ALLOW_EXTERNAL_API_FALLBACK=true
-     API_BASE_URL=https://api.groq.com/openai/v1
-     API_KEY=gsk_...
-     API_MODEL=llama-3.1-8b-instant
+     INFERENCE_BASE_URL=https://api.groq.com/openai/v1
+     INFERENCE_API_KEY=gsk_...
+     INFERENCE_MODEL=llama-3.1-8b-instant
      ```
    - Nếu muốn chạy 0-VRAM, 0-API, `<50ms`: đặt `INFERENCE_MODE=deterministic_offline`.
 2. **Bảo mật XSRF trên Streamlit Cloud:**
    - Bảo đảm `.streamlit/config.toml` giữ `enableXsrfProtection = true` (mặc định của Streamlit).
-3. **Lưu dữ liệu nghiên cứu (Ephemeral Disk):**
-   - Ổ đĩa trên Streamlit Cloud / HF Spaces có thể bị làm mới khi container ngủ. Cuối mỗi buổi thực nghiệm, giáo viên vào **Tab 3 — Quản trị Phiên, Dual-Vault & Xuất SPSS** để bấm tải **CSV Telemetry (25 cột)** và **SQLite Snapshot (`.db`)**.
+3. **Lưu dữ liệu nghiên cứu bền vững (`STUDENT_DATA_DIR` & Ephemeral Disk):**
+   - Đặt `STUDENT_DATA_DIR=<đường_dẫn_persistent_volume>` khi deploy Cloud/Docker để lưu bền SQLite WAL (`student_telemetry.db`) và Dual-Vault (`exam_vault.json`, `practice_vault.json`).
+   - Cửa sổ chống lặp blueprint tách biệt rõ giữa **Kho Đề thi Giáo viên (`recent_blueprints.json` = `90` ID, ~4–5 đề)** và **Kho Luyện tập Học sinh (`practice_recent.json` = `60` ID)**.
+   - Cuối mỗi buổi thực nghiệm, giáo viên đăng nhập **Tab 3 — Quản trị Phiên, Dual-Vault & Xuất SPSS** để tải **CSV Telemetry** và **SQLite Snapshot (`.db`)**.
 
 ---
 
-## 4. Nhúng vào `app_ui.py` (v3.0.1) chỉ với 3 dòng
+## 4. Nhúng vào `app_ui.py` (`v3.0.1` Bridge)
 
-Xem hướng dẫn chi tiết từng dòng mã tại [UPSTREAM_V301_PATCH_GUIDE.md](docs/UPSTREAM_V301_PATCH_GUIDE.md). Tại vị trí kết thúc tab giáo viên (`app_ui.py:1691`):
+Xem hướng dẫn chi tiết từng dòng mã tại [UPSTREAM_V301_PATCH_GUIDE.md](docs/UPSTREAM_V301_PATCH_GUIDE.md). Tại khối Tab 2 Học sinh (`with tab_student:` trong `app_ui.py`):
 
 ```python
-with tab_hoc_sinh:
+with tab_student:
     from student_module.ui.streamlit_views import render_student_portal
-    render_student_portal(vram_lock=st.session_state.get("gpu_vram_lock"))
+    render_student_portal(
+        vram_lock=_get_gpu_vram_lock(),
+        repo_root=BASE_DIR,
+        embedded=True,
+    )
 ```

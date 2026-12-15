@@ -256,7 +256,7 @@ def run_exp4(n_sessions: int = 40) -> dict[str, Any]:
             and fake_tier3_rows == 0
         ),
         "elapsed_sec": round(time.perf_counter() - started, 3),
-        "csv_output": str(csv_path),
+        "csv_output": csv_path.relative_to(REPO_ROOT).as_posix(),
     }
     json_path = RESULTS_DIR / "exp4_concurrency_stress_summary.json"
     json_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")

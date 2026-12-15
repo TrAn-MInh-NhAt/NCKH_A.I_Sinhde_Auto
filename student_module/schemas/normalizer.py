@@ -202,7 +202,7 @@ def compute_param_fingerprint(
     """
     combined = f"{stem_text}\n{extra_text}".strip()
     assigns = [
-        f"{var.lower()}={re.sub(r'\\s+', '', val)}"
+        f"{var.lower()}={''.join(val.split())}"
         for var, val in _ASSIGN_RE.findall(combined)
     ]
     quoted = [

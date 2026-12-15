@@ -247,6 +247,7 @@ class QuestionVault:
         self._practice_order: list[str] = []
         self._last_practice_mtime_ns: int = 0
         self._last_exam_mtime_ns: int = 0
+        self._last_legacy_bank_mtime_ns: int = 0
 
         self.reload()
 
@@ -262,9 +263,11 @@ class QuestionVault:
         """Tự động nạp lại Vault A & Vault B nếu tệp trên đĩa đã được tiến trình/tab khác cập nhật (`ARCH-06`)."""
         p_mtime = self._current_file_mtime_ns(self.config.practice_vault_path)
         e_mtime = self._current_file_mtime_ns(self.config.exam_vault_path)
+        l_mtime = self._current_file_mtime_ns(self.config.legacy_question_bank_path)
         if (
             p_mtime != self._last_practice_mtime_ns
             or e_mtime != self._last_exam_mtime_ns
+            or l_mtime != self._last_legacy_bank_mtime_ns
         ):
             self.reload()
             return True
@@ -279,6 +282,9 @@ class QuestionVault:
         )
         self._last_exam_mtime_ns = self._current_file_mtime_ns(
             self.config.exam_vault_path
+        )
+        self._last_legacy_bank_mtime_ns = self._current_file_mtime_ns(
+            self.config.legacy_question_bank_path
         )
 
     def _index_vault_a_item(self, item: CanonicalQuestion) -> None:
