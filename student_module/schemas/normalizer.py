@@ -327,10 +327,11 @@ def _analyze_reference_code(
     bai_hoc: str,
     blueprint_id: str,
     yeu_cau: str,
+    tests: Sequence[TestCase] = (),
 ) -> dict[str, Any]:
     """
-    Phân tích tĩnh `dap_an_mau` bằng `ast` để suy luận:
-    `grading_mode`, `entry_function`, `input_var_names`, `ast_rubric_checks`.
+    Phân tích tĩnh `dap_an_mau` bằng `ast` kết hợp kiểm tra `TestCase` thực tế (`AG-04`)
+    để suy luận: `grading_mode`, `entry_function`, `input_var_names`, `ast_rubric_checks`.
     """
     info: dict[str, Any] = {
         "grading_mode": "stdin_stdout",
@@ -344,6 +345,7 @@ def _analyze_reference_code(
         return info
 
     uses_input = False
+    has_top_level_print = False
     defined_funcs: list[str] = []
     literal_input_vars: list[str] = []
 
@@ -358,38 +360,99 @@ def _analyze_reference_code(
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
             defined_funcs.append(stmt.name)
-        elif isinstance(stmt, ast.Assign):
-            is_literal_rhs = False
-            try:
-                ast.literal_eval(stmt.value)
-                is_literal_rhs = True
-            except Exception:
+        else:
+            for sub in ast.walk(stmt):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id == "print"
+                ):
+                    has_top_level_print = True
+            if isinstance(stmt, ast.Assign):
                 is_literal_rhs = False
-            if is_literal_rhs:
-                for target in stmt.targets:
-                    if isinstance(target, ast.Name):
-                        name = target.id
-                        if name.lower() not in _ACCUMULATOR_VAR_NAMES:
-                            # Bỏ qua các biến cờ khởi tạo 0 / '' / False / [] rỗng
-                            val = ast.literal_eval(stmt.value)
-                            if val not in (0, 0.0, "", [], {}, None):
-                                literal_input_vars.append(name)
+                try:
+                    ast.literal_eval(stmt.value)
+                    is_literal_rhs = True
+                except Exception:
+                    is_literal_rhs = False
+                if is_literal_rhs:
+                    for target in stmt.targets:
+                        if isinstance(target, ast.Name):
+                            name = target.id
+                            if name.lower() not in _ACCUMULATOR_VAR_NAMES:
+                                val = ast.literal_eval(stmt.value)
+                                if val not in (0, 0.0, "", [], {}, None):
+                                    literal_input_vars.append(name)
+                        elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(
+                            stmt.value, (ast.Tuple, ast.List)
+                        ):
+                            for elt in target.elts:
+                                if (
+                                    isinstance(elt, ast.Name)
+                                    and elt.id.lower() not in _ACCUMULATOR_VAR_NAMES
+                                ):
+                                    literal_input_vars.append(elt.id)
 
     bp_upper = blueprint_id.upper()
-    if uses_input:
-        info["grading_mode"] = "stdin_stdout"
-    elif defined_funcs and (
-        bai_hoc in ("Bài 26", "Bài 27", "Bài 28")
-        or bp_upper.startswith("EC_FUNC_")
-        or "viết hàm" in yeu_cau.lower()
-    ):
-        info["grading_mode"] = "function_call"
+    fn_requested = bool(
+        defined_funcs
+        and (
+            bai_hoc in ("Bài 26", "Bài 27", "Bài 28")
+            or bp_upper.startswith("EC_FUNC_")
+            or "viết hàm" in yeu_cau.lower()
+        )
+    )
+    if defined_funcs and fn_requested:
         info["entry_function"] = defined_funcs[0]
-    elif literal_input_vars:
-        info["grading_mode"] = "legacy_var_override"
-        info["input_var_names"] = tuple(dict.fromkeys(literal_input_vars))
+
+    # AG-04: nếu đã có danh sách TestCase thực tế, suy luận grading_mode khớp TestCase
+    if tests:
+        has_fn_tests = any(
+            tc.expected_return is not None or bool(tc.call_args) or bool(tc.call_kwargs)
+            for tc in tests
+        )
+        has_var_tests = any(bool(tc.var_overrides) for tc in tests)
+        has_io_tests = any(
+            bool(tc.stdin)
+            or (
+                tc.expected_stdout is not None
+                and not tc.var_overrides
+                and tc.expected_return is None
+                and not tc.call_args
+                and not tc.call_kwargs
+            )
+            for tc in tests
+        )
+        if has_fn_tests and (has_var_tests or has_io_tests):
+            info["grading_mode"] = "hybrid"
+            if defined_funcs and not info["entry_function"]:
+                info["entry_function"] = defined_funcs[0]
+        elif has_fn_tests:
+            info["grading_mode"] = "function_call"
+            if defined_funcs and not info["entry_function"]:
+                info["entry_function"] = defined_funcs[0]
+        elif has_var_tests:
+            info["grading_mode"] = "legacy_var_override"
+        else:
+            info["grading_mode"] = "stdin_stdout"
     else:
-        info["grading_mode"] = "stdin_stdout"
+        if uses_input:
+            info["grading_mode"] = "stdin_stdout"
+        elif fn_requested and not (has_top_level_print and literal_input_vars):
+            info["grading_mode"] = "function_call"
+            info["entry_function"] = defined_funcs[0]
+        elif fn_requested and has_top_level_print and literal_input_vars:
+            info["grading_mode"] = "hybrid"
+            info["entry_function"] = defined_funcs[0]
+            info["input_var_names"] = tuple(dict.fromkeys(literal_input_vars))
+        elif literal_input_vars:
+            info["grading_mode"] = "legacy_var_override"
+            info["input_var_names"] = tuple(dict.fromkeys(literal_input_vars))
+        else:
+            info["grading_mode"] = "stdin_stdout"
+
+    if literal_input_vars and not info["input_var_names"]:
+        info["input_var_names"] = tuple(dict.fromkeys(literal_input_vars))
 
     # Suy luận kiểm tra AST rubric bảo thủ theo yêu cầu đề bài
     checks: dict[str, Any] = {}
@@ -405,6 +468,7 @@ def _analyze_reference_code(
     if forbidden_calls:
         checks["forbidden_calls"] = forbidden_calls
     if info["entry_function"]:
+        checks["require_def"] = True
         checks["required_functions"] = [info["entry_function"]]
     if "sử dụng vòng lặp while" in yc_low or "dùng vòng lặp while" in yc_low:
         checks["require_while"] = True
@@ -442,19 +506,42 @@ class SchemaNormalizer:
         return chi_bao if isinstance(chi_bao, dict) else {}
 
     def _load_glossary_index(self) -> dict[str, tuple[str, ...]]:
-        if self.glossary_path is None or not self.glossary_path.is_file():
-            return {}
-        with self.glossary_path.open("r", encoding="utf-8") as fh:
-            entries = json.load(fh)
-        if not isinstance(entries, list):
-            return {}
+        supplement_path = (
+            Path(__file__).resolve().parents[1]
+            / "data"
+            / "grounded_glossary_supplement.json"
+        )
+        candidate_paths: list[Path] = []
+        if self.glossary_path is not None and self.glossary_path.is_file():
+            candidate_paths.append(self.glossary_path)
+        if supplement_path.is_file() and supplement_path not in candidate_paths:
+            candidate_paths.append(supplement_path)
+
         by_lesson: dict[str, list[str]] = {}
-        for entry in entries:
-            if not isinstance(entry, dict):
+        seen_pairs: set[tuple[str, str]] = set()
+        for path in candidate_paths:
+            try:
+                with path.open("r", encoding="utf-8") as fh:
+                    entries = json.load(fh)
+            except Exception:
                 continue
-            lesson = str(entry.get("bai_hoc", "")).strip()
-            term = str(entry.get("thuat_ngu", "")).strip()
-            if lesson and term:
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                raw_lesson = str(entry.get("bai_hoc", "")).strip()
+                term = str(entry.get("thuat_ngu", "")).strip()
+                if not raw_lesson or not term:
+                    continue
+                try:
+                    lesson = normalize_lesson(raw_lesson)
+                except ValueError:
+                    lesson = raw_lesson
+                pair = (lesson, term.lower())
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
                 by_lesson.setdefault(lesson, []).append(term)
         return {k: tuple(v) for k, v in by_lesson.items()}
 
@@ -590,7 +677,7 @@ class SchemaNormalizer:
         entry_function = ""
         input_var_names: tuple[str, ...] = ()
         allowed_imports: tuple[str, ...] = ("math",)
-        allow_global = bai_hoc == "Bài 28"
+        allow_global = bai_hoc in ("Bài 28", "Bài 31", "Bài 32")
         allow_try_except = bai_hoc in ("Bài 29", "Bài 30")
         public_rubric_summary: tuple[str, ...] = ()
 
@@ -612,16 +699,28 @@ class SchemaNormalizer:
         extra_fp_parts: list[str] = []
 
         if loai == "MCQ":
-            stem = str(q_json.get("cau_hoi") or q_json.get("stem") or "").strip()
+            stem = str(
+                q_json.get("cau_hoi")
+                or q_json.get("stem")
+                or q_json.get("noi_dung")
+                or raw.get("noi_dung")
+                or ""
+            ).strip()
             raw_choices = (
                 q_json.get("choices")
                 or q_json.get("phuong_an")
+                or q_json.get("lua_chon")
+                or raw.get("lua_chon")
                 or {k: q_json.get(k, "") for k in ("A", "B", "C", "D") if k in q_json}
             )
             if isinstance(raw_choices, Mapping):
                 for k in ("A", "B", "C", "D"):
                     if k in raw_choices:
                         choices[k] = str(raw_choices[k]).strip()
+            valid_choice_count = sum(1 for v in choices.values() if v.strip())
+            if valid_choice_count < 2:
+                quarantined = True
+                quarantine_reason = quarantine_reason or "insufficient_mcq_choices"
             raw_ans = str(q_json.get("dap_an") or q_json.get("dap_an_dung") or "").strip()
             ans_up = raw_ans.upper()
             if ans_up in ("A", "B", "C", "D"):
@@ -640,6 +739,7 @@ class SchemaNormalizer:
                 q_json.get("cau_hoi_chung")
                 or q_json.get("cau_hoi")
                 or q_json.get("stem")
+                or q_json.get("noi_dung")
                 or ""
             ).strip()
 
@@ -698,7 +798,12 @@ class SchemaNormalizer:
             extra_fp_parts.extend(tf_statements.values())
 
         elif loai == "SHORT_ANSWER":
-            stem = str(q_json.get("cau_hoi") or q_json.get("stem") or "").strip()
+            stem = str(
+                q_json.get("cau_hoi")
+                or q_json.get("stem")
+                or q_json.get("noi_dung")
+                or ""
+            ).strip()
             dap_an_ngan = str(
                 q_json.get("dap_an_ngan") if "dap_an_ngan" in q_json else q_json.get("dap_an", "")
             ).strip()
@@ -709,7 +814,11 @@ class SchemaNormalizer:
                 q_json.get("yeu_cau_hoc_sinh") or q_json.get("yeu_cau") or ""
             ).strip()
             stem_parts = [p for p in (tinh_huong, yeu_cau) if p]
-            stem = "\n".join(stem_parts) if stem_parts else str(q_json.get("cau_hoi") or "").strip()
+            stem = (
+                "\n".join(stem_parts)
+                if stem_parts
+                else str(q_json.get("cau_hoi") or q_json.get("noi_dung") or "").strip()
+            )
             dap_an_mau = str(q_json.get("dap_an_mau") or "").strip()
 
             is_stub, stub_reason = _is_pass_only_or_invalid_code(dap_an_mau)
@@ -751,7 +860,9 @@ class SchemaNormalizer:
                 else:
                     visible_tests.append(tc_obj)
 
-            inferred = _analyze_reference_code(dap_an_mau, bai_hoc, blueprint_id, yeu_cau)
+            inferred = _analyze_reference_code(
+                dap_an_mau, bai_hoc, blueprint_id, yeu_cau, tests=all_raw_tests
+            )
             grading_mode = str(
                 raw.get("grading_mode")
                 or q_json.get("grading_mode")
@@ -796,6 +907,10 @@ class SchemaNormalizer:
                 verified_explanation = "Tiêu chí chấm điểm:\n" + "\n".join(
                     f"- {c}" for c in tieu_chi_cham_diem
                 )
+
+        if not stem.strip():
+            quarantined = True
+            quarantine_reason = quarantine_reason or "empty_stem"
 
         norm_stem = normalize_stem_text(stem)
         content_uid = compute_content_uid(bai_hoc, loai, norm_stem)

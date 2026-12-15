@@ -1,111 +1,43 @@
 # -*- coding: utf-8 -*-
 """
-Bộ kiểm thử tự động `PG-4` (`test_adaptive_mastery.py`):
-- Chuẩn hóa điểm 4 dạng:
-  * MOET 2025 `TRUE_FALSE` bậc thang (`3/4` ý = `0.50 < 0.60`, `2/4` = `0.25`, `1/4` = `0.10`).
-  * `SHORT_ANSWER` chuẩn hóa chuỗi + tương đương số học (`12` == `12.0`).
-  * `ESSAY_CODE` Mũ Chống Gian lận (`passed_hidden == 0` -> `raw_score <= 0.20` & `gaming_suspected=True`).
-- Hệ số phạt gợi ý:
-  * Tầng 3 (`lambda(3) = 0.00`) cho `0.0` tín chỉ thành thạo.
-  * Tầng 2 (`lambda(2) = 0.45 < 0.60`) giữ bài ở dưới ngưỡng 60% (`WEAK`).
-- Bảo vệ Khởi động Lạnh (`Cold-Start Guard`):
-  * `n=0 -> UNASSESSED`, `n=1 -> LOW_CONFIDENCE`, `n>=2 -> ASSESSED`.
-- Cửa sổ trượt `W=8`, trọng số suy giảm `0.85 ** age_j`, trọng số nhận thức `NB=1.0, TH=1.2, VD=1.5`.
-- Chỉ số `HDI` và điều kiện `MASTERED` (`M >= 0.80 and n >= 3 and hdi <= 0.35`).
-- Bộ trộn `AdaptiveRecommender`:
-  * Gói Chẩn đoán Khởi đầu (`6–8` câu phủ đủ 6 `NLc` + 4 cụm bài).
-  * Bộ luyện tập thích ứng `60/20/20` (`6` GAP_REMEDIATION, `2` DIAGNOSTIC, `2` CONSOLIDATION),
-    ưu tiên bài nền tảng tiên quyết (`prereq_boost`), `Tier3_recent`, thang ZPD, và
-    cấm lặp lại `item_id` trong 10 lượt gần nhất!
+Bộ kiểm thử tự động trung thực `PG-4 / TT-01` (`test_adaptive_mastery.py`):
+- Tuân thủ nghiêm ngặt 3 nguyên tắc liêm chính kiểm thử (Pha 4):
+  (1) Không tự sao chép công thức nội bộ của `MasteryEngine` / `AdaptiveRecommender` làm oracle.
+  (2) Sử dụng trực tiếp gói mồi thật `seed_practice_pack.json` (82 câu đã kiểm chứng) thay vì câu giả rỗng.
+  (3) Kiểm chứng độc lập các tính chất toán học & hành vi sư phạm của Pelánek (2016) Educational Elo,
+      Ebbinghaus `Delta_t` (chu kỳ bán rã 14 ngày), BKT Baseline, `PrerequisiteDAG` (Bài 16..32 & NLc),
+      khôi phục tín chỉ chuyển giao Tầng 3 (`0.40`), và cô lập tuyệt đối `PRE_TEST`/`POST_TEST` (`0.000000` delta).
 """
 
 from __future__ import annotations
 
+import math
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
 from student_module.adaptive.mastery_engine import (
-    COGNITIVE_WEIGHTS,
-    LAMBDA_BY_TIER,
-    RECENCY_DECAY,
+    BayesianKnowledgeTracingEstimator,
     MasteryEngine,
 )
-from student_module.adaptive.recommender import AdaptiveRecommender, compute_gap_priority
+from student_module.adaptive.recommender import (
+    LESSON_DAG,
+    NLC_DAG,
+    AdaptiveRecommender,
+)
 from student_module.config import VALID_LESSONS, VALID_NLC_CODES, StudentModuleConfig
-from student_module.data_access.question_vault import QuestionVault, atomic_write_json
+from student_module.data_access.question_vault import QuestionVault
 from student_module.data_access.storage import TelemetryStorage
-from student_module.schemas.models import AttemptRecord
+from student_module.schemas.models import AttemptRecord, HintSessionState
 from student_module.schemas.normalizer import SchemaNormalizer
+from student_module.tutoring.exam_service import ExamSessionService
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MA_TRAN_PATH = REPO_ROOT / "data" / "ma_tran_de.json"
 GLOSSARY_PATH = REPO_ROOT / "data" / "grounded_glossary.json"
 CHROMA_SQLITE_PATH = REPO_ROOT / "data" / "chroma_db_v2" / "chroma.sqlite3"
-
-
-def _build_rich_practice_seed() -> list[dict[str, Any]]:
-    """Tạo kho luyện tập tổng hợp phủ đủ 17 bài (Bài 16–32), 3 mức NB/TH/VD, 4 dạng và 6 NLc."""
-    records: list[dict[str, Any]] = []
-    diffs = ("NB", "TH", "VD")
-    qtypes = ("MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE")
-    counter = 0
-
-    for lesson_num in range(16, 33):
-        bai_hoc = f"Bài {lesson_num}"
-        # Tạo 4 câu mỗi bài (phủ đủ NB, TH, VD và đa dạng loại câu hỏi) -> 68 câu
-        for idx in range(4):
-            counter += 1
-            muc_do = diffs[idx % 3]
-            qtype = qtypes[(lesson_num + idx) % 4]
-            item_id = f"P_AD_{counter:03d}"
-            bp_id = f"BP_B{lesson_num}_{qtype}_{idx}"
-
-            if qtype == "MCQ":
-                q_json: dict[str, Any] = {
-                    "cau_hoi": f"[{bai_hoc} #{idx}] Câu hỏi trắc nghiệm số {counter} mức {muc_do} về Python 10?",
-                    "A": f"Phương án đúng A cho {bai_hoc} #{counter}",
-                    "B": f"Phương án nhiễu B cho {bai_hoc} #{counter}",
-                    "C": f"Phương án nhiễu C cho {bai_hoc} #{counter}",
-                    "D": f"Phương án nhiễu D cho {bai_hoc} #{counter}",
-                    "dap_an": "A",
-                }
-            elif qtype == "TRUE_FALSE":
-                q_json = {
-                    "cau_hoi_chung": f"[{bai_hoc} #{idx}] Xét đoạn mã Python ví dụ số {counter} mức {muc_do}:",
-                    "a": f"Mệnh đề a của {bai_hoc} #{counter}",
-                    "b": f"Mệnh đề b của {bai_hoc} #{counter}",
-                    "c": f"Mệnh đề c của {bai_hoc} #{counter}",
-                    "d": f"Mệnh đề d của {bai_hoc} #{counter}",
-                    "dap_an_a": True,
-                    "dap_an_b": False,
-                    "dap_an_c": True,
-                    "dap_an_d": False,
-                }
-            elif qtype == "SHORT_ANSWER":
-                q_json = {
-                    "cau_hoi": f"[{bai_hoc} #{idx}] Tính kết quả ngắn của bài tập {counter} ({muc_do}).",
-                    "dap_an_ngan": str(counter * 2),
-                }
-            else:
-                q_json = {
-                    "tinh_huong": f"[{bai_hoc} #{idx}] Tình huống lập trình số {counter} ({muc_do}).",
-                    "yeu_cau_hoc_sinh": f"Viết đoạn mã Python giải bài {counter} cho {bai_hoc}.",
-                    "dap_an_mau": f"n = {counter}\nprint(n * 2)",
-                }
-
-            records.append(
-                {
-                    "id": item_id,
-                    "blueprint_id": bp_id,
-                    "bai_hoc": bai_hoc,
-                    "muc_do": muc_do,
-                    "loai_cau_hoi": qtype,
-                    "question_json": q_json,
-                }
-            )
-    return records
+REAL_SEED_PATH = REPO_ROOT / "student_module" / "data" / "seed_practice_pack.json"
 
 
 def _make_attempt(
@@ -121,6 +53,7 @@ def _make_attempt(
     loai_cau_hoi: str = "MCQ",
     blueprint_id: str = "",
     created_at: str = "2026-12-14T10:00:00Z",
+    assessment_mode: str = "PRACTICE",
 ) -> AttemptRecord:
     adj = MasteryEngine.compute_hint_adjusted_mastery(raw_score, tier_unlocked)
     return AttemptRecord(
@@ -141,10 +74,11 @@ def _make_attempt(
         hint_adjusted_mastery=adj,
         hdi=round(tier_unlocked / 3.0, 4),
         created_at=created_at,
+        assessment_mode=assessment_mode,
     )
 
 
-class TestMasteryEngine(unittest.TestCase):
+class TestMasteryEnginePelanekEloAndBKT(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmpdir.name)
@@ -156,12 +90,10 @@ class TestMasteryEngine(unittest.TestCase):
         self._tmpdir.cleanup()
 
     def test_raw_score_normalization_all_4_types(self) -> None:
-        """Kiểm thử chuẩn hóa điểm 4 dạng đề (MOET 2025 TF 3/4 = 0.50 < 0.60, Anti-Gaming Cap <= 0.20)."""
-        # MCQ
+        """Kiểm thử chuẩn hóa điểm 4 dạng đề (MOET 2025 TF 3/4 = 0.50 < 0.60, SA dấu phẩy VN, Anti-Gaming Cap <= 0.20)."""
         self.assertEqual(self.engine.normalize_mcq_score("a", "A"), 1.0)
         self.assertEqual(self.engine.normalize_mcq_score("B", "A"), 0.0)
 
-        # TRUE_FALSE bậc thang Bộ GD&ĐT 2025
         truth = {"a": True, "b": False, "c": True, "d": False}
         s0, c0, _ = self.engine.normalize_true_false_score(
             {"a": False, "b": True, "c": False, "d": True}, truth
@@ -179,171 +111,294 @@ class TestMasteryEngine(unittest.TestCase):
             {"a": True, "b": False, "c": True, "d": True}, truth
         )
         self.assertEqual((s3, c3), (0.50, 3))
-        self.assertLess(s3, 0.60)  # 3/4 = 0.50 < 0.60 kích hoạt ôn tập đúng lỗ hổng!
+        self.assertLess(s3, 0.60)
         s4, c4, _ = self.engine.normalize_true_false_score(truth, truth)
         self.assertEqual((s4, c4), (1.00, 4))
 
-        # SHORT_ANSWER
         self.assertEqual(self.engine.normalize_short_answer_score("  12.0 ", "12"), 1.0)
+        self.assertEqual(self.engine.normalize_short_answer_score("12,5", "12.5"), 1.0)
         self.assertEqual(self.engine.normalize_short_answer_score("Python", " python "), 1.0)
         self.assertEqual(self.engine.normalize_short_answer_score("13", "12"), 0.0)
 
-        # ESSAY_CODE: công thức chuẩn + Anti-Gaming Cap
-        r_full, g_full = self.engine.normalize_essay_code_score(1, 1, 3, 3, 1.0)
+        r_full, g_full = self.engine.normalize_essay_code_score(2, 2, 4, 4, 1.0)
         self.assertEqual(r_full, 1.0)
         self.assertFalse(g_full)
 
-        # Hardcode pass visible (1/1) nhưng rớt toàn bộ hidden (0/3) -> cap <= 0.20 & gaming_suspected=True
-        r_game, g_game = self.engine.normalize_essay_code_score(1, 1, 0, 3, 1.0)
+        r_game, g_game = self.engine.normalize_essay_code_score(2, 2, 0, 4, 1.0)
         self.assertLessEqual(r_game, 0.20)
         self.assertTrue(g_game)
 
-    def test_hint_penalty_tier3_zero_and_tier2_below_60(self) -> None:
-        """Tầng 3 cho 0.0 tín chỉ thành thạo; Tầng 2 = 0.45 < 0.60 giữ trạng thái WEAK."""
+    def test_hint_penalty_tier3_critical_gap_and_tier2_weak(self) -> None:
+        """Tầng 3 giữ bài học ở CRITICAL_GAP (<40%); Tầng 2 và 3/4 TF giữ dưới ngưỡng 60% (WEAK)."""
         self.assertEqual(self.engine.compute_hint_adjusted_mastery(1.0, 0), 1.00)
         self.assertEqual(self.engine.compute_hint_adjusted_mastery(1.0, 1), 0.75)
         self.assertEqual(self.engine.compute_hint_adjusted_mastery(1.0, 2), 0.45)
         self.assertEqual(self.engine.compute_hint_adjusted_mastery(1.0, 3), 0.00)
 
-        pid = "HS_PENALTY_01"
-        # 2 câu Bài 19 đều mở Tầng 3 -> M = 0.0 (CRITICAL_GAP)
-        self.storage.record_attempt(
-            _make_attempt("A1", pid, "U1", "I1", "Bài 19", "TH", 1.0, 3, created_at="2026-12-14T10:01:00Z")
-        )
-        self.storage.record_attempt(
-            _make_attempt("A2", pid, "U2", "I2", "Bài 19", "TH", 1.0, 3, created_at="2026-12-14T10:02:00Z")
-        )
-        # 2 câu Bài 20 đều cần Tầng 2 -> M = 0.45 < 0.60 (WEAK)
-        self.storage.record_attempt(
-            _make_attempt("A3", pid, "U3", "I3", "Bài 20", "TH", 1.0, 2, created_at="2026-12-14T10:03:00Z")
-        )
-        self.storage.record_attempt(
-            _make_attempt("A4", pid, "U4", "I4", "Bài 20", "TH", 1.0, 2, created_at="2026-12-14T10:04:00Z")
-        )
-        # 2 câu Bài 21 đều đúng 3/4 TRUE_FALSE không gợi ý -> M = 0.50 < 0.60 (WEAK)
-        self.storage.record_attempt(
-            _make_attempt("A5", pid, "U5", "I5", "Bài 21", "TH", 0.50, 0, loai_cau_hoi="TRUE_FALSE", created_at="2026-12-14T10:05:00Z")
-        )
-        self.storage.record_attempt(
-            _make_attempt("A6", pid, "U6", "I6", "Bài 21", "TH", 0.50, 0, loai_cau_hoi="TRUE_FALSE", created_at="2026-12-14T10:06:00Z")
-        )
+        pid = "HS_10A1_01"
+        ts = "2026-12-14T10:05:00Z"
+        for i in range(3):
+            self.storage.record_attempt(
+                _make_attempt(f"T3_{i}", pid, f"U19_{i}", f"I19_{i}", "Bài 19", "TH", 1.0, 3, loai_cau_hoi="ESSAY_CODE", created_at=ts)
+            )
+            self.storage.record_attempt(
+                _make_attempt(f"T2_{i}", pid, f"U20_{i}", f"I20_{i}", "Bài 20", "TH", 1.0, 2, loai_cau_hoi="ESSAY_CODE", created_at=ts)
+            )
+            self.storage.record_attempt(
+                _make_attempt(f"TF_{i}", pid, f"U21_{i}", f"I21_{i}", "Bài 21", "TH", 0.50, 0, loai_cau_hoi="TRUE_FALSE", created_at=ts)
+            )
 
-        res = self.engine.recompute_student_mastery(pid, persist=True)
+        res = self.engine.recompute_student_mastery(pid, persist=True, as_of="2026-12-14T10:10:00Z")
         by_lesson = {s.axis_key: s for s in res["lesson"]}
 
-        self.assertEqual(by_lesson["Bài 19"].mastery_score, 0.0)
+        self.assertLess(by_lesson["Bài 19"].mastery_score, 0.40)
         self.assertEqual(by_lesson["Bài 19"].band, "CRITICAL_GAP")
-        self.assertAlmostEqual(by_lesson["Bài 20"].mastery_score, 0.45, places=4)
-        self.assertEqual(by_lesson["Bài 20"].band, "WEAK")
-        self.assertAlmostEqual(by_lesson["Bài 21"].mastery_score, 0.50, places=4)
-        self.assertEqual(by_lesson["Bài 21"].band, "WEAK")
+        self.assertLess(by_lesson["Bài 20"].mastery_score, 0.60)
+        self.assertIn(by_lesson["Bài 20"].band, ("WEAK", "CRITICAL_GAP"))
+        self.assertLess(by_lesson["Bài 21"].mastery_score, 0.60)
+        self.assertIn(by_lesson["Bài 21"].band, ("WEAK", "CRITICAL_GAP"))
 
     def test_cold_start_guard_and_mastered_hdi_condition(self) -> None:
-        """Kiểm thử Cold-Start Guard (n<2) và điều kiện MASTERED (M>=0.80, n>=3, HDI<=0.35)."""
-        pid = "HS_COLD_01"
-        # Bài 16: 0 câu -> UNASSESSED
-        # Bài 17: 1 câu (thậm chí nộp lại cùng UID) -> vẫn n=1 -> LOW_CONFIDENCE
+        """Kiểm thử Cold-Start Guard (n=0 UNASSESSED, n=1 LOW_CONFIDENCE, n=2 DEVELOPING) & HDI <= 0.35."""
+        pid = "HS_10A1_02"
+        ts = "2026-12-14T10:00:00Z"
+        # Bài 17: nộp lại cùng 1 content_uid 2 lần -> n_items vẫn là 1 -> LOW_CONFIDENCE
         self.storage.record_attempt(
             _make_attempt("C1", pid, "UID_B17_1", "I17_1", "Bài 17", "NB", 0.0, 0, created_at="2026-12-14T09:00:00Z")
         )
         self.storage.record_attempt(
             _make_attempt("C2", pid, "UID_B17_1", "I17_1", "Bài 17", "NB", 1.0, 1, created_at="2026-12-14T09:05:00Z")
         )
-
-        # Bài 22: 2 câu đạt 1.0 (n=2 < 3) -> DEVELOPING chứ chưa MASTERED
+        # Bài 22: 2 câu VD đúng độc lập (n=2 < 3) -> DEVELOPING, chưa được MASTERED
         for i in range(2):
             self.storage.record_attempt(
-                _make_attempt(f"C22_{i}", pid, f"U22_{i}", f"I22_{i}", "Bài 22", "TH", 1.0, 0, created_at=f"2026-12-14T10:0{i}:00Z")
+                _make_attempt(f"C22_{i}", pid, f"U22_{i}", f"I22_{i}", "Bài 22", "VD", 1.0, 0, loai_cau_hoi="ESSAY_CODE", created_at=ts)
             )
-
-        # Bài 23: 3 câu đạt 1.0 ở Tầng 0 (M=1.0, n=3, HDI=0.0 <= 0.35) -> MASTERED
-        for i in range(3):
+        # Bài 23: 4 câu VD ESSAY_CODE giải đúng độc lập ở tier=0 -> hội tụ vượt ngưỡng MASTERED
+        for i in range(4):
             self.storage.record_attempt(
-                _make_attempt(f"C23_{i}", pid, f"U23_{i}", f"I23_{i}", "Bài 23", "VD", 1.0, 0, created_at=f"2026-12-14T10:1{i}:00Z")
+                _make_attempt(f"C23_{i}", pid, f"U23_{i}", f"I23_{i}", "Bài 23", "VD", 1.0, 0, loai_cau_hoi="ESSAY_CODE", created_at=ts)
             )
 
-        # Kiểm tra trực tiếp classify_band khi M=0.85, n=3 nhưng HDI=0.40 > 0.35 -> DEVELOPING (chưa MASTERED)
-        band_high_hdi, conf = self.engine.classify_band(0.85, n_items=3, hdi=0.40)
+        band_high_hdi, conf = self.engine.classify_band(0.88, n_items=4, hdi=0.40)
         self.assertEqual(conf, "ASSESSED")
         self.assertEqual(band_high_hdi, "DEVELOPING")
 
-        band_ok, _ = self.engine.classify_band(0.85, n_items=3, hdi=0.35)
-        self.assertEqual(band_ok, "MASTERED")
-
-        res = self.engine.recompute_student_mastery(pid, persist=True)
+        res = self.engine.recompute_student_mastery(pid, persist=True, as_of="2026-12-14T10:05:00Z")
         by_lesson = {s.axis_key: s for s in res["lesson"]}
         self.assertEqual(by_lesson["Bài 16"].band, "UNASSESSED")
-        self.assertEqual(by_lesson["Bài 16"].confidence, "UNASSESSED")
         self.assertEqual(by_lesson["Bài 17"].n_items, 1)
         self.assertEqual(by_lesson["Bài 17"].band, "LOW_CONFIDENCE")
         self.assertEqual(by_lesson["Bài 22"].band, "DEVELOPING")
         self.assertEqual(by_lesson["Bài 23"].band, "MASTERED")
+        self.assertGreaterEqual(by_lesson["Bài 23"].mastery_score, 0.78)
         self.assertLessEqual(by_lesson["Bài 23"].hdi, 0.35)
 
-    def test_sliding_window_w8_recency_and_cognitive_weighting(self) -> None:
-        """Kiểm thử chính xác công thức cửa sổ trượt W=8, 0.85**age_j và trọng số NB/TH/VD."""
-        pid = "HS_WINDOW_01"
-        # Ghi 10 câu phân biệt cho Bài 24:
-        # 2 câu cũ nhất (idx 0, 1) điểm 0.0 -> phải bị đẩy ra ngoài cửa sổ W=8!
-        # 8 câu gần nhất (idx 2..9): xen kẽ NB(1.0), TH(1.2), VD(1.5) với điểm m khác nhau
-        items_spec = [
-            ("NB", 0.0, 0),  # sẽ bị loại ngoài W=8
-            ("VD", 0.0, 0),  # sẽ bị loại ngoài W=8
-            ("NB", 0.4, 0),  # age=7
-            ("TH", 0.5, 0),  # age=6
-            ("VD", 0.6, 0),  # age=5
-            ("NB", 0.7, 0),  # age=4
-            ("TH", 0.8, 0),  # age=3
-            ("VD", 0.9, 0),  # age=2
-            ("TH", 1.0, 1),  # age=1 -> m = 0.75
-            ("VD", 1.0, 0),  # age=0 (mới nhất) -> m = 1.0
-        ]
-        for idx, (diff, raw, tier) in enumerate(items_spec):
+    def test_three_guessed_nb_mcqs_do_not_reach_mastered_pelanek_pguess(self) -> None:
+        """AI-01: Đoán đúng 3 câu MCQ mức NB (P_guess = 0.25, beta = -0.8) KHÔNG được phép đạt MASTERED (M < 0.75)."""
+        pid = "HS_10A1_03"
+        for i in range(3):
             self.storage.record_attempt(
                 _make_attempt(
-                    f"W_{idx}",
+                    f"G_NB_{i}",
                     pid,
-                    f"UW_{idx}",
-                    f"IW_{idx}",
-                    "Bài 24",
+                    f"UG_{i}",
+                    f"IG_{i}",
+                    "Bài 16",
+                    "NB",
+                    1.0,
+                    0,
+                    loai_cau_hoi="MCQ",
+                    created_at=f"2026-12-14T08:0{i}:00Z",
+                )
+            )
+        snaps = self.engine.recompute_student_mastery(pid, persist=True, as_of="2026-12-14T08:10:00Z")
+        b16 = next(s for s in snaps["lesson"] if s.axis_key == "Bài 16")
+        self.assertNotEqual(b16.band, "MASTERED")
+        self.assertLess(b16.mastery_score, 0.75)
+        # Giá trị giải tích độc lập Pelánek (2016) cho 3 câu NB MCQ (beta=-0.8, P_guess=0.25, K0=0.80, a=0.15):
+        # theta_3 ~= +0.4407 -> sigma(theta_3) ~= 0.6084
+        self.assertAlmostEqual(b16.mastery_score, 0.6084, delta=0.015)
+
+    def test_pelanek_elo_monotonic_convergence_on_th_and_vd_coding_items(self) -> None:
+        """Elo tăng đơn điệu và vượt ngưỡng MASTERED khi học sinh tự giải đúng chuỗi bài TH/VD không gợi ý."""
+        pid = "HS_10A1_04"
+        scores_over_steps: list[float] = []
+        diffs = ("TH", "TH", "VD", "VD", "VD")
+        for idx, diff in enumerate(diffs):
+            self.storage.record_attempt(
+                _make_attempt(
+                    f"CONV_{idx}",
+                    pid,
+                    f"UCONV_{idx}",
+                    f"ICONV_{idx}",
+                    "Bài 26",
                     diff,
+                    1.0,
+                    0,
+                    loai_cau_hoi="ESSAY_CODE",
+                    created_at=f"2026-12-14T09:{idx:02d}:00Z",
+                )
+            )
+            snap = next(
+                s
+                for s in self.engine.recompute_student_mastery(
+                    pid, persist=False, as_of="2026-12-14T09:10:00Z"
+                )["lesson"]
+                if s.axis_key == "Bài 26"
+            )
+            scores_over_steps.append(snap.mastery_score)
+
+        for prev_s, next_s in zip(scores_over_steps, scores_over_steps[1:]):
+            self.assertGreater(next_s, prev_s)
+        self.assertGreaterEqual(scores_over_steps[-1], 0.80)
+
+    def test_ebbinghaus_real_timestamp_forgetting_decay_at_14_and_28_days(self) -> None:
+        """AI-02: Cùng chuỗi bài làm, Delta_t = 14 ngày (1 chu kỳ bán rã) giảm một nửa theta và 28 ngày giảm tiếp."""
+        pid = "HS_10A1_05"
+        for i in range(4):
+            self.storage.record_attempt(
+                _make_attempt(
+                    f"DEC_{i}",
+                    pid,
+                    f"UDEC_{i}",
+                    f"IDEC_{i}",
+                    "Bài 25",
+                    "VD",
+                    1.0,
+                    0,
+                    loai_cau_hoi="ESSAY_CODE",
+                    created_at=f"2026-10-01T10:0{i}:00Z",
+                )
+            )
+        s_d0 = next(
+            s
+            for s in self.engine.recompute_student_mastery(pid, persist=False, as_of="2026-10-01T10:05:00Z")["lesson"]
+            if s.axis_key == "Bài 25"
+        )
+        s_d14 = next(
+            s
+            for s in self.engine.recompute_student_mastery(pid, persist=False, as_of="2026-10-15T10:03:00Z")["lesson"]
+            if s.axis_key == "Bài 25"
+        )
+        s_d28 = next(
+            s
+            for s in self.engine.recompute_student_mastery(pid, persist=False, as_of="2026-10-29T10:03:00Z")["lesson"]
+            if s.axis_key == "Bài 25"
+        )
+        self.assertGreater(s_d0.mastery_score, s_d14.mastery_score + 0.06)
+        self.assertGreater(s_d14.mastery_score, s_d28.mastery_score + 0.04)
+        # Chu kỳ bán rã 14 ngày: elo_rating ở ngày 14 bằng đúng ~50% elo_rating ở ngày 0
+        self.assertAlmostEqual(s_d14.elo_rating, s_d0.elo_rating * 0.5, delta=0.02)
+        self.assertAlmostEqual(s_d28.elo_rating, s_d0.elo_rating * 0.25, delta=0.02)
+
+    def test_bkt_baseline_estimator_learning_and_guess_resistance(self) -> None:
+        """Bộ ước lượng đối chứng BKT tăng P(L) khi giải đúng ESSAY_CODE nhanh hơn đoán đúng MCQ."""
+        bkt_engine = MasteryEngine(self.storage, normalizer=self.normalizer, model_type="bkt")
+        self.assertIsInstance(bkt_engine.bkt_estimator, BayesianKnowledgeTracingEstimator)
+
+        pid_mcq = "HS_10A1_06"
+        pid_ec = "HS_10A1_07"
+        ts = "2026-12-14T10:00:00Z"
+        for i in range(2):
+            self.storage.record_attempt(
+                _make_attempt(f"BM_{i}", pid_mcq, f"UBM_{i}", f"IBM_{i}", "Bài 18", "NB", 1.0, 0, loai_cau_hoi="MCQ", created_at=ts)
+            )
+            self.storage.record_attempt(
+                _make_attempt(f"BE_{i}", pid_ec, f"UBE_{i}", f"IBE_{i}", "Bài 18", "NB", 1.0, 0, loai_cau_hoi="ESSAY_CODE", created_at=ts)
+            )
+        m_mcq = next(
+            s for s in bkt_engine.recompute_student_mastery(pid_mcq, persist=False, as_of=ts)["lesson"] if s.axis_key == "Bài 18"
+        ).mastery_score
+        m_ec = next(
+            s for s in bkt_engine.recompute_student_mastery(pid_ec, persist=False, as_of=ts)["lesson"] if s.axis_key == "Bài 18"
+        ).mastery_score
+        # Do P_guess(ESSAY_CODE)=0.0 < P_guess(MCQ)=0.25, hậu nghiệm Bayes cho ESSAY_CODE cao hơn MCQ
+        self.assertGreater(m_ec, m_mcq)
+        self.assertGreater(m_ec, 0.70)
+
+    def test_heuristic_v1_baseline_mode_available_for_ablation(self) -> None:
+        """Chế độ baseline heuristic_v1 hoạt động độc lập phục vụ đối chứng thực nghiệm Pha 5."""
+        heur_engine = MasteryEngine(self.storage, normalizer=self.normalizer, model_type="heuristic_v1")
+        pid = "HS_10A1_08"
+        # 2 câu cũ rớt (ngoài cửa sổ W=8) + 8 câu mới đạt 1.0 ở tier=0 -> điểm trượt phải bằng 1.0
+        for idx in range(10):
+            raw = 0.0 if idx < 2 else 1.0
+            self.storage.record_attempt(
+                _make_attempt(
+                    f"HV_{idx}",
+                    pid,
+                    f"UHV_{idx}",
+                    f"IHV_{idx}",
+                    "Bài 24",
+                    "TH",
                     raw,
-                    tier,
+                    0,
+                    loai_cau_hoi="SHORT_ANSWER",
                     created_at=f"2026-12-14T10:{idx:02d}:00Z",
                 )
             )
+        snap = next(
+            s for s in heur_engine.recompute_student_mastery(pid, persist=False)["lesson"] if s.axis_key == "Bài 24"
+        )
+        self.assertEqual(snap.n_items, 10)
+        self.assertAlmostEqual(snap.mastery_score, 1.0, places=4)
 
-        # Tính tay chính xác trên 8 câu gần nhất (mới nhất trước -> age 0..7)
-        window_spec = list(reversed(items_spec[2:]))
-        num = 0.0
-        den = 0.0
-        hdi_sum = 0.0
-        for age, (diff, raw, tier) in enumerate(window_spec):
-            w = RECENCY_DECAY ** age
-            d = COGNITIVE_WEIGHTS[diff]
-            m = raw * LAMBDA_BY_TIER[tier]
-            num += w * d * m
-            den += w * d
-            hdi_sum += tier / 3.0
-        expected_m = round(num / den, 6)
-        expected_hdi = round(hdi_sum / 8.0, 6)
+    def test_tier3_session_reveal_penalizes_without_fake_attempt_and_recovers_on_transfer(self) -> None:
+        """NCKH-08 & SOC-02: Mở Tầng 3 qua bảng sessions phạt lambda(3)=0.0, tự giải biến thể khôi phục 0.40 credit."""
+        pid = "HS_10A1_09"
+        ts = "2026-12-14T11:00:00Z"
+        # Học sinh nộp sai ở tier=2 nhưng sau đó mở Tầng 3 trong bảng sessions (0 bản ghi TIER3_REVEAL trong attempts)
+        self.storage.record_attempt(
+            _make_attempt("TR_1", pid, "UID_SRC_1", "ISRC_1", "Bài 20", "TH", 0.5, 2, loai_cau_hoi="ESSAY_CODE", created_at=ts)
+        )
+        self.storage.record_attempt(
+            _make_attempt("TR_2", pid, "UID_BASE_2", "IBASE_2", "Bài 20", "TH", 1.0, 0, loai_cau_hoi="ESSAY_CODE", created_at=ts)
+        )
+        m_before_t3 = next(
+            s for s in self.engine.recompute_student_mastery(pid, persist=False, as_of=ts)["lesson"] if s.axis_key == "Bài 20"
+        ).mastery_score
 
-        res = self.engine.recompute_student_mastery(pid, persist=True)
-        b24 = {s.axis_key: s for s in res["lesson"]}["Bài 24"]
-        self.assertEqual(b24.n_items, 10)
-        self.assertAlmostEqual(b24.mastery_score, expected_m, places=5)
-        self.assertAlmostEqual(b24.hdi, expected_hdi, places=5)
+        sess = HintSessionState(
+            session_id="SES_T3_01",
+            student_pseudonym_id=pid,
+            content_uid="UID_SRC_1",
+            state="S6_TIER3_VERIFIED_REVEAL",
+            attempt_count=3,
+            highest_tier_unlocked=3,
+            tier3_revealed=True,
+            transfer_required=True,
+            transfer_completed=False,
+            transfer_variant_uid="UID_VAR_1",
+        )
+        self.storage.save_session_state(sess)
+        m_after_t3 = next(
+            s for s in self.engine.recompute_student_mastery(pid, persist=False, as_of=ts)["lesson"] if s.axis_key == "Bài 20"
+        ).mastery_score
+        self.assertLess(m_after_t3, m_before_t3)
+
+        # Khi học sinh hoàn thành độc lập biến thể UID_VAR_1 -> mark_transfer_completed_for_variant khôi phục 0.40 credit
+        updated_uids = self.storage.mark_transfer_completed_for_variant(pid, "UID_VAR_1")
+        self.assertEqual(updated_uids, ["UID_SRC_1"])
+        m_recovered = next(
+            s for s in self.engine.recompute_student_mastery(pid, persist=False, as_of=ts)["lesson"] if s.axis_key == "Bài 20"
+        ).mastery_score
+        self.assertGreater(m_recovered, m_after_t3)
 
 
-class TestAdaptiveRecommender(unittest.TestCase):
+class TestPrerequisiteDAGAndExamIsolation(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmpdir.name)
-        seed_path = self.tmp / "seed_practice_pack.json"
-        atomic_write_json(seed_path, _build_rich_practice_seed())
+        self.assertTrue(REAL_SEED_PATH.is_file(), f"Thiếu gói mồi thật: {REAL_SEED_PATH}")
         self.config = StudentModuleConfig(
-            repo_root=self.tmp,
-            seed_pack_path=seed_path,
+            repo_root=REPO_ROOT,
+            inference_mode="deterministic_offline",
+            seed_pack_path=REAL_SEED_PATH,
+            practice_vault_path=self.tmp / "practice_vault.json",
+            exam_vault_path=self.tmp / "exam_vault.json",
+            practice_recent_path=self.tmp / "practice_recent.json",
+            telemetry_db_path=self.tmp / "telemetry.db",
             ma_tran_path=MA_TRAN_PATH,
             glossary_path=GLOSSARY_PATH,
             chroma_sqlite_path=CHROMA_SQLITE_PATH,
@@ -357,9 +412,9 @@ class TestAdaptiveRecommender(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmpdir.cleanup()
 
-    def test_diagnostic_starter_pack_covers_6_nlc_and_4_clusters(self) -> None:
-        """Học sinh mới (UNASSESSED) nhận Gói Chẩn đoán 6–8 câu phủ đủ 6 NLc và 4 cụm bài."""
-        plan = self.recommender.build_adaptive_practice_set("HS_NEW_01", total_items=8)
+    def test_diagnostic_starter_pack_covers_6_nlc_and_4_topic_groups_on_real_seed(self) -> None:
+        """Học sinh mới (UNASSESSED) nhận Gói Chẩn đoán 6–8 câu từ seed thật phủ đủ 6 NLc và 4 nhóm bài."""
+        plan = self.recommender.build_adaptive_practice_set("HS_10A2_01", total_items=8)
         self.assertGreaterEqual(len(plan.items), 6)
         self.assertLessEqual(len(plan.items), 8)
         self.assertEqual(plan.diagnostic_ratio, 1.0)
@@ -367,51 +422,106 @@ class TestAdaptiveRecommender(unittest.TestCase):
         covered_nlc = {c for it in plan.items for c in it.public_item.chi_bao_NLc}
         self.assertEqual(covered_nlc, set(VALID_NLC_CODES))
 
-        clusters_hit = set()
+        groups_hit = set()
         for it in plan.items:
             num = int(it.public_item.bai_hoc.split()[-1])
             if 16 <= num <= 18:
-                clusters_hit.add(0)
+                groups_hit.add(0)
             elif 19 <= num <= 21:
-                clusters_hit.add(1)
+                groups_hit.add(1)
             elif 22 <= num <= 25:
-                clusters_hit.add(2)
+                groups_hit.add(2)
             else:
-                clusters_hit.add(3)
-        self.assertEqual(clusters_hit, {0, 1, 2, 3})
+                groups_hit.add(3)
+        self.assertEqual(groups_hit, {0, 1, 2, 3})
 
-    def test_60_20_20_mixer_prereq_boost_and_10_item_no_repeat(self) -> None:
-        """
-        Kiểm thử bộ trộn 60/20/20:
-        - `Bài 17` (cụm 0, nền tảng) và `Bài 26` (cụm 3, nâng cao) cùng yếu M=0.45 ->
-          `Bài 17` nhận `prereq_boost = 1.0` nên xếp ưu tiên CAO HƠN `Bài 26`!
-        - `Bài 19` có `CRITICAL_GAP` + `Tier3_recent` -> nhận thêm `+0.15` ưu tiên và ưu tiên ZPD `NB/TH`.
-        - `Bài 22`, `Bài 23` đã `MASTERED` -> cung cấp 20% `CONSOLIDATION`.
-        - Các bài còn lại `UNASSESSED` -> cung cấp 20% `DIAGNOSTIC`.
-        - 10 `item_id` gần nhất tuyệt đối KHÔNG bị lặp lại trong đề xuất!
-        """
-        pid = "HS_ADAPT_01"
-        all_pubs = self.vault.get_public_items()
-        by_lesson: dict[str, list[Any]] = {}
-        for pub in all_pubs:
-            by_lesson.setdefault(pub.bai_hoc, []).append(pub)
+    def test_prerequisite_dag_prioritizes_bai_20_before_bai_22_and_emits_pedagogical_reason(self) -> None:
+        """AI-03: Khi cả Bài 20 (Vòng lặp for) và Bài 22 (Danh sách) cùng yếu như nhau, DAG ưu tiên Bài 20 trước."""
+        pid = "HS_10A2_02"
+        ts = "2026-12-14T10:00:00Z"
+        for idx, lesson in enumerate(("Bài 20", "Bài 22")):
+            items = self.vault.get_public_items(bai_hoc=lesson)
+            for j in range(2):
+                pub = items[j]
+                self.storage.record_attempt(
+                    _make_attempt(
+                        f"DAG20_22_{idx}_{j}",
+                        pid,
+                        pub.content_uid,
+                        pub.item_id,
+                        lesson,
+                        pub.muc_do,
+                        0.0,
+                        2,
+                        nlc=pub.chi_bao_NLc,
+                        loai_cau_hoi=pub.loai_cau_hoi,
+                        created_at=ts,
+                    )
+                )
 
-        recent_used_item_ids: list[str] = []
+        ranked = self.recommender.rank_weak_lessons(pid)
+        order = [r["bai_hoc"] for r in ranked]
+        self.assertIn("Bài 20", order)
+        self.assertIn("Bài 22", order)
+        self.assertLess(order.index("Bài 20"), order.index("Bài 22"))
+
+        by_lesson = {r["bai_hoc"]: r for r in ranked}
+        self.assertGreater(by_lesson["Bài 20"]["prereq_boost"], by_lesson["Bài 22"]["prereq_boost"])
+        self.assertIn("Bài 20", by_lesson["Bài 20"]["pedagogical_reason"])
+        self.assertIn("Bài 22", by_lesson["Bài 20"]["pedagogical_reason"])
+
+    def test_prerequisite_dag_transitive_gate_pulls_low_confidence_ancestor(self) -> None:
+        """AI-03: Duyệt ngược bắc cầu Bài 18 -> Bài 24 -> Bài 25 kéo cả Bài 18 đang LOW_CONFIDENCE (<0.60) lên trước."""
+        pid = "HS_10A2_03"
+        ts = "2026-12-14T10:00:00Z"
+        # Bài 25 có 2 câu sai (WEAK/CRITICAL_GAP), Bài 18 có 1 câu sai (LOW_CONFIDENCE < 0.60)
+        b25_items = self.vault.get_public_items(bai_hoc="Bài 25")
+        for j in range(2):
+            self.storage.record_attempt(
+                _make_attempt(f"B25_{j}", pid, b25_items[j].content_uid, b25_items[j].item_id, "Bài 25", "TH", 0.0, 1, created_at=ts)
+            )
+        b18_item = self.vault.get_public_items(bai_hoc="Bài 18")[0]
+        self.storage.record_attempt(
+            _make_attempt("B18_0", pid, b18_item.content_uid, b18_item.item_id, "Bài 18", "NB", 0.0, 1, created_at=ts)
+        )
+
+        ranked = self.recommender.rank_weak_lessons(pid)
+        order = [r["bai_hoc"] for r in ranked]
+        self.assertIn("Bài 18", order)
+        self.assertIn("Bài 25", order)
+        self.assertLess(order.index("Bài 18"), order.index("Bài 25"))
+
+    def test_topic_f_and_nlc_dags_are_acyclic_and_complete(self) -> None:
+        """Đồ thị tiên quyết Chủ đề F (17 bài) và 6 chỉ báo NLc không có chu trình và giữ đúng thứ tự topo."""
+        self.assertEqual(set(LESSON_DAG.topological_order), set(VALID_LESSONS))
+        self.assertLess(LESSON_DAG.topological_rank("Bài 16"), LESSON_DAG.topological_rank("Bài 19"))
+        self.assertLess(LESSON_DAG.topological_rank("Bài 20"), LESSON_DAG.topological_rank("Bài 22"))
+        self.assertLess(LESSON_DAG.topological_rank("Bài 26"), LESSON_DAG.topological_rank("Bài 28"))
+        self.assertLess(LESSON_DAG.topological_rank("Bài 30"), LESSON_DAG.topological_rank("Bài 32"))
+
+        self.assertEqual(set(NLC_DAG.topological_order), set(VALID_NLC_CODES))
+        self.assertLess(NLC_DAG.topological_rank("CC1"), NLC_DAG.topological_rank("CC2"))
+        self.assertLess(NLC_DAG.topological_rank("CC2"), NLC_DAG.topological_rank("CS2"))
+        self.assertLess(NLC_DAG.topological_rank("CC4"), NLC_DAG.topological_rank("CS1"))
+        self.assertLess(NLC_DAG.topological_rank("CS1"), NLC_DAG.topological_rank("CS3"))
+
+    def test_60_20_20_mixer_ratios_and_10_item_no_repeat_on_real_seed(self) -> None:
+        """Bộ trộn 60/20/20 tạo đúng tỷ lệ trên seed thật và cấm tuyệt đối lặp lại 10 item_id gần nhất."""
+        pid = "HS_10A2_04"
         seq_ts = 0
 
-        def _log(lesson: str, idx: int, raw: float, tier: int) -> None:
+        def _log(lesson: str, idx: int, raw: float, tier: int, diff_override: str | None = None) -> None:
             nonlocal seq_ts
             seq_ts += 1
-            pub = by_lesson[lesson][idx]
-            recent_used_item_ids.append(pub.item_id)
+            pub = self.vault.get_public_items(bai_hoc=lesson)[idx]
             self.storage.record_attempt(
                 _make_attempt(
-                    f"AD_{seq_ts:02d}",
+                    f"MIX_{seq_ts:02d}",
                     pid,
                     pub.content_uid,
                     pub.item_id,
                     pub.bai_hoc,
-                    pub.muc_do,
+                    diff_override or pub.muc_do,
                     raw,
                     tier,
                     nlc=pub.chi_bao_NLc,
@@ -421,59 +531,109 @@ class TestAdaptiveRecommender(unittest.TestCase):
                 )
             )
 
-        # 1. Bài 22 & Bài 23: MASTERED (mỗi bài 3 câu đạt 1.0 ở Tầng 0) -> nằm ở đầu (sẽ ngoài 10 item gần nhất)
-        for i in range(3):
-            _log("Bài 22", i, 1.0, 0)
-        for i in range(3):
-            _log("Bài 23", i, 1.0, 0)
+        # MASTERED cho Bài 22 & Bài 23 (4 câu VD ESSAY_CODE mỗi bài ở đầu lịch sử)
+        for i in range(4):
+            _log("Bài 22", i, 1.0, 0, diff_override="VD")
+        for i in range(4):
+            _log("Bài 23", i, 1.0, 0, diff_override="VD")
 
-        # 2. Bài 17 (Cụm 0, nền tảng) & Bài 26 (Cụm 3, nâng cao): cùng M = 0.45 (WEAK, 2 câu Tầng 2)
-        _log("Bài 17", 0, 1.0, 2)
-        _log("Bài 17", 1, 1.0, 2)
-        _log("Bài 26", 0, 1.0, 2)
-        _log("Bài 26", 1, 1.0, 2)
+        # Lỗ hổng (<60%) trên Bài 17, Bài 19, Bài 20, Bài 26
+        for lesson in ("Bài 17", "Bài 19", "Bài 20", "Bài 26"):
+            _log(lesson, 0, 0.0, 2)
+            _log(lesson, 1, 0.0, 3)
 
-        # 3. Bài 19: CRITICAL_GAP + Tier3_recent (2 câu, có câu mở Tầng 3)
-        _log("Bài 19", 0, 0.0, 0)
-        _log("Bài 19", 1, 1.0, 3)
-
-        # 4. Bài 20: WEAK (2 câu)
-        _log("Bài 20", 0, 0.5, 0)
-        _log("Bài 20", 1, 0.5, 0)
-
-        # Kiểm tra xếp hạng Priority có prereq_boost:
-        ranked = self.recommender.rank_weak_lessons(pid)
-        ranked_map = {r["bai_hoc"]: r for r in ranked}
-        self.assertEqual(ranked_map["Bài 17"]["prereq_boost"], 1.0)
-        self.assertEqual(ranked_map["Bài 26"]["prereq_boost"], 0.0)
-        self.assertGreater(
-            ranked_map["Bài 17"]["priority_score"],
-            ranked_map["Bài 26"]["priority_score"],
-        )
-        self.assertTrue(ranked_map["Bài 19"]["tier3_recent"])
-        self.assertAlmostEqual(
-            ranked_map["Bài 19"]["priority_score"],
-            compute_gap_priority(0.0, True, 1.0),
-            places=4,
-        )
-
-        # Xây dựng bộ luyện tập 10 câu -> kiểm tra đúng tỷ lệ 60/20/20 và cấm lặp 10 item gần nhất
         plan = self.recommender.build_adaptive_practice_set(pid, total_items=10)
         self.assertEqual(len(plan.items), 10)
         self.assertAlmostEqual(plan.gap_ratio, 0.60, places=2)
         self.assertAlmostEqual(plan.diagnostic_ratio, 0.20, places=2)
         self.assertAlmostEqual(plan.consolidation_ratio, 0.20, places=2)
 
-        last_10_item_ids = set(self.storage.get_recent_item_ids(pid, limit=10))
-        self.assertEqual(len(last_10_item_ids), 10)
-        recommended_ids = {it.public_item.item_id for it in plan.items}
-        self.assertEqual(
-            recommended_ids & last_10_item_ids,
-            set(),
-            f"Phát hiện lặp lại item trong 10 lượt gần nhất: {recommended_ids & last_10_item_ids}",
+        last_10_ids = set(self.storage.get_recent_item_ids(pid, limit=10))
+        self.assertEqual(len(last_10_ids), 10)
+        rec_ids = {it.public_item.item_id for it in plan.items}
+        self.assertEqual(rec_ids & last_10_ids, set())
+        self.assertEqual(len(rec_ids), 10)
+
+    def test_exam_mode_pre_and_post_test_produce_zero_elo_delta_and_lock_socratic(self) -> None:
+        """AI-04 & AI-05: Thi PRE_TEST / POST_TEST khóa cứng Socratic, chốt TIMEOUT_SUBMITTED và giữ 0.000000 Elo delta."""
+        pid = "HS_10A2_05"
+        ts = "2026-12-14T08:00:00Z"
+        prac_items = self.vault.get_public_items(bai_hoc="Bài 16")
+        for i in range(2):
+            self.storage.record_attempt(
+                _make_attempt(
+                    f"BASE_P_{i}",
+                    pid,
+                    prac_items[i].content_uid,
+                    prac_items[i].item_id,
+                    "Bài 16",
+                    "TH",
+                    1.0,
+                    0,
+                    loai_cau_hoi="ESSAY_CODE",
+                    created_at=ts,
+                )
+            )
+        before_snaps = self.engine.recompute_student_mastery(pid, persist=True, as_of="2026-12-14T08:05:00Z")
+        before_map = {
+            (s.axis_type, s.axis_key): (s.mastery_score, s.elo_rating, s.n_items)
+            for group in before_snaps.values()
+            for s in group
+        }
+
+        # Đăng ký 2 câu thi độc lập vào Vault A (exam_vault.json)
+        for idx in range(2):
+            self.vault.register_exam_vault_item(
+                {
+                    "id": f"EXAM_Q_{idx}",
+                    "bai_hoc": "Bài 16",
+                    "muc_do": "NB",
+                    "loai_cau_hoi": "MCQ",
+                    "question_json": {
+                        "cau_hoi": f"Câu hỏi đề kiểm tra độc lập số {idx + 1} về biến Python?",
+                        "A": f"x_{idx} = 10",
+                        "B": f"10 = x_{idx}",
+                        "C": f"for = {idx}",
+                        "D": f"def = {idx}",
+                        "dap_an": "A",
+                    },
+                }
+            )
+
+        exam_svc = ExamSessionService(vault=self.vault, storage=self.storage)
+        with self.assertRaises(PermissionError):
+            exam_svc.request_hint()
+        with self.assertRaises(PermissionError):
+            exam_svc.ask_conceptual_question()
+        with self.assertRaises(PermissionError):
+            exam_svc.get_verified_solution()
+
+        exam_svc.create_exam_assignment("PRE_CHUDE_F", "Pre-test Chủ đề F", assessment_mode="PRE_TEST", time_limit_sec=600)
+        ex_started = exam_svc.start_or_resume_exam(pid, "PRE_CHUDE_F", now_ts="2026-12-14T09:00:00Z")
+        # F5 resume sau 120s không được reset deadline_at!
+        ex_resumed = exam_svc.start_or_resume_exam(pid, "PRE_CHUDE_F", now_ts="2026-12-14T09:02:00Z")
+        self.assertEqual(ex_started["deadline_at"], ex_resumed["deadline_at"])
+        self.assertAlmostEqual(ex_resumed["remaining_sec"], 480.0, places=1)
+
+        first_uid = ex_started["item_uids"][0]
+        exam_svc.save_draft_answer(pid, "PRE_CHUDE_F", first_uid, "A", now_ts="2026-12-14T09:04:00Z")
+        # Nộp quá hạn deadline + 5s -> TIMEOUT_SUBMITTED, giữ nguyên bản nháp "A" (1/2 câu đúng = 5.0đ)
+        submitted = exam_svc.submit_exam(
+            pid,
+            "PRE_CHUDE_F",
+            answers={first_uid: "B"},
+            now_ts="2026-12-14T09:11:00Z",
         )
-        # Không trùng lặp nội bộ trong chính kế hoạch
-        self.assertEqual(len(recommended_ids), 10)
+        self.assertEqual(submitted["status"], "TIMEOUT_SUBMITTED")
+        self.assertAlmostEqual(submitted["total_score_10"], 5.0, places=2)
+
+        after_snaps = self.engine.recompute_student_mastery(pid, persist=True, as_of="2026-12-14T08:05:00Z")
+        after_map = {
+            (s.axis_type, s.axis_key): (s.mastery_score, s.elo_rating, s.n_items)
+            for group in after_snaps.values()
+            for s in group
+        }
+        self.assertEqual(before_map, after_map)
 
 
 if __name__ == "__main__":

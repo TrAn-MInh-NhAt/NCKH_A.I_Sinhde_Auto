@@ -81,10 +81,16 @@ def _normalize_short_answer_text(text: str) -> str:
     return re.sub(r"\s+", " ", str(text or "").strip()).lower()
 
 
+_ZERO_PADDED_INT_RE = re.compile(r"^[+-]?0\d+$")
+_VI_COMMA_DECIMAL_RE = re.compile(r"^[+-]?\d+,\d+$")
+
+
 def _try_parse_finite_float(text: str) -> Optional[float]:
     cleaned = str(text or "").strip()
     if not cleaned:
         return None
+    if "." not in cleaned and _VI_COMMA_DECIMAL_RE.match(cleaned):
+        cleaned = cleaned.replace(",", ".")
     try:
         val = float(cleaned)
     except ValueError:
@@ -95,13 +101,16 @@ def _try_parse_finite_float(text: str) -> Optional[float]:
 
 
 def match_short_answer(student_answer: str, expected_answer: str) -> bool:
-    """So khớp câu trả lời ngắn: chuẩn hóa khoảng trắng, bỏ hoa/thường và tương đương số học."""
+    """So khớp câu trả lời ngắn: chuẩn hóa khoảng trắng, bỏ hoa/thường, dấu phẩy thập phân VN và tương đương số học."""
     norm_stu = _normalize_short_answer_text(student_answer)
     norm_exp = _normalize_short_answer_text(expected_answer)
     if not norm_exp:
         return False
     if norm_stu == norm_exp:
         return True
+
+    if _ZERO_PADDED_INT_RE.match(norm_stu) or _ZERO_PADDED_INT_RE.match(norm_exp):
+        return False
 
     stu_num = _try_parse_finite_float(norm_stu)
     exp_num = _try_parse_finite_float(norm_exp)
@@ -123,15 +132,44 @@ def match_stdout(
     *,
     match_mode: str = "exact_trimmed",
     float_rel_tol: float = 1e-4,
-    float_abs_tol: float = 1e-2,
+    float_abs_tol: float = 1e-5,
 ) -> bool:
-    """Đối chiếu đầu ra stdout theo 4 chế độ chuẩn: exact_trimmed, token_normalized, float_tol, case_insensitive."""
+    """Đối chiếu đầu ra stdout theo 5 chế độ chuẩn: exact_trimmed (có tự cứu float 0.1+0.2), strict_text, token_normalized, float_tol, case_insensitive."""
     mode = str(match_mode or "exact_trimmed").strip().lower()
     act_trim = _clean_lines_trimmed(actual)
     exp_trim = _clean_lines_trimmed(expected)
 
-    if mode == "exact_trimmed":
+    if mode == "strict_text":
         return act_trim == exp_trim
+
+    if mode == "exact_trimmed":
+        if act_trim == exp_trim:
+            return True
+        if not act_trim or not exp_trim:
+            return False
+        act_lines = act_trim.splitlines()
+        exp_lines = exp_trim.splitlines()
+        if len(act_lines) != len(exp_lines):
+            return False
+        for a_ln, e_ln in zip(act_lines, exp_lines):
+            if a_ln == e_ln:
+                continue
+            a_toks = a_ln.split()
+            e_toks = e_ln.split()
+            if not a_toks or len(a_toks) != len(e_toks):
+                return False
+            for a_tok, e_tok in zip(a_toks, e_toks):
+                if a_tok == e_tok:
+                    continue
+                if _ZERO_PADDED_INT_RE.match(a_tok) or _ZERO_PADDED_INT_RE.match(e_tok):
+                    return False
+                a_num = _try_parse_finite_float(a_tok)
+                e_num = _try_parse_finite_float(e_tok)
+                if a_num is None or e_num is None:
+                    return False
+                if not math.isclose(a_num, e_num, rel_tol=1e-6, abs_tol=1e-9):
+                    return False
+        return True
 
     if mode == "case_insensitive":
         return act_trim.lower() == exp_trim.lower()
@@ -166,7 +204,7 @@ def match_return_value(
     expected: Any,
     *,
     float_rel_tol: float = 1e-4,
-    float_abs_tol: float = 1e-2,
+    float_abs_tol: float = 1e-5,
 ) -> bool:
     """So khớp giá trị trả về (hỗ trợ đệ quy list/tuple/dict, phân biệt bool với int, dung sai float)."""
     if isinstance(expected, bool) or isinstance(actual, bool):
@@ -216,21 +254,43 @@ def match_return_value(
     return actual == expected
 
 
+def _iter_same_function_scope(fn_node: ast.FunctionDef) -> list[ast.AST]:
+    """Duyệt nông thân hàm `fn_node`, KHÔNG chui vào hàm/lớp lồng bên trong (AG-04)."""
+    collected: list[ast.AST] = []
+    stack: list[ast.AST] = list(reversed(fn_node.body))
+    while stack:
+        cur = stack.pop()
+        if isinstance(
+            cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            continue
+        collected.append(cur)
+        children = list(ast.iter_child_nodes(cur))
+        stack.extend(reversed(children))
+    return collected
+
+
 def _code_has_value_return(code: str, target_function: str = "") -> bool:
-    """Kiểm tra mã có câu lệnh `return <giá trị>` (trong `target_function` nếu có chỉ định)."""
+    """
+    Kiểm tra hàm mức đỉnh (`target_function` nếu có chỉ định) có câu lệnh `return <giá trị>`
+    thuộc đúng phạm vi thân hàm đó (không tính hàm con `inner()` hoặc hàm khác tên — AG-04).
+    """
     try:
         tree = ast.parse(code, mode="exec")
     except SyntaxError:
         return False
 
-    funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    top_funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
     if target_function:
-        matching = [f for f in funcs if f.name == target_function]
-        if matching:
-            funcs = matching
+        matching = [f for f in top_funcs if f.name == target_function]
+        if not matching:
+            return False
+        funcs = matching
+    else:
+        funcs = top_funcs
 
     for fn in funcs:
-        for sub in ast.walk(fn):
+        for sub in _iter_same_function_scope(fn):
             if isinstance(sub, ast.Return) and sub.value is not None:
                 return True
     return False
@@ -291,12 +351,19 @@ def evaluate_ast_rubric(
         else:
             violations.append("Cần sử dụng nhánh điều kiện elif theo yêu cầu đề bài.")
 
+    valid_top_funcs = (
+        features.top_level_functions
+        if features.top_level_functions
+        else features.defined_functions
+    )
     if checks.get("require_def"):
         total_checks += 1
-        if len(features.defined_functions) > 0:
+        if len(valid_top_funcs) > 0:
             passed_checks += 1
         else:
-            violations.append("Cần định nghĩa hàm bằng từ khóa def theo yêu cầu đề bài.")
+            violations.append(
+                "Cần định nghĩa hàm mức đỉnh có thân thực thi bằng từ khóa def theo yêu cầu đề bài."
+            )
 
     if checks.get("require_input"):
         total_checks += 1
@@ -305,6 +372,24 @@ def evaluate_ast_rubric(
         else:
             violations.append("Cần đọc dữ liệu đầu vào bằng lệnh input().")
 
+    if checks.get("require_global"):
+        total_checks += 1
+        if features.has_global:
+            passed_checks += 1
+        else:
+            violations.append(
+                "Cần sử dụng từ khóa global để cập nhật biến toàn cục theo yêu cầu đề bài."
+            )
+
+    if checks.get("require_try_except"):
+        total_checks += 1
+        if features.has_try_except:
+            passed_checks += 1
+        else:
+            violations.append(
+                "Cần sử dụng cấu trúc try/except để xử lý ngoại lệ theo yêu cầu đề bài."
+            )
+
     req_funcs_raw = checks.get("required_functions") or checks.get("require_functions") or []
     if isinstance(req_funcs_raw, str):
         req_funcs_raw = [req_funcs_raw]
@@ -312,10 +397,21 @@ def evaluate_ast_rubric(
         req_funcs_raw = list(req_funcs_raw) + [str(checks["require_function"])]
     for fn_name in dict.fromkeys(str(x).strip() for x in req_funcs_raw if str(x).strip()):
         total_checks += 1
-        if fn_name in features.defined_functions:
+        if fn_name in valid_top_funcs:
             passed_checks += 1
         else:
-            violations.append(f"Thiếu định nghĩa hàm bắt buộc 'def {fn_name}(...)'.")
+            violations.append(f"Thiếu định nghĩa hàm mức đỉnh bắt buộc 'def {fn_name}(...)'.")
+
+    if checks.get("expected_arg_count") is not None and entry_function:
+        exp_args = int(checks["expected_arg_count"])
+        total_checks += 1
+        actual_args = features.top_level_function_arg_counts.get(entry_function)
+        if actual_args == exp_args:
+            passed_checks += 1
+        else:
+            violations.append(
+                f"Hàm '{entry_function}' cần nhận đúng {exp_args} tham số theo yêu cầu đề bài."
+            )
 
     if checks.get("require_return"):
         total_checks += 1
@@ -352,11 +448,11 @@ def evaluate_ast_rubric(
 
     if checks.get("forbid_neg_step_slice"):
         total_checks += 1
-        if not features.uses_neg_step_slice:
+        if not features.uses_neg_step_slice and not features.uses_dynamic_step_slice:
             passed_checks += 1
         else:
             violations.append(
-                "Không được sử dụng lát cắt bước âm (như [::-1]) theo yêu cầu đề bài."
+                "Không được sử dụng lát cắt bước âm hoặc bước nhảy động (như [::-1], s[::k]) theo yêu cầu đề bài."
             )
 
     if checks.get("min_stmt_count"):
@@ -569,11 +665,38 @@ class AutoGrader:
 
     def _resolve_test_mode(self, canonical_item: CanonicalQuestion, tc: TestCase) -> str:
         pub = canonical_item.public
-        if pub.grading_mode in ("stdin_stdout", "function_call", "legacy_var_override"):
-            return pub.grading_mode
-        if pub.entry_function and (
-            tc.expected_return is not None or tc.call_args or tc.call_kwargs
-        ):
+        has_fn_call_spec = bool(
+            pub.entry_function
+            and (tc.expected_return is not None or tc.call_args or tc.call_kwargs)
+        )
+        if pub.grading_mode == "hybrid":
+            if has_fn_call_spec:
+                return "function_call"
+            if tc.var_overrides:
+                return "legacy_var_override"
+            return "stdin_stdout"
+        if pub.grading_mode == "function_call":
+            # AG-04: không gọi fn() rỗng tham số nếu TestCase thực tế kiểm thử qua var_overrides / stdin_stdout
+            if has_fn_call_spec:
+                return "function_call"
+            if tc.var_overrides:
+                return "legacy_var_override"
+            if tc.stdin or tc.expected_stdout is not None:
+                return "stdin_stdout"
+            return "function_call"
+        if pub.grading_mode == "legacy_var_override":
+            if has_fn_call_spec:
+                return "function_call"
+            if tc.var_overrides:
+                return "legacy_var_override"
+            return "stdin_stdout"
+        if pub.grading_mode == "stdin_stdout":
+            if has_fn_call_spec:
+                return "function_call"
+            if tc.var_overrides:
+                return "legacy_var_override"
+            return "stdin_stdout"
+        if has_fn_call_spec:
             return "function_call"
         if tc.var_overrides:
             return "legacy_var_override"
@@ -597,6 +720,11 @@ class AutoGrader:
             "allowed_imports": pub.allowed_imports,
             "allow_global": pub.allow_global,
             "allow_try_except": pub.allow_try_except,
+            "forbid_neg_step_slice": bool(
+                canonical_item.secret.ast_rubric_checks.get(
+                    "forbid_neg_step_slice", False
+                )
+            ),
         }
         if mode == "function_call":
             run_kwargs["entry_function"] = pub.entry_function
@@ -697,7 +825,32 @@ class AutoGrader:
             entry_function=pub.entry_function,
         )
 
-        # Bước 3: Chạy toàn bộ visible_tests và hidden_tests dưới trần thời gian tổng 8.0s
+        # Bước 3: Fail-Closed nếu bài ESSAY_CODE chưa có bất kỳ ca kiểm thử nào (AG-01)
+        total_tests = total_visible + total_hidden
+        if total_tests == 0:
+            elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+            return DeterministicErrorDiagnosisPacket(
+                status="CONFIG_ERROR",
+                passed_visible=0,
+                total_visible=0,
+                passed_hidden=0,
+                total_hidden=0,
+                ast_rubric_ratio=ast_rubric_ratio,
+                ast_rubric_violations=ast_rubric_violations,
+                raw_score=0.0,
+                gaming_suspected=False,
+                error_type="MissingTestCasesError",
+                error_line=None,
+                sanitized_error_msg=(
+                    "Bài lập trình chưa có ca kiểm thử (visible/hidden tests); "
+                    "hệ thống từ chối chấm ĐẠT theo cơ chế fail-closed."
+                ),
+                ast_features=inspection.features,
+                visible_diffs=(),
+                execution_time_ms=elapsed_ms,
+            )
+
+        # Bước 4: Chạy toàn bộ visible_tests và hidden_tests dưới trần thời gian tổng 8.0s
         deadline = time.monotonic() + self.total_timeout_sec
         passed_visible = 0
         passed_hidden = 0
@@ -722,36 +875,99 @@ class AutoGrader:
                 primary_error_line = err_line
                 primary_error_msg = err_msg
 
-        # 3a. Chạy visible_tests (được phép ghi VisibleTestDiff công khai)
-        for tc in visible_tests:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.0:
-                visible_diffs.append(
-                    VisibleTestDiff(
-                        test_name=tc.name,
-                        passed=False,
-                        input_summary=_format_visible_input_summary(
-                            tc, self._resolve_test_mode(canonical_item, tc), pub.entry_function
-                        ),
-                        expected_output=_format_expected_display(
-                            tc, self._resolve_test_mode(canonical_item, tc)
-                        ),
-                        actual_output="TIME_LIMIT_EXCEEDED",
-                        status="TIME_LIMIT_EXCEEDED",
-                    )
+        def _evaluate_run_result(tc: TestCase, run_res: SandboxRunResult, mode: str) -> bool:
+            if run_res.status != "PASS":
+                return False
+            if mode == "function_call" and tc.expected_return is not None:
+                return match_return_value(
+                    run_res.return_value,
+                    tc.expected_return,
+                    float_rel_tol=tc.float_rel_tol,
+                    float_abs_tol=tc.float_abs_tol,
                 )
-                _record_failure(
-                    "TIME_LIMIT_EXCEEDED",
-                    "TimeoutError",
-                    None,
-                    f"Tổng thời gian chạy bài nộp vượt giới hạn {self.total_timeout_sec:.1f} giây.",
+            if tc.expected_stdout is not None:
+                return match_stdout(
+                    run_res.stdout,
+                    tc.expected_stdout,
+                    match_mode=tc.match_mode,
+                    float_rel_tol=tc.float_rel_tol,
+                    float_abs_tol=tc.float_abs_tol,
                 )
-                continue
+            return True
 
-            per_timeout = min(self.per_test_timeout_sec, max(0.25, remaining))
-            passed, run_res, mode = self._run_single_test(
-                canonical_item, code, tc, timeout_sec=per_timeout
+        all_tcs: list[TestCase] = [*visible_tests, *hidden_tests]
+        precomputed: Optional[list[tuple[bool, SandboxRunResult, str]]] = None
+        if hasattr(self.sandbox, "run_batch") and len(all_tcs) >= 2:
+            batch_specs: list[dict[str, Any]] = []
+            modes_list: list[str] = []
+            for tc in all_tcs:
+                m = self._resolve_test_mode(canonical_item, tc)
+                modes_list.append(m)
+                c_spec: dict[str, Any] = {"mode": m, "stdin": tc.stdin}
+                if m == "function_call":
+                    c_spec["entry_function"] = pub.entry_function
+                    c_spec["call_args"] = list(tc.call_args)
+                    c_spec["call_kwargs"] = dict(tc.call_kwargs)
+                elif m == "legacy_var_override":
+                    c_spec["var_overrides"] = dict(tc.var_overrides)
+                batch_specs.append(c_spec)
+
+            batch_timeout = min(
+                self.total_timeout_sec,
+                max(self.per_test_timeout_sec, 0.8 * len(all_tcs)),
             )
+            batch_out = self.sandbox.run_batch(  # type: ignore[attr-defined]
+                code,
+                batch_specs,
+                timeout_sec=batch_timeout,
+                allowed_imports=pub.allowed_imports,
+                allow_global=pub.allow_global,
+                allow_try_except=pub.allow_try_except,
+                forbid_neg_step_slice=bool(
+                    canonical_item.secret.ast_rubric_checks.get(
+                        "forbid_neg_step_slice", False
+                    )
+                ),
+            )
+            if batch_out is not None and len(batch_out) == len(all_tcs):
+                precomputed = [
+                    (_evaluate_run_result(tc, res, m), res, m)
+                    for tc, res, m in zip(all_tcs, batch_out, modes_list)
+                ]
+
+        # 3a. Chạy/đánh giá visible_tests (được phép ghi VisibleTestDiff công khai)
+        for v_idx, tc in enumerate(visible_tests):
+            if precomputed is not None:
+                passed, run_res, mode = precomputed[v_idx]
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    visible_diffs.append(
+                        VisibleTestDiff(
+                            test_name=tc.name,
+                            passed=False,
+                            input_summary=_format_visible_input_summary(
+                                tc, self._resolve_test_mode(canonical_item, tc), pub.entry_function
+                            ),
+                            expected_output=_format_expected_display(
+                                tc, self._resolve_test_mode(canonical_item, tc)
+                            ),
+                            actual_output="TIME_LIMIT_EXCEEDED",
+                            status="TIME_LIMIT_EXCEEDED",
+                        )
+                    )
+                    _record_failure(
+                        "TIME_LIMIT_EXCEEDED",
+                        "TimeoutError",
+                        None,
+                        f"Tổng thời gian chạy bài nộp vượt giới hạn {self.total_timeout_sec:.1f} giây.",
+                    )
+                    continue
+
+                per_timeout = min(self.per_test_timeout_sec, max(0.25, remaining))
+                passed, run_res, mode = self._run_single_test(
+                    canonical_item, code, tc, timeout_sec=per_timeout
+                )
             total_exec_ms += run_res.execution_time_ms
 
             if passed:
@@ -779,22 +995,25 @@ class AutoGrader:
                 )
             )
 
-        # 3b. Chạy hidden_tests (TUYỆT ĐỐI KHÔNG đưa dữ liệu vào/ra test ẩn vào packet!)
-        for tc in hidden_tests:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.0:
-                _record_failure(
-                    "TIME_LIMIT_EXCEEDED",
-                    "TimeoutError",
-                    None,
-                    f"Tổng thời gian chạy bài nộp vượt giới hạn {self.total_timeout_sec:.1f} giây.",
-                )
-                continue
+        # 3b. Chạy/đánh giá hidden_tests (TUYỆT ĐỐI KHÔNG đưa dữ liệu vào/ra test ẩn vào packet!)
+        for h_idx, tc in enumerate(hidden_tests):
+            if precomputed is not None:
+                passed, run_res, _ = precomputed[len(visible_tests) + h_idx]
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    _record_failure(
+                        "TIME_LIMIT_EXCEEDED",
+                        "TimeoutError",
+                        None,
+                        f"Tổng thời gian chạy bài nộp vượt giới hạn {self.total_timeout_sec:.1f} giây.",
+                    )
+                    continue
 
-            per_timeout = min(self.per_test_timeout_sec, max(0.25, remaining))
-            passed, run_res, _ = self._run_single_test(
-                canonical_item, code, tc, timeout_sec=per_timeout
-            )
+                per_timeout = min(self.per_test_timeout_sec, max(0.25, remaining))
+                passed, run_res, _ = self._run_single_test(
+                    canonical_item, code, tc, timeout_sec=per_timeout
+                )
             total_exec_ms += run_res.execution_time_ms
 
             if passed:
@@ -819,30 +1038,9 @@ class AutoGrader:
                     safe_hidden_msg,
                 )
 
-        # Bước 4: Tính điểm theo Mục 5.4-D1 và áp dụng Mũ Chống Gian lận (Anti-Gaming Cap)
-        total_tests = total_visible + total_hidden
+        # Bước 5: Tính điểm theo Mục 5.4-D1 và áp dụng Mũ Chống Gian lận (Anti-Gaming Cap)
         passed_all = passed_visible + passed_hidden
-
-        if total_tests == 0:
-            # Dự phòng nếu câu hỏi cũ chưa có test_cases: chạy trực tiếp 1 lượt
-            run_res = self.sandbox.run_code(
-                code,
-                timeout_sec=self.per_test_timeout_sec,
-                allowed_imports=pub.allowed_imports,
-                allow_global=pub.allow_global,
-                allow_try_except=pub.allow_try_except,
-            )
-            total_exec_ms += run_res.execution_time_ms
-            test_ratio = 1.0 if run_res.status == "PASS" else 0.0
-            if run_res.status != "PASS":
-                _record_failure(
-                    run_res.status,
-                    run_res.error_type or run_res.status,
-                    run_res.error_line,
-                    run_res.sanitized_error_msg,
-                )
-        else:
-            test_ratio = passed_all / total_tests
+        test_ratio = passed_all / total_tests
 
         raw_score = 0.80 * test_ratio + 0.20 * ast_rubric_ratio
 

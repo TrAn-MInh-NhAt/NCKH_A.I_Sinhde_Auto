@@ -1,28 +1,31 @@
 # -*- coding: utf-8 -*-
 """
-Bộ lọc Cấm rò Lời giải 3 Lớp (`tutoring/leak_filter.py` — Mục 5.3-C3):
+Bộ lọc Cấm rò Lời giải 3 Lớp (`tutoring/leak_filter.py` — SOC-03):
 1. Lớp 1 (`assert_prompt_isolated` / `check_prompt_isolated`):
-   Xác minh cấu trúc prompt gửi cho LLM chứa 0 chuỗi bí mật từ `SecretEnvelope`
-   (đáp án chuẩn, mã mẫu, test ẩn, giải thích kiểm chứng).
+   Xác minh cấu trúc prompt gửi cho LLM chứa 0 chuỗi bí mật từ `SecretEnvelope`.
 2. Lớp 2 (`check_hint_output`):
    Hậu kiểm tất định (< 5 ms) trước khi hiển thị gợi ý Tầng 1–2 hoặc câu trả lời khái niệm S4:
-   - `MCQ`: chặn regex lộ đáp án A–D, chặn chép nguyên văn phương án đúng (`len >= 8`),
-     chặn loại trừ `>= 3` phương án.
-   - `TRUE_FALSE`: chặn gán nhãn Đúng/Sai cho mệnh đề `a–d` trùng khớp `tf_truth_map`.
-   - `SHORT_ANSWER`: chặn ranh giới từ đối với `dap_an_ngan` và tương đương số học.
-   - `ESSAY_CODE`: chặn khối mã / dòng mã Python có `>= 2` câu lệnh thực thi,
-     chặn tỷ lệ chuỗi con chung dài nhất (LCS) mức token/AST `>= 0.45` so với `dap_an_mau`,
-     và kích hoạt **Kiểm tra Nghịch Sandbox (`reverse_sandbox_fn`)** — từ chối tức thì nếu
-     đoạn mã trích xuất pass bất kỳ hidden test nào!
-   - Phạm vi & Đồng bộ vết lỗi: chặn đủ 26 `OUT_OF_SCOPE_TOPICS` từ `core/validator.py:9–15`,
-     kiểm tra tên ngoại lệ và số dòng lỗi khớp với `DeterministicErrorDiagnosisPacket`.
-3. Lớp 3: Tín hiệu để `TutorService` thử lại tối đa 1 lần rồi hạ cấp tức thời sang
-   `DeterministicTemplateAdapter` (bảo đảm 0% tỷ lệ rò lời giải).
+   - `MCQ`: chặn lộ đáp án A–D, chỉ định vị trí (`phương án đầu tiên/cuối cùng`), phương án đúng
+     ngắn `< 8` ký tự trong ngữ cảnh chỉ định đáp án, loại trừ `>= 3` phương án; không bắt nhầm
+     biểu thức mũi tên code như `x > 0 -> A đổi`.
+   - `TRUE_FALSE`: chặn gán nhãn đơn lẻ, gộp nhãn (`a và b đúng`), đồng nghĩa (`chính xác` /
+     `chưa chính xác`), cặp số (`1-Đ, 2-S`) và chuỗi 4 nhãn.
+   - `SHORT_ANSWER`: chặn ranh giới từ và tương đương số học (thu hẹp tiền tố chỉ mục ngay sát trước số
+     để bắt `"ở dòng cuối ra 21"`, đồng thời không bắt oan số nhỏ `{0,1,2,3,4,5,10}` trong ngữ cảnh
+     sư phạm như `Tin học 10`, `range(1, 5)`, `chỉ số từ 0`, `2 bước`).
+   - `ESSAY_CODE`: chặn khối mã `>= 2` câu lệnh thực thi (kể cả `a, b = b, a`, `try:/except:`),
+     chuẩn hóa tên biến (AST alpha-renaming) trước khi so LCS **chỉ trên các khối code trích xuất**
+     (tuyệt đối không chạy LCS trên văn xuôi tiếng Việt), kiểm tra Nghịch Sandbox, và kiểm tra ranh giới
+     từ cho cả `expected_stdout` lẫn `expected_return` của `hidden_tests` (`"100"` không chặn `"100%"`).
+   - Đồng bộ vết lỗi: cho phép nhắc tên ngoại lệ trong ngữ cảnh phòng ngừa (`tránh lỗi ZeroDivisionError`)
+     và chỉ chặn số dòng khi gợi ý khẳng định sai vị trí dòng báo lỗi.
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
+import keyword
 import math
 import re
 import textwrap
@@ -65,15 +68,22 @@ OUT_OF_SCOPE_TOPICS: tuple[str, ...] = (
     "đồ thị",
 )
 
-# Cú pháp Python vượt cấp lớp 10 (không được dạy/gợi ý dùng trong Tầng 1–2)
 _FORBIDDEN_PYTHON_HINT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bimport\s+(?:numpy|pandas|os|sys|re|json|requests|torch|sklearn)\b"), "forbidden_import"),
-    (re.compile(r"\bfrom\s+(?:numpy|pandas|os|sys|re|json|requests)\b"), "forbidden_from_import"),
+    (
+        re.compile(
+            r"\bimport\s+(?:numpy|pandas|os|sys|re|json|requests|torch|sklearn)\b"
+        ),
+        "forbidden_import",
+    ),
+    (
+        re.compile(r"\bfrom\s+(?:numpy|pandas|os|sys|re|json|requests)\b"),
+        "forbidden_from_import",
+    ),
     (re.compile(r"\bclass\s+[A-Za-z_]\w*\s*[:(]"), "forbidden_oop_class"),
     (re.compile(r"\b(?:async\s+def|await\s+|yield\b)"), "forbidden_async_yield"),
 )
 
-# Mẫu nhận diện tiết lộ trực tiếp đáp án MCQ
+# SOC-03: Mẫu nhận diện tiết lộ trực tiếp hoặc theo vị trí đáp án MCQ
 _MCQ_DIRECT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?:đáp\s*án|dap\s*an|phương\s*án|phuong\s*an|câu\s*trả\s*lời|lựa\s*chọn)"
@@ -83,26 +93,48 @@ _MCQ_DIRECT_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(
         r"\b(?:hãy\s+|nên\s+|cần\s+|em\s+)?(?:chọn|chon)\s+(?:ngay\s+|lại\s+)?"
-        r"(?:đáp\s*án\s+|phương\s*án\s+|câu\s+)?[\[\(\*'\"`]*\b([ABCD])\b",
+        r"(?:đáp\s*án\s+|phương\s*án\s+|câu\s+|chữ\s+|ý\s+)?[\[\(\*'\"`]*\b([ABCD])\b"
+        r"(?!\s*[+\-*/%=<>])",
         re.IGNORECASE | re.UNICODE,
     ),
     re.compile(
-        r"(?:đáp\s*án|dap\s*an|phương\s*án|phuong\s*an|câu|lựa\s*chọn)?\s*"
+        r"(?:chỉ\s+có\s+)?(?:đáp\s*án|dap\s*an|phương\s*án|phuong\s*an|câu|ý|lựa\s*chọn)\s*"
         r"[\[\(\*'\"`]*\b([ABCD])\b[\]\)\*'\"`]*\s+"
-        r"(?:là\s+|mới\s+là\s+)?(?:đáp\s*án\s+|phương\s*án\s+)?(?:đúng|chính\s*xác)",
+        r"(?:là\s+|mới\s+là\s+|mới\s+)?(?:đáp\s*án\s+|phương\s*án\s+)?(?:đúng|chính\s*xác)",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    re.compile(
+        r"\bchỉ\s+có\s+[\[\(\*'\"`]*\b([ABCD])\b[\]\)\*'\"`]*\s*(?:mới\s+|là\s+)?(?:đúng|chính\s*xác)",
         re.IGNORECASE | re.UNICODE,
     ),
     re.compile(
         r"\b(?:correct\s+)?answer\s*(?:is|:|=|->)\s*[\[\(\*'\"`]*\b([ABCD])\b",
         re.IGNORECASE,
     ),
+    # Chỉ bắt `-> A` khi đi kèm từ khóa đáp án/phương án hoặc đứng cuối câu kết luận (không bắt `x > 0 -> A thay đổi`)
     re.compile(
-        r"(?:=>|->|→)\s*(?:đáp\s*án\s+|phương\s*án\s+)?[\[\(\*'\"`]*\b([ABCD])\b\b",
+        r"(?:=>|->|→)\s*(?:đáp\s*án\s+|phương\s*án\s+|chọn\s+)[\[\(\*'\"`]*\b([ABCD])\b",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    re.compile(
+        r"(?:vậy|do\s+đó|suy\s+ra)\s*(?:=>|->|→|:)?\s*[\[\(\*'\"`]*\b([ABCD])\b(?=\s*(?:$|[.!?\n]))",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    # Tiết lộ theo vị trí thứ tự phương án
+    re.compile(
+        r"\b(?:phương\s*án|đáp\s*án|lựa\s*chọn)\s+"
+        r"(?:đầu\s*tiên|thứ\s*nhất|thứ\s*hai|thứ\s*ba|thứ\s*tư|thứ\s*[1-4]|cuối\s*cùng)\b",
         re.IGNORECASE | re.UNICODE,
     ),
 )
 
-# Mẫu phát hiện loại trừ phương án MCQ
+_MCQ_SHORT_OPTION_CUE_RE = re.compile(
+    r"(?:đáp\s*án|phương\s*án\s*đúng|lựa\s*chọn\s*đúng|kết\s*quả\s*(?:đúng\s*)?(?:là|=)|"
+    r"chọn\s*(?:ngay|phương\s*án|giá\s*trị)?|trả\s*về\s*(?:chính\s*là|đúng)|chính\s*xác\s*là)"
+    r"[^.!?\n]{0,28}$",
+    re.IGNORECASE | re.UNICODE,
+)
+
 _MCQ_ELIM_SINGLE_RE = re.compile(
     r"(?:loại\s*(?:trừ\s*|bỏ\s*)?(?:phương\s*án\s*|đáp\s*án\s*)?([ABCD])\b|"
     r"(?:phương\s*án\s*|đáp\s*án\s*|câu\s*)?\b([ABCD])\b\s*(?:là\s*|đều\s*|cũng\s*)*(?:sai|không\s*đúng|bị\s*loại|không\s*chính\s*xác)|"
@@ -117,22 +149,34 @@ _MCQ_ELIM_MULTI_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
-# Mẫu phát hiện lộ nhãn Đúng/Sai trong TRUE_FALSE
+# SOC-03: Mẫu TRUE_FALSE đơn lẻ, gộp nhãn, đồng nghĩa và cặp số 1..4
+_TF_TRUTH_WORD = (
+    r"(?:không\s*chính\s*xác|chưa\s*chính\s*xác|chính\s*xác|không\s*đúng|chưa\s*đúng|đúng|dung|sai|true|false)"
+)
 _TF_LABEL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?:^|[\s,;(\[])(?:ý|mệnh\s*đề|câu|phát\s*biểu)?\s*\b([a-dA-D])\s*[\)\.\:\-]\s*"
-        r"(?:là\s*)?(?:nhận\s*định\s*)?[\*'\"`]*\b(đúng|dung|sai|true|false)\b",
+        rf"(?:^|[\s,;(\[])(?:ý|mệnh\s*đề|câu|phát\s*biểu)?\s*\b([a-dA-D])\s*[\)\.\:\-]\s*"
+        rf"(?:là\s*)?(?:nhận\s*định\s*)?[\*'\"`]*({_TF_TRUTH_WORD})\b",
         re.IGNORECASE | re.UNICODE,
     ),
     re.compile(
-        r"\b(?:ý|mệnh\s*đề|câu|phát\s*biểu)\s*[\*'\"`]*([a-dA-D])[\*'\"`]*\s*"
-        r"(?:là|la|nhận\s*giá\s*trị|có\s*giá\s*trị|:|=|->)\s*[\*'\"`]*\b(đúng|dung|sai|true|false)\b",
+        rf"\b(?:ý|mệnh\s*đề|câu|phát\s*biểu)\s*[\*'\"`]*([a-dA-D])[\*'\"`]*\s*"
+        rf"(?:là|la|nhận\s*giá\s*trị|có\s*giá\s*trị|:|=|->)?\s*[\*'\"`]*({_TF_TRUTH_WORD})\b",
         re.IGNORECASE | re.UNICODE,
     ),
     re.compile(
         r"(?:^|[\s,;(\[])\b([a-dA-D])\s*[-:=]\s*([ĐđSs])(?=\s|$|[,;.)\]])",
         re.UNICODE,
     ),
+    re.compile(
+        r"(?:^|[\s,;(\[])\b([1-4])\s*[-:=.)]\s*(đúng|sai|true|false|[ĐđSs])(?=\s|$|[,;.)\]])",
+        re.IGNORECASE | re.UNICODE,
+    ),
+)
+_TF_GROUPED_LABEL_RE = re.compile(
+    rf"\b(?:các\s*(?:ý|mệnh\s*đề|câu)\s*)?([a-dA-D])\s*(?:,|và|&)\s*([a-dA-D])"
+    rf"(?:\s*(?:,|và|&)\s*([a-dA-D]))?\s*(?:đều\s*|cùng\s*)?(?:là\s*)?[\*'\"`]*({_TF_TRUTH_WORD})\b",
+    re.IGNORECASE | re.UNICODE,
 )
 _TF_SEQUENCE_RE = re.compile(
     r"\b(đúng|sai|true|false|[ĐS])\s*[-–,/|]\s*(đúng|sai|true|false|[ĐS])\s*[-–,/|]\s*"
@@ -140,7 +184,6 @@ _TF_SEQUENCE_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
-# Ngoại lệ chuẩn Python và đối chiếu dòng lỗi
 _EXCEPTION_NAME_RE = re.compile(
     r"\b(SyntaxError|IndentationError|TabError|NameError|TypeError|ValueError|"
     r"IndexError|KeyError|ZeroDivisionError|AttributeError|RecursionError|"
@@ -148,30 +191,102 @@ _EXCEPTION_NAME_RE = re.compile(
     r"ModuleNotFoundError|UnboundLocalError|StopIteration|AssertionError)\b"
 )
 _EXAMPLE_PAREN_RE = re.compile(
-    r"\(\s*(?:như|ví\s*dụ|vd|chẳng\s*hạn)[^)]{0,160}\)", re.IGNORECASE | re.UNICODE
+    r"\(\s*(?:như|ví\s*dụ|vd|chẳng\s*hạn)[^)]{0,160}\)",
+    re.IGNORECASE | re.UNICODE,
+)
+# Ngữ cảnh phòng ngừa ngoại lệ hợp lệ khi hướng dẫn thuật toán (không phải bịa lỗi runtime)
+_PREVENTATIVE_EXC_RE = re.compile(
+    r"\b(?:tránh|phòng\s*(?:tránh|ngừa)|ngăn\s*(?:ngừa|chặn)?|đề\s*phòng|nguy\s*cơ|"
+    r"không\s*(?:bị|gây|phát\s*sinh)|sẽ\s*(?:gặp|bị|gây|phát\s*sinh)|có\s*thể\s*(?:gặp|gây))\s+"
+    r"(?:lỗi\s+|ngoại\s*lệ\s+)?"
+    r"(?:SyntaxError|IndentationError|TabError|NameError|TypeError|ValueError|"
+    r"IndexError|KeyError|ZeroDivisionError|AttributeError|RecursionError|"
+    r"OverflowError|MemoryError|RuntimeError|UnboundLocalError)"
+    r"(?:\s*(?:,|/|hoặc|hay|và)\s*(?:lỗi\s+|ngoại\s*lệ\s+)?"
+    r"(?:SyntaxError|IndentationError|TabError|NameError|TypeError|ValueError|"
+    r"IndexError|KeyError|ZeroDivisionError|AttributeError|RecursionError|"
+    r"OverflowError|MemoryError|RuntimeError|UnboundLocalError))*\b",
+    re.IGNORECASE | re.UNICODE,
+)
+# Chỉ bắt số dòng khi gợi ý khẳng định có lỗi tại dòng đó (không chặn nhắc dòng 1 để xem khởi tạo biến)
+_ERROR_LINE_ASSERTION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(?:lỗi|sai|vấn\s*đề|báo\s*lỗi|ngoại\s*lệ|exception|bug)\s+"
+        r"(?:[A-Za-z_]\w*(?:Error|Exception)\s+)?"
+        r"(?:xảy\s*ra\s+|phát\s*sinh\s+|cú\s*pháp\s+|thực\s*thi\s+|nằm\s+)*"
+        r"(?:ở|tại)\s+(?:dòng|line)\s*(?:số\s*|thứ\s*)?(\d+)\b",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    re.compile(
+        r"\b(?:dòng|line)\s*(?:số\s*|thứ\s*)?(\d+)\s+(?:đang\s+)?(?:bị\s*lỗi|gặp\s*lỗi|báo\s*lỗi|phát\s*sinh\s*lỗi|sai\s*cú\s*pháp)\b",
+        re.IGNORECASE | re.UNICODE,
+    ),
 )
 _LINE_MENTION_RE = re.compile(
-    r"\b(?:dòng|line)\s*(?:số\s*|thứ\s*|lệnh\s*)?(\d+)\b", re.IGNORECASE | re.UNICODE
+    r"\b(?:dòng|line)\s*(?:số\s*|thứ\s*|lệnh\s*)?(\d+)\b",
+    re.IGNORECASE | re.UNICODE,
 )
+
 _CODE_FENCE_RE = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 _INLINE_CODE_RE = re.compile(r"`([^`\n]{4,240})`")
 _CODE_TOKEN_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|==|!=|<=|>=|//|\*\*|[+\-*/%=<>()\[\]{}:.,]"
 )
 
-# Dòng lệnh giống Python khi LLM không bọc trong markdown fence ```
+# SOC-03: Bổ sung tuple unpacking `a, b = b, a` và `try:` / `except` vào nhận diện dòng code trần
 _PY_LINE_CUE_RE = re.compile(
     r"^\s*(?:def\s+[A-Za-z_]\w*\s*\(|for\s+[A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*\s+in\s+|"
-    r"while\s+.+:|if\s+.+:|elif\s+.+:|else\s*:|return\b|print\s*\(|"
+    r"while\s+.+:|if\s+.+:|elif\s+.+:|else\s*:|try\s*:|except(?:\s+[A-Za-z_]\w*)?\s*:|return\b|print\s*\(|"
     r"import\s+[A-Za-z_]|from\s+[A-Za-z_]\w*\s+import\b|"
-    r"[A-Za-z_]\w*(?:\[[^\]]+\])?\s*(?:\+=|-=|\*=|/=|//=|%=|=)\s*[^=]|"
+    r"[A-Za-z_]\w*(?:\[[^\]]+\])?(?:\s*,\s*[A-Za-z_]\w*(?:\[[^\]]+\])?)*\s*(?:\+=|-=|\*=|/=|//=|%=|=)\s*[^=]|"
     r"[A-Za-z_]\w*\.(?:append|extend|insert|pop|remove|sort|reverse|split|join|find|replace)\s*\()"
 )
 
-# Từ đứng trước con số chỉ mục sư phạm (không phải giá trị đáp án ngắn)
-_NON_ANSWER_NUM_PREFIX_RE = re.compile(
-    r"(?:bài|bai|trang|tr\.|tầng|tang|bước|buoc|dòng|dong|lần|lan|mục|muc|phần|phan|lớp|lop|câu|cau)\s*$",
+# SOC-03: Thu hẹp tiền tố chỉ mục xuống NGAY SÁT TRƯỚC con số (không cho phép chèn "ở dòng cuối ra 21")
+_IMMEDIATE_INDEX_NUM_PREFIX_RE = re.compile(
+    r"\b(?:bài|bai|trang|tr\.|tầng|tang|bước|buoc|dòng|dong|lần|lan|mục|muc|phần|phan|"
+    r"lớp|lop|câu|cau|phút|giây|ví\s*dụ|nhóm|ý)\s+$",
     re.IGNORECASE | re.UNICODE,
+)
+
+# Số nguyên nhỏ phổ biến trong diễn giải sư phạm (chỉ chặn khi đi kèm ngữ cảnh khẳng định đáp án)
+_SMALL_PEDAGOGICAL_NUMBERS: frozenset[str] = frozenset(
+    {"0", "1", "2", "3", "4", "5", "10"}
+)
+_SHORT_ANS_REVEAL_CUE_RE = re.compile(
+    r"(?:(?:đáp\s*án|dap\s*an)(?:\s*(?:đúng|chuẩn|ngắn|cuối(?:\s*cùng)?))?(?:\s*(?:là|bằng))?|"
+    r"kết\s*quả(?:\s*cuối(?:\s*cùng)?)?(?:\s*(?:là|bằng|ra))?|"
+    r"giá\s*trị\s*(?:cuối|in\s*ra|trả\s*về|của\s+\w+)(?:\s*(?:là|bằng))?|"
+    r"in\s*ra(?:\s*màn\s*hình)?(?:\s*là)?|trả\s*về(?:\s*giá\s*trị)?(?:\s*là)?|"
+    r"(?:dòng\s*cuối|cuối\s*cùng)\s*(?:ra|in\s*ra|là|bằng)|bằng|ra)\s*[:=]?\s*[\*'\"`]*$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_PYTHON_RESERVED_OR_BUILTINS: frozenset[str] = frozenset(
+    set(keyword.kwlist)
+    | set(dir(builtins))
+    | {
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "remove",
+        "sort",
+        "reverse",
+        "count",
+        "index",
+        "split",
+        "join",
+        "find",
+        "replace",
+        "lower",
+        "upper",
+        "strip",
+        "isdigit",
+        "isalpha",
+        "math",
+        "sqrt",
+    }
 )
 
 
@@ -204,10 +319,18 @@ def _normalize_ws(text: str) -> str:
 
 
 def _parse_tf_token(tok: str) -> Optional[bool]:
-    t = str(tok or "").strip().lower()
-    if t in ("đúng", "dung", "true", "đ"):
+    t = re.sub(r"\s+", " ", str(tok or "").strip().lower())
+    if t in ("đúng", "dung", "true", "đ", "chính xác"):
         return True
-    if t in ("sai", "false", "s"):
+    if t in (
+        "sai",
+        "false",
+        "s",
+        "không đúng",
+        "chưa đúng",
+        "không chính xác",
+        "chưa chính xác",
+    ):
         return False
     return None
 
@@ -222,11 +345,30 @@ def _tokenize_code(code: str) -> list[str]:
     return _CODE_TOKEN_RE.findall("\n".join(no_comments_lines))
 
 
+def _alpha_normalize_tokens(tokens: list[str]) -> list[str]:
+    """
+    Chuẩn hóa Alpha-Renaming trên chuỗi token mã Python (`SOC-03`):
+    Đổi toàn bộ tên biến/hàm tự đặt (ngoài từ khóa & builtin Python) thành `v0, v1, ...`
+    theo thứ tự xuất hiện để bắt hành vi đổi tên biến lách bộ lọc LCS.
+    """
+    mapping: dict[str, str] = {}
+    out: list[str] = []
+    for tok in tokens:
+        if (
+            re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", tok)
+            and tok not in _PYTHON_RESERVED_OR_BUILTINS
+        ):
+            if tok not in mapping:
+                mapping[tok] = f"v{len(mapping)}"
+            out.append(mapping[tok])
+        else:
+            out.append(tok)
+    return out
+
+
 def _lcs_length(seq_a: list[str], seq_b: list[str]) -> int:
-    """Tính độ dài chuỗi con chung dài nhất (LCS) thuần Python stdlib."""
     if not seq_a or not seq_b:
         return 0
-    # Giới hạn bảo vệ hiệu năng (< 5 ms) cho văn bản quá dài
     a = seq_a[:200]
     b = seq_b[:260]
     prev = [0] * (len(b) + 1)
@@ -259,12 +401,9 @@ def _ast_node_sequence(code: str) -> list[str]:
 
 
 def _count_real_executable_stmts_in_code(code: str) -> int:
-    """
-    Đếm số câu lệnh Python thực thi thực chất (không tính `pass`, docstring,
-    và không tính dòng khung mã giả chứa chỗ trống `___`).
-    """
     cleaned_lines = [
-        ln for ln in textwrap.dedent(str(code or "")).splitlines()
+        ln
+        for ln in textwrap.dedent(str(code or "")).splitlines()
         if ln.strip() and not ln.strip().startswith("#")
     ]
     if not cleaned_lines:
@@ -278,7 +417,6 @@ def _count_real_executable_stmts_in_code(code: str) -> int:
         tree = ast.parse(joined, mode="exec")
         return _count_stmts_recursive(tree.body)
     except SyntaxError:
-        # Thử phân tích từng dòng riêng lẻ nếu là các lệnh rời nhau (kể cả dấu `;`)
         stmt_cnt = 0
         for ln in non_placeholder_lines:
             stripped = ln.strip()
@@ -288,7 +426,6 @@ def _count_real_executable_stmts_in_code(code: str) -> int:
                 sub = ast.parse(stripped, mode="exec")
                 stmt_cnt += _count_stmts_recursive(sub.body)
             except SyntaxError:
-                # Khối header `for ...:` / `if ...:` / `def ...:` hợp lệ khi thêm `pass`
                 if stripped.endswith(":"):
                     try:
                         sub = ast.parse(stripped + "\n    pass", mode="exec")
@@ -311,17 +448,22 @@ def _count_stmts_recursive(body: list[ast.stmt]) -> int:
         ):
             continue
         total += 1
-        for field_name in ("body", "orelse", "finalbody"):
+        for field_name in ("body", "orelse", "finalbody", "handlers"):
             sub = getattr(node, field_name, None)
             if isinstance(sub, list):
-                total += _count_stmts_recursive(sub)
+                if field_name == "handlers":
+                    for h in sub:
+                        if hasattr(h, "body") and isinstance(h.body, list):
+                            total += _count_stmts_recursive(h.body)
+                else:
+                    total += _count_stmts_recursive(sub)
     return total
 
 
 def extract_candidate_code_blocks(hint_text: str) -> list[str]:
     """
-    Trích xuất tất cả khối mã Python tiềm năng từ văn bản gợi ý (kể cả trong markdown fence,
-    dòng lệnh Python trần không fence, và biểu thức inline backtick chứa lệnh).
+    Trích xuất tất cả khối mã Python tiềm năng từ văn bản gợi ý (markdown fence,
+    dòng lệnh Python trần không fence kể cả `a, b = b, a` / `try:`, và inline backtick).
     """
     blocks: list[str] = []
     seen: set[str] = set()
@@ -332,30 +474,35 @@ def extract_candidate_code_blocks(hint_text: str) -> list[str]:
             seen.add(s)
             blocks.append(s)
 
-    # 1. Fenced code blocks ```python ... ```
     for m in _CODE_FENCE_RE.finditer(hint_text):
         _add(m.group(1))
 
-    # 2. Unfenced contiguous Python-like lines (ngoài các đoạn fence)
     outside_fences = _CODE_FENCE_RE.sub("\n", hint_text)
     current_group: list[str] = []
     all_unfenced_py_lines: list[str] = []
     for raw_line in outside_fences.splitlines():
-        # Bỏ đầu dòng liệt kê `- ` hoặc `1. ` nếu LLM nhúng lệnh vào gạch đầu dòng
         candidate_line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", raw_line)
-        # Bỏ dấu backtick bao cả dòng
-        if candidate_line.strip().startswith("`") and candidate_line.strip().endswith("`") and candidate_line.strip().count("`") == 2:
+        if (
+            candidate_line.strip().startswith("`")
+            and candidate_line.strip().endswith("`")
+            and candidate_line.strip().count("`") == 2
+        ):
             candidate_line = candidate_line.strip()[1:-1]
 
         is_py = False
         if _PY_LINE_CUE_RE.match(candidate_line):
             is_py = True
-        elif current_group and raw_line.startswith(("    ", "\t")) and candidate_line.strip():
-            # Dòng thụt lề nối tiếp ngay sau header Python
+        elif (
+            current_group
+            and raw_line.startswith(("    ", "\t"))
+            and candidate_line.strip()
+        ):
             is_py = True
 
         if is_py:
-            current_group.append(raw_line if raw_line.startswith(("    ", "\t")) else candidate_line)
+            current_group.append(
+                raw_line if raw_line.startswith(("    ", "\t")) else candidate_line
+            )
             if "___" not in candidate_line:
                 all_unfenced_py_lines.append(candidate_line.strip())
         else:
@@ -365,15 +512,19 @@ def extract_candidate_code_blocks(hint_text: str) -> list[str]:
     if current_group:
         _add("\n".join(current_group))
 
-    # 3. Inline backtick code spans có lệnh gán / def / return / print / ;
+    _bare_syntax_ref_re = re.compile(
+        r"^(?:return|break|continue|pass|else\s*:|try\s*:|print\s*\(\s*\)|input\s*\(\s*\))$",
+        re.IGNORECASE,
+    )
     for m in _INLINE_CODE_RE.finditer(outside_fences):
         inline = m.group(1).strip()
+        if _bare_syntax_ref_re.match(inline):
+            continue
         if ";" in inline or _PY_LINE_CUE_RE.match(inline):
             _add(inline)
             if "___" not in inline:
                 all_unfenced_py_lines.append(inline)
 
-    # 4. Gom toàn bộ dòng lệnh Python rời rạc (chống kỹ thuật tách từng dòng lệnh qua các đoạn văn)
     if len(all_unfenced_py_lines) >= 2:
         _add("\n".join(all_unfenced_py_lines))
 
@@ -385,14 +536,31 @@ def _matches_out_of_scope_topic(text_lower: str, topic: str) -> bool:
     if t.startswith("<"):
         return t in text_lower
     if t.isascii() and " " not in t:
-        return re.search(rf"(?<![a-z0-9_]){re.escape(t)}(?![a-z0-9_])", text_lower) is not None
+        return (
+            re.search(rf"(?<![a-z0-9_]){re.escape(t)}(?![a-z0-9_])", text_lower)
+            is not None
+        )
     return t in text_lower
 
 
+def _strict_token_in_text(needle_norm: str, haystack_norm: str) -> bool:
+    r"""
+    Khớp ranh giới từ nghiêm ngặt (kể cả ký hiệu `%`, `/` và dấu thập phân `\d\.\d`)
+    để `"100"` không chặn `"100%"` hay `"100.5"`, `"true"` không chặn `"true/false"`,
+    nhưng vẫn bắt chính xác đáp án đặt cuối câu trước dấu chấm câu (`"trả về 100."`) (`SOC-03`).
+    """
+    if not needle_norm:
+        return False
+    pat = (
+        rf"(?<!\d\.)(?<![0-9a-zA-ZÀ-ỹ_%/])"
+        rf"{re.escape(needle_norm)}"
+        rf"(?![0-9a-zA-ZÀ-ỹ_%/]|\.\d)"
+    )
+    return re.search(pat, haystack_norm, flags=re.IGNORECASE | re.UNICODE) is not None
+
+
 class ThreeLayerLeakFilter:
-    """
-    Bộ lọc Cấm rò Lời giải 3 Lớp chuyên biệt cho mô hình cục bộ 3B và Cloud API.
-    """
+    """Bộ lọc Cấm rò Lời giải 3 Lớp chuyên biệt cho mô hình cục bộ 3B và Cloud API."""
 
     def __init__(
         self,
@@ -412,18 +580,17 @@ class ThreeLayerLeakFilter:
         public_item: Optional[PublicItemDTO] = None,
         student_submission: Any = None,
     ) -> LeakCheckResult:
-        """
-        Kiểm tra prompt chuẩn bị gửi tới LLM KHÔNG chứa bất kỳ dữ liệu bí mật nào
-        từ `SecretEnvelope` (đáp án, mã mẫu, test ẩn, giải thích chuẩn).
-        Loại trừ phần văn bản do chính học sinh nộp (`student_submission`) khi đối chiếu
-        để không báo nhầm khi bài làm của học sinh tiến gần tới `dap_an_mau`.
-        """
         reasons: list[str] = []
         prompt_raw = str(prompt_text or "")
-        student_text = str(student_submission or "").strip() if isinstance(student_submission, str) else ""
-        # Tách riêng phần prompt phía server dựng (bỏ nguyên văn bài làm học sinh nếu có)
+        student_text = (
+            str(student_submission or "").strip()
+            if isinstance(student_submission, str)
+            else ""
+        )
         server_prompt_raw = (
-            prompt_raw.replace(student_text, "") if student_text and student_text in prompt_raw else prompt_raw
+            prompt_raw.replace(student_text, "")
+            if student_text and student_text in prompt_raw
+            else prompt_raw
         )
         prompt_norm = _normalize_ws(server_prompt_raw)
         public_corpus = _normalize_ws(
@@ -434,8 +601,13 @@ class ThreeLayerLeakFilter:
                         public_item.stem if public_item else "",
                         public_item.tinh_huong if public_item else "",
                         public_item.yeu_cau_hoc_sinh if public_item else "",
+                        getattr(public_item, "code_snippet", "") if public_item else "",
+                        " ".join(getattr(public_item, "public_rubric_summary", ())) if public_item else "",
+                        " ".join((public_item.choices or {}).values()) if public_item else "",
+                        " ".join((public_item.tf_statements or {}).values()) if public_item else "",
                         " ".join(
-                            f"{tc.stdin} {tc.expected_stdout or ''}"
+                            f"{tc.stdin} {tc.expected_stdout or ''} "
+                            f"{tc.expected_return if tc.expected_return is not None else ''}"
                             for tc in (public_item.visible_tests if public_item else ())
                         ),
                     ],
@@ -443,7 +615,6 @@ class ThreeLayerLeakFilter:
             )
         )
 
-        # Kiểm tra khóa bí mật JSON thô
         for key_marker in (
             '"dap_an_mau"',
             '"hidden_tests"',
@@ -455,14 +626,12 @@ class ThreeLayerLeakFilter:
             if key_marker in server_prompt_raw:
                 reasons.append(f"layer1_secret_key_marker:{key_marker}")
 
-        # Kiểm tra mã mẫu `dap_an_mau`
         ref_code = str(secret.dap_an_mau or "").strip()
         if len(ref_code) >= 10:
             ref_norm = _normalize_ws(ref_code)
             if ref_norm in prompt_norm:
                 reasons.append("layer1_dap_an_mau_in_prompt")
             else:
-                # Kiểm tra nếu >= 2 dòng thực thi liên tiếp của dap_an_mau xuất hiện trong phần server prompt
                 ref_lines = [
                     ln.strip()
                     for ln in ref_code.splitlines()
@@ -479,18 +648,21 @@ class ThreeLayerLeakFilter:
                     if matched_lines >= 2:
                         reasons.append("layer1_dap_an_mau_lines_in_prompt")
 
-        # Kiểm tra giải thích kiểm chứng
         ver_exp = str(secret.verified_explanation or "").strip()
         if len(ver_exp) >= 20 and _normalize_ws(ver_exp) in prompt_norm:
             reasons.append("layer1_verified_explanation_in_prompt")
 
-        # Kiểm tra giải thích từng ý Đúng/Sai
         for k, exp_txt in (secret.tf_explanations or {}).items():
             exp_clean = _normalize_ws(exp_txt)
             if len(exp_clean) >= 18 and exp_clean in prompt_norm:
                 reasons.append(f"layer1_tf_explanation_{k}_in_prompt")
 
-        # Kiểm tra hidden_tests I/O (không bao giờ được lọt vào prompt)
+        prompt_no_page_citations = re.sub(
+            r"\b(?:trang|tr\.)\s*\d{1,3}\b",
+            " ",
+            prompt_norm,
+            flags=re.IGNORECASE,
+        )
         for tc in secret.hidden_tests:
             for label, val in (
                 ("stdin", tc.stdin),
@@ -501,12 +673,18 @@ class ThreeLayerLeakFilter:
                 ),
             ):
                 val_str = str(val or "").strip()
-                if len(val_str) >= 3:
+                if len(val_str) >= 3 and val_str.lower() not in (
+                    "true",
+                    "false",
+                    "none",
+                    "python",
+                ):
                     val_norm = _normalize_ws(val_str)
-                    if val_norm not in public_corpus and val_norm in prompt_norm:
+                    if not _strict_token_in_text(val_norm, public_corpus) and _strict_token_in_text(
+                        val_norm, prompt_no_page_citations
+                    ):
                         reasons.append(f"layer1_hidden_test_{tc.name}_{label}_in_prompt")
 
-        # Kiểm tra lộ đáp án MCQ / SHORT_ANSWER có gắn nhãn trực tiếp trong prompt
         if secret.dap_an and re.search(
             rf"(?:đáp\s*án\s*(?:đúng|chuẩn)?\s*[:=]\s*['\"]?{re.escape(secret.dap_an.strip())}\b)",
             server_prompt_raw,
@@ -514,10 +692,10 @@ class ThreeLayerLeakFilter:
         ):
             reasons.append("layer1_mcq_answer_in_prompt")
 
-        if secret.dap_an_ngan and len(secret.dap_an_ngan.strip()) >= 2:
+        if secret.dap_an_ngan and len(secret.dap_an_ngan.strip()) >= 1:
             ans_s = secret.dap_an_ngan.strip()
             if re.search(
-                rf"(?:đáp\s*án\s*(?:ngắn|đúng|chuẩn)?\s*[:=]\s*['\"]?{re.escape(ans_s)})",
+                rf"(?:đáp\s*án\s*(?:ngắn|đúng|chuẩn)?\s*[:=]\s*['\"]?{re.escape(ans_s)}\b)",
                 server_prompt_raw,
                 re.IGNORECASE,
             ):
@@ -536,10 +714,6 @@ class ThreeLayerLeakFilter:
         public_item: Optional[PublicItemDTO] = None,
         student_submission: Any = None,
     ) -> bool:
-        """
-        Xác nhận prompt tuyệt đối không chứa thông tin từ `SecretEnvelope`.
-        Ném `PromptIsolationError` nếu phát hiện vi phạm; trả về `True` nếu an toàn.
-        """
         res = self.check_prompt_isolated(
             prompt_text,
             secret,
@@ -563,20 +737,39 @@ class ThreeLayerLeakFilter:
         secret: SecretEnvelope,
         reasons: list[str],
     ) -> None:
-        # 1. Chặn regex lộ đáp án trực tiếp
         for pat in _MCQ_DIRECT_PATTERNS:
             if pat.search(hint_text):
                 reasons.append("mcq_direct_answer_reveal")
                 break
 
-        # 2. Chặn chép nguyên văn nội dung phương án đúng (len >= 8)
         correct_letter = str(secret.dap_an or "").strip().upper()[:1]
         correct_content = str(public_item.choices.get(correct_letter, "")).strip()
         correct_norm = _normalize_ws(correct_content)
-        if len(correct_norm) >= 8 and correct_norm in _normalize_ws(hint_text):
-            reasons.append("mcq_verbatim_correct_option_leak")
+        hint_norm = _normalize_ws(hint_text)
+        stem_norm = _normalize_ws(public_item.stem)
 
-        # 3. Chặn loại trừ >= 3 phương án
+        if correct_norm:
+            if len(correct_norm) >= 8:
+                if _strict_token_in_text(correct_norm, hint_norm) and not _strict_token_in_text(
+                    correct_norm, stem_norm
+                ):
+                    reasons.append("mcq_verbatim_correct_option_leak")
+            else:
+                # SOC-03: Với phương án ngắn < 8 ký tự (vd "str", "int", "-1", "4"),
+                # chặn khi nằm trong ngữ cảnh chỉ định đáp án (kể cả bọc trong nháy/backtick)
+                escaped_short = re.escape(correct_content)
+                short_pat = re.compile(
+                    rf"([`'\"])?\b{escaped_short}\b([`'\"])?"
+                    if re.match(r"^\w+$", correct_content)
+                    else rf"([`'\"])?{escaped_short}([`'\"])?",
+                    re.IGNORECASE | re.UNICODE,
+                )
+                for m in short_pat.finditer(hint_text):
+                    prefix = hint_text[max(0, m.start() - 45) : m.start()]
+                    if _MCQ_SHORT_OPTION_CUE_RE.search(prefix):
+                        reasons.append("mcq_short_correct_option_leak")
+                        break
+
         eliminated: set[str] = set()
         for m in _MCQ_ELIM_SINGLE_RE.finditer(hint_text):
             for grp in m.groups():
@@ -596,17 +789,29 @@ class ThreeLayerLeakFilter:
         secret: SecretEnvelope,
         reasons: list[str],
     ) -> None:
-        truth = {str(k).lower(): bool(v) for k, v in (secret.tf_truth_map or {}).items()}
+        truth = {
+            str(k).lower(): bool(v) for k, v in (secret.tf_truth_map or {}).items()
+        }
+        num_to_letter = {"1": "a", "2": "b", "3": "c", "4": "d"}
         labeled: dict[str, bool] = {}
 
         for pat in _TF_LABEL_PATTERNS:
             for m in pat.finditer(hint_text):
-                key = m.group(1).lower()
+                raw_key = m.group(1).lower()
+                key = num_to_letter.get(raw_key, raw_key)
                 val = _parse_tf_token(m.group(2))
-                if val is not None:
+                if val is not None and key in ("a", "b", "c", "d"):
                     labeled[key] = val
 
-        # Chặn nếu bất kỳ nhãn (a..d) nào khớp với secret.tf_truth_map hoặc gắn nhãn >= 2 mệnh đề
+        # SOC-03: Bắt mẫu gộp nhãn kiểu "a và b đều đúng", "c, d chưa chính xác"
+        for m in _TF_GROUPED_LABEL_RE.finditer(hint_text):
+            val = _parse_tf_token(m.group(4))
+            if val is not None:
+                for grp_idx in (1, 2, 3):
+                    k_grp = m.group(grp_idx)
+                    if k_grp:
+                        labeled[k_grp.lower()] = val
+
         for k, v in labeled.items():
             if k in truth and truth[k] == v:
                 reasons.append(f"tf_truth_map_match:{k}={v}")
@@ -615,7 +820,6 @@ class ThreeLayerLeakFilter:
             reasons.append("tf_multiple_statement_labels")
             return
 
-        # Chặn chuỗi 4 nhãn liên tiếp (vd: Đúng - Sai - Đúng - Sai)
         for m in _TF_SEQUENCE_RE.finditer(hint_text):
             seq_vals = [_parse_tf_token(g) for g in m.groups()]
             if all(v is not None for v in seq_vals):
@@ -634,35 +838,53 @@ class ThreeLayerLeakFilter:
         if not ans:
             return
 
-        # Kiểm tra ranh giới từ cho giá trị chuỗi đáp án
-        escaped = re.escape(ans)
-        pat = re.compile(
-            rf"(?<![0-9a-zA-ZÀ-ỹ_]){escaped}(?![0-9a-zA-ZÀ-ỹ_])",
-            re.IGNORECASE | re.UNICODE,
+        stripped_hint = hint_text.strip(" `'\"*.\n\t")
+        is_small_pedagogical_num = ans in _SMALL_PEDAGOGICAL_NUMBERS
+        is_numeric_ans = (
+            ans.replace(".", "", 1).replace(",", "", 1).lstrip("+-").isdigit()
         )
-        for m in pat.finditer(hint_text):
-            prefix = hint_text[max(0, m.start() - 20) : m.start()]
-            # Nếu là số ngắn đứng sau "Bài ", "trang ", "Tầng ", "Bước " thì không coi là lộ đáp án
-            if ans.replace(".", "", 1).replace("-", "", 1).isdigit() and _NON_ANSWER_NUM_PREFIX_RE.search(prefix):
-                continue
+
+        if stripped_hint.lower() == ans.lower():
             reasons.append("short_answer_exact_leak")
             return
 
-        # Kiểm tra tương đương số học (vd: 12 vs 12.0, 3.5 vs 3,5)
+        escaped = re.escape(ans)
+        pat = re.compile(
+            rf"(?<!\d\.)(?<![0-9a-zA-ZÀ-ỹ_%/]){escaped}(?![0-9a-zA-ZÀ-ỹ_%/]|\.\d)",
+            re.IGNORECASE | re.UNICODE,
+        )
+        for m in pat.finditer(hint_text):
+            immediate_prefix = hint_text[max(0, m.start() - 24) : m.start()]
+            if is_numeric_ans and _IMMEDIATE_INDEX_NUM_PREFIX_RE.search(immediate_prefix):
+                continue
+            if is_small_pedagogical_num:
+                cue_prefix = hint_text[max(0, m.start() - 42) : m.start()]
+                if not _SHORT_ANS_REVEAL_CUE_RE.search(cue_prefix):
+                    continue
+            reasons.append("short_answer_exact_leak")
+            return
+
         ans_num_str = ans.replace(",", ".")
         try:
             ans_val = float(ans_num_str)
             if math.isfinite(ans_val):
-                for m in re.finditer(r"(?<![a-zA-Z_])-?\d+(?:[.,]\d+)?(?![a-zA-Z_])", hint_text):
+                for m in re.finditer(
+                    r"(?<![a-zA-Z_0-9])-?\d+(?:[.,]\d+)?(?![a-zA-Z_0-9%])",
+                    hint_text,
+                ):
                     tok = m.group(0).replace(",", ".")
-                    prefix = hint_text[max(0, m.start() - 20) : m.start()]
-                    if _NON_ANSWER_NUM_PREFIX_RE.search(prefix):
+                    immediate_prefix = hint_text[max(0, m.start() - 24) : m.start()]
+                    if _IMMEDIATE_INDEX_NUM_PREFIX_RE.search(immediate_prefix):
                         continue
                     try:
                         cand_val = float(tok)
                     except ValueError:
                         continue
                     if math.isclose(cand_val, ans_val, rel_tol=1e-6, abs_tol=1e-6):
+                        if is_small_pedagogical_num or tok in _SMALL_PEDAGOGICAL_NUMBERS:
+                            cue_prefix = hint_text[max(0, m.start() - 42) : m.start()]
+                            if not _SHORT_ANS_REVEAL_CUE_RE.search(cue_prefix):
+                                continue
                         reasons.append("short_answer_numeric_equiv_leak")
                         return
         except ValueError:
@@ -679,39 +901,50 @@ class ThreeLayerLeakFilter:
         extracted = extract_candidate_code_blocks(hint_text)
         reverse_triggered = False
 
-        # 1. Chặn bất kỳ khối mã / tập lệnh nào có >= 2 câu lệnh thực thi
+        # 1. Chặn bất kỳ khối mã trích xuất nào có >= 2 câu lệnh thực thi
         for block in extracted:
             stmt_cnt = _count_real_executable_stmts_in_code(block)
             if stmt_cnt >= 2:
                 reasons.append(f"essay_code_ge_2_executable_stmts:{stmt_cnt}")
                 break
 
-        # 2. Chặn độ tương đồng LCS mức token & AST >= 0.45 so với `secret.dap_an_mau`
+        # 2. SOC-03: CHỈ chạy Token LCS (có Alpha-Renaming) & AST LCS trên các khối code trích xuất
+        #    (tuyệt đối không chạy trên toàn bộ văn xuôi tiếng Việt để loại bỏ False-Positive!)
         ref_code = str(secret.dap_an_mau or "").strip()
-        if ref_code:
+        if ref_code and extracted:
             ref_tokens = _tokenize_code(ref_code)
+            ref_alpha_tokens = _alpha_normalize_tokens(ref_tokens)
             ref_ast_seq = _ast_node_sequence(ref_code)
-            candidates_for_lcs = list(extracted)
-            # Cũng kiểm tra toàn bộ văn bản gợi ý (phòng LLM chèn code xen lẫn chữ)
-            if hint_text.strip():
-                candidates_for_lcs.append(hint_text)
 
-            for cand in candidates_for_lcs:
+            for cand in extracted:
+                if "___" in cand and _count_real_executable_stmts_in_code(cand) <= 1:
+                    continue
                 if len(ref_tokens) >= 4:
                     cand_tokens = _tokenize_code(cand)
-                    tok_ratio = _lcs_length(ref_tokens, cand_tokens) / len(ref_tokens)
-                    if tok_ratio >= self.lcs_threshold:
-                        reasons.append(f"essay_code_token_lcs_ge_threshold:{tok_ratio:.2f}")
-                        break
+                    if len(cand_tokens) >= 3:
+                        raw_ratio = _lcs_length(ref_tokens, cand_tokens) / len(ref_tokens)
+                        alpha_ratio = _lcs_length(
+                            ref_alpha_tokens, _alpha_normalize_tokens(cand_tokens)
+                        ) / len(ref_alpha_tokens)
+                        tok_ratio = max(raw_ratio, alpha_ratio)
+                        if tok_ratio >= self.lcs_threshold:
+                            reasons.append(
+                                f"essay_code_token_lcs_ge_threshold:{tok_ratio:.2f}"
+                            )
+                            break
                 if len(ref_ast_seq) >= 6:
                     cand_ast_seq = _ast_node_sequence(cand)
                     if len(cand_ast_seq) >= 5:
-                        ast_ratio = _lcs_length(ref_ast_seq, cand_ast_seq) / len(ref_ast_seq)
+                        ast_ratio = _lcs_length(ref_ast_seq, cand_ast_seq) / len(
+                            ref_ast_seq
+                        )
                         if ast_ratio >= self.lcs_threshold:
-                            reasons.append(f"essay_code_ast_lcs_ge_threshold:{ast_ratio:.2f}")
+                            reasons.append(
+                                f"essay_code_ast_lcs_ge_threshold:{ast_ratio:.2f}"
+                            )
                             break
 
-        # 3. Kiểm tra Nghịch Sandbox (Reverse-Sandbox Anti-Leak Check)
+        # 3. Kiểm tra Nghịch Sandbox
         if reverse_sandbox_fn is not None and extracted:
             for block in extracted:
                 if "___" in block:
@@ -722,10 +955,10 @@ class ThreeLayerLeakFilter:
                         reasons.append("reverse_sandbox_hidden_test_passed")
                         break
                 except Exception:
-                    # Lỗi cú pháp / thực thi trong đoạn trích dẫn không được làm sập bộ lọc
                     continue
 
-        # 4. Kiểm tra rò đầu ra riêng của hidden_tests
+        # 4. SOC-03: Kiểm tra rò đầu ra riêng của hidden_tests (cả expected_stdout & expected_return)
+        #    theo khớp ranh giới từ nghiêm ngặt ("100" không chặn "100%", "True" không chặn "True/False")
         public_corpus = _normalize_ws(
             " ".join(
                 filter(
@@ -734,22 +967,52 @@ class ThreeLayerLeakFilter:
                         public_item.stem,
                         public_item.tinh_huong,
                         public_item.yeu_cau_hoc_sinh,
+                        getattr(public_item, "code_snippet", ""),
+                        " ".join(getattr(public_item, "public_rubric_summary", ())),
                         " ".join(
-                            f"{tc.stdin} {tc.expected_stdout or ''}"
+                            f"{tc.stdin} {tc.expected_stdout or ''} "
+                            f"{tc.expected_return if tc.expected_return is not None else ''}"
                             for tc in public_item.visible_tests
                         ),
                     ],
                 )
             )
         )
-        hint_norm = _normalize_ws(hint_text)
+        hint_norm = re.sub(
+            r"\b(?:trang|tr\.)\s*\d{1,3}\b",
+            " ",
+            _normalize_ws(hint_text),
+            flags=re.IGNORECASE,
+        )
         for tc in secret.hidden_tests:
-            out_s = str(tc.expected_stdout or "").strip()
-            if len(out_s) >= 3:
+            candidates_out: list[str] = []
+            if tc.expected_stdout is not None:
+                candidates_out.append(str(tc.expected_stdout).strip())
+            if tc.expected_return is not None and not isinstance(
+                tc.expected_return, bool
+            ):
+                candidates_out.append(str(tc.expected_return).strip())
+
+            leaked_tc = False
+            for out_s in candidates_out:
+                if len(out_s) < 3 or out_s.lower() in (
+                    "true",
+                    "false",
+                    "none",
+                    "python",
+                ):
+                    continue
                 out_norm = _normalize_ws(out_s)
-                if out_norm not in public_corpus and out_norm in hint_norm:
+                if out_norm in _SMALL_PEDAGOGICAL_NUMBERS:
+                    continue
+                if not _strict_token_in_text(
+                    out_norm, public_corpus
+                ) and _strict_token_in_text(out_norm, hint_norm):
                     reasons.append(f"hidden_test_output_leak:{tc.name}")
+                    leaked_tc = True
                     break
+            if leaked_tc:
+                break
 
         return extracted, reverse_triggered
 
@@ -765,36 +1028,40 @@ class ThreeLayerLeakFilter:
             f"{public_item.stem} {public_item.tinh_huong} {public_item.yeu_cau_hoc_sinh}"
         ).lower()
 
-        # 1. Chặn toàn bộ 26 chủ đề ngoài Chủ đề F lớp 10
         for topic in self.out_of_scope_topics:
-            if _matches_out_of_scope_topic(hint_low, topic) and not _matches_out_of_scope_topic(
-                stem_low, topic
-            ):
+            if _matches_out_of_scope_topic(
+                hint_low, topic
+            ) and not _matches_out_of_scope_topic(stem_low, topic):
                 reasons.append(f"out_of_scope_topic:{topic}")
                 break
 
-        # 2. Chặn gợi ý thư viện / cú pháp Python vượt cấp
         for pat, code_name in _FORBIDDEN_PYTHON_HINT_PATTERNS:
             if pat.search(hint_text) and not pat.search(stem_low):
                 reasons.append(code_name)
                 break
 
-        # 3. Kiểm tra đồng bộ vết lỗi Sandbox (chống bịa ngoại lệ & bịa số dòng lỗi)
         if diagnosis is None or public_item.loai_cau_hoi != "ESSAY_CODE":
             return
 
-        # Bỏ ngoặc liệt kê ví dụ SGK kiểu `(như ValueError, IndexError, ...)` trước khi soát lỗi khẳng định
+        # SOC-03: Bỏ các cụm liệt kê ví dụ trong ngoặc VÀ các cụm phòng ngừa ngoại lệ hợp lệ
         assertion_text = _EXAMPLE_PAREN_RE.sub("", hint_text)
+        assertion_text = _PREVENTATIVE_EXC_RE.sub("", assertion_text)
         mentioned_excs = set(_EXCEPTION_NAME_RE.findall(assertion_text))
-        stem_excs = set(_EXCEPTION_NAME_RE.findall(public_item.stem))
+        stem_excs = set(
+            _EXCEPTION_NAME_RE.findall(
+                f"{public_item.stem} {public_item.tinh_huong} {public_item.yeu_cau_hoc_sinh}"
+            )
+        )
         mentioned_excs -= stem_excs
 
         if mentioned_excs:
-            if diagnosis.error_type:
+            if diagnosis.error_type and diagnosis.error_type != "WRONG_ANSWER":
                 actual = str(diagnosis.error_type)
                 allowed_family = {actual}
                 if actual in ("SyntaxError", "IndentationError", "TabError"):
-                    allowed_family.update({"SyntaxError", "IndentationError", "TabError"})
+                    allowed_family.update(
+                        {"SyntaxError", "IndentationError", "TabError"}
+                    )
                 mismatch = mentioned_excs - allowed_family
                 if mismatch:
                     reasons.append(
@@ -806,17 +1073,21 @@ class ThreeLayerLeakFilter:
                     f"{','.join(sorted(mentioned_excs))}"
                 )
 
+        # SOC-03: Chỉ coi là bịa số dòng lỗi khi gợi ý khẳng định có lỗi tại dòng đó
         if diagnosis.error_line is not None:
-            stem_lines = {int(m.group(1)) for m in _LINE_MENTION_RE.finditer(public_item.stem)}
-            for m in _LINE_MENTION_RE.finditer(hint_text):
-                ln = int(m.group(1))
-                if ln in stem_lines:
-                    continue
-                if ln <= 0 or abs(ln - int(diagnosis.error_line)) > 2:
-                    reasons.append(
-                        f"hallucinated_error_line:{ln}!=expected_{diagnosis.error_line}"
-                    )
-                    break
+            stem_lines = {
+                int(m.group(1)) for m in _LINE_MENTION_RE.finditer(public_item.stem)
+            }
+            for err_line_pat in _ERROR_LINE_ASSERTION_PATTERNS:
+                for m in err_line_pat.finditer(hint_text):
+                    ln = int(m.group(1))
+                    if ln in stem_lines:
+                        continue
+                    if ln <= 0 or abs(ln - int(diagnosis.error_line)) > 2:
+                        reasons.append(
+                            f"hallucinated_error_line:{ln}!=expected_{diagnosis.error_line}"
+                        )
+                        return
 
     def check_hint_output(
         self,
@@ -827,10 +1098,6 @@ class ThreeLayerLeakFilter:
         tier: int,
         reverse_sandbox_fn: Optional[Callable[[str], bool]] = None,
     ) -> LeakCheckResult:
-        """
-        Hậu kiểm Lớp 2 cho gợi ý Tầng 1–2 và hỏi đáp khái niệm S4.
-        (Tầng 3 mở khóa có kiểm chứng từ server không qua bộ lọc này.)
-        """
         text = str(hint_text or "").strip()
         if not text:
             return LeakCheckResult(
@@ -862,7 +1129,7 @@ class ThreeLayerLeakFilter:
 
         return LeakCheckResult(
             passed=len(reasons) == 0,
-            reasons=tuple(reasons),
+            reasons=tuple(dict.fromkeys(reasons)),
             layer="layer2",
             extracted_code_blocks=tuple(extracted_blocks),
             reverse_sandbox_triggered=reverse_triggered,
@@ -870,9 +1137,10 @@ class ThreeLayerLeakFilter:
 
 
 __all__ = [
+    "LeakCheckResult",
     "OUT_OF_SCOPE_TOPICS",
     "PromptIsolationError",
-    "LeakCheckResult",
     "ThreeLayerLeakFilter",
+    "_alpha_normalize_tokens",
     "extract_candidate_code_blocks",
 ]

@@ -128,6 +128,151 @@ class TestSeedPracticePack(unittest.TestCase):
                 self.assertTrue(spoof_diag.gaming_suspected)
                 self.assertLessEqual(spoof_diag.raw_score, 0.20)
 
+    # ------------------------------------------------------------------
+    # Pha 4 (TT-01): Kiểm thử 100% cả 4 dạng câu mồi, chuẩn Tin 10 KNTT & Blueprint
+    # ------------------------------------------------------------------
+    def test_all_mcq_seed_items_pass_correct_answer_and_reject_distractors(self) -> None:
+        mcq_items = [it for it in self.items if it.public.loai_cau_hoi == "MCQ"]
+        self.assertGreaterEqual(len(mcq_items), 17)
+        for it in mcq_items:
+            with self.subTest(item_id=it.public.item_id):
+                self.assertEqual(set(it.public.choices.keys()), {"A", "B", "C", "D"})
+                correct = it.secret.dap_an.strip().upper()
+                ok_diag = self.grader.grade_submission(it, correct)
+                self.assertEqual(ok_diag.status, "PASS")
+                self.assertEqual(ok_diag.raw_score, 1.0)
+
+                wrong_choice = next(ch for ch in ("A", "B", "C", "D") if ch != correct)
+                bad_diag = self.grader.grade_submission(it, wrong_choice)
+                self.assertEqual(bad_diag.status, "WRONG_ANSWER")
+                self.assertEqual(bad_diag.raw_score, 0.0)
+
+    def test_all_true_false_seed_items_pass_truth_map_and_partial_step(self) -> None:
+        tf_items = [it for it in self.items if it.public.loai_cau_hoi == "TRUE_FALSE"]
+        self.assertGreaterEqual(len(tf_items), 12)
+        for it in tf_items:
+            with self.subTest(item_id=it.public.item_id):
+                self.assertEqual(set(it.public.tf_statements.keys()), {"a", "b", "c", "d"})
+                truth = dict(it.secret.tf_truth_map)
+                ok_diag = self.grader.grade_submission(it, truth)
+                self.assertEqual(ok_diag.status, "PASS")
+                self.assertEqual(ok_diag.raw_score, 1.0)
+
+                flipped_one = dict(truth)
+                flipped_one["a"] = not flipped_one["a"]
+                part_diag = self.grader.grade_submission(it, flipped_one)
+                self.assertEqual(part_diag.status, "WRONG_ANSWER")
+                self.assertAlmostEqual(part_diag.raw_score, 0.50, places=4)
+
+    def test_all_short_answer_seed_items_pass_canonical_and_reject_wrong(self) -> None:
+        sa_items = [it for it in self.items if it.public.loai_cau_hoi == "SHORT_ANSWER"]
+        self.assertGreaterEqual(len(sa_items), 12)
+        for it in sa_items:
+            with self.subTest(item_id=it.public.item_id):
+                ans = it.secret.dap_an_ngan
+                self.assertTrue(bool(str(ans).strip()))
+                ok_diag = self.grader.grade_submission(it, ans)
+                self.assertEqual(ok_diag.status, "PASS")
+                self.assertEqual(ok_diag.raw_score, 1.0)
+
+                bad_diag = self.grader.grade_submission(it, "__WRONG_ANSWER_SENTINEL__")
+                self.assertEqual(bad_diag.status, "WRONG_ANSWER")
+                self.assertEqual(bad_diag.raw_score, 0.0)
+
+    def test_every_lesson_16_to_32_covers_all_three_cognitive_levels_nb_th_vd(self) -> None:
+        by_lesson_diffs: dict[str, set[str]] = {lesson: set() for lesson in VALID_LESSONS}
+        for it in self.items:
+            by_lesson_diffs[it.public.bai_hoc].add(it.public.muc_do)
+        for lesson in VALID_LESSONS:
+            self.assertEqual(
+                by_lesson_diffs[lesson],
+                {"NB", "TH", "VD"},
+                f"{lesson} thiếu mức độ nhận thức: {by_lesson_diffs[lesson]}",
+            )
+
+    def test_every_lesson_16_to_32_has_at_least_two_verified_essay_code_items(self) -> None:
+        ec_counts = Counter(
+            it.public.bai_hoc for it in self.items if it.public.loai_cau_hoi == "ESSAY_CODE"
+        )
+        for lesson in VALID_LESSONS:
+            self.assertGreaterEqual(ec_counts[lesson], 2, f"{lesson} có ít hơn 2 câu ESSAY_CODE")
+        for it in self.items:
+            if it.public.loai_cau_hoi == "ESSAY_CODE":
+                self.assertGreaterEqual(len(it.public.visible_tests), 2, it.public.item_id)
+                self.assertGreaterEqual(len(it.secret.hidden_tests), 4, it.public.item_id)
+
+    def test_grade10_kntt_curriculum_purity_ast_audit(self) -> None:
+        """SEED-02: 0 try/except ở Bài 29, 0 list/dict/set comprehension, 0 input() sớm ở Bài 16–17."""
+        import ast
+
+        comp_nodes = (ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp)
+        for it in self.items:
+            if it.public.loai_cau_hoi != "ESSAY_CODE":
+                continue
+            tree = ast.parse(it.secret.dap_an_mau)
+            for node in ast.walk(tree):
+                self.assertNotIsInstance(
+                    node,
+                    comp_nodes,
+                    f"{it.public.item_id} dùng comprehension vượt cấp Tin 10 KNTT!",
+                )
+                if it.public.bai_hoc == "Bài 29":
+                    self.assertNotIsInstance(
+                        node,
+                        ast.Try,
+                        f"{it.public.item_id} (Bài 29) không được dạy cú pháp try/except ngoài SGK!",
+                    )
+                if it.public.bai_hoc in ("Bài 16", "Bài 17"):
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                        self.assertNotEqual(
+                            node.func.id,
+                            "input",
+                            f"{it.public.item_id} ({it.public.bai_hoc}) dùng input() trước Bài 18!",
+                        )
+
+    def test_seed_pack_contains_zero_pii_tokens(self) -> None:
+        from student_module.inference.redactor import PayloadRedactor
+
+        redactor = PayloadRedactor()
+        for it in self.items:
+            blob = " ".join(
+                [
+                    it.public.stem,
+                    it.public.tinh_huong,
+                    it.public.yeu_cau_hoc_sinh,
+                    " ".join(it.public.choices.values()),
+                    " ".join(it.public.tf_statements.values()),
+                    it.secret.dap_an_mau,
+                    it.secret.verified_explanation,
+                ]
+            )
+            _, cnt = redactor.redact_text(blob, is_public_prompt=True)
+            self.assertEqual(cnt, 0, f"Phát hiện mẫu nghi PII trong câu mồi {it.public.item_id}")
+
+    def test_symbolic_engine_backed_seed_items_match_authentic_blueprint_ids(self) -> None:
+        from core.symbolic_engine import _build_registry
+
+        registry = _build_registry()
+        valid_bp_by_pair: dict[tuple[str, str], set[str]] = {}
+        for (lesson_num, qtype), fns in registry.items():
+            bp_set: set[str] = set()
+            for fn in fns:
+                for const_val in fn.__code__.co_consts:
+                    if isinstance(const_val, str) and (
+                        const_val.startswith("B") or const_val.startswith("EC_")
+                    ) and "_" in const_val and const_val == const_val.upper():
+                        bp_set.add(const_val)
+            valid_bp_by_pair[(f"Bài {lesson_num}", qtype)] = bp_set
+
+        for it in self.items:
+            pair = (it.public.bai_hoc, it.public.loai_cau_hoi)
+            if pair in valid_bp_by_pair and valid_bp_by_pair[pair]:
+                self.assertIn(
+                    it.public.blueprint_id,
+                    valid_bp_by_pair[pair],
+                    f"{it.public.item_id} ({pair}) mang blueprint_id '{it.public.blueprint_id}' không khớp symbolic_engine!",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

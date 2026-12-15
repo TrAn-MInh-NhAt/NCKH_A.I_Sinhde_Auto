@@ -764,7 +764,11 @@ class TestZeroVramSGKStore(unittest.TestCase):
         store = SGKStore(GLOSSARY_PATH, CHROMA_SQLITE_PATH)
 
         all_terms = store.all_glossary_terms()
-        self.assertEqual(len(all_terms), 25)
+        self.assertGreaterEqual(len(all_terms), 31)
+        self.assertGreaterEqual(
+            len(store.get_lesson_glossary("Bài 31")) + len(store.get_lesson_glossary("Bài 32")),
+            6,
+        )
         self.assertGreaterEqual(len(store.get_lesson_glossary("Bài 18")), 2)
 
         t0 = time.perf_counter()
@@ -824,8 +828,12 @@ class TestTelemetryStorage(unittest.TestCase):
                 attempt_cols = tuple(
                     r[1] for r in conn.execute("PRAGMA table_info(attempts)").fetchall()
                 )
-                self.assertEqual(len(attempt_cols), 25)
-                self.assertEqual(attempt_cols, ATTEMPT_COLUMNS)
+                self.assertGreaterEqual(len(attempt_cols), 25)
+                self.assertEqual(attempt_cols[:25], ATTEMPT_COLUMNS)
+                view_25_cols = tuple(
+                    r[1] for r in conn.execute("PRAGMA table_info(v_spss_attempts_25)").fetchall()
+                )
+                self.assertEqual(view_25_cols, ATTEMPT_COLUMNS)
             finally:
                 conn.close()
 
@@ -967,6 +975,186 @@ class TestTelemetryStorage(unittest.TestCase):
                 self.assertEqual(cnt, 2)
             finally:
                 check_conn.close()
+
+
+class TestPhase4VaultAndPoolBuildOracle(unittest.TestCase):
+    """Pha 4 (TT-01): Kiểm thử chuyên sâu form 4 dạng GV, idempotent Vault A, RMW đa luồng & 36/36 EC Blueprints."""
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+        self.normalizer = SchemaNormalizer(MA_TRAN_PATH, GLOSSARY_PATH)
+        self.config = StudentModuleConfig(
+            repo_root=self.tmp,
+            practice_vault_path=self.tmp / "practice_vault.json",
+            exam_vault_path=self.tmp / "exam_vault.json",
+            practice_recent_path=self.tmp / "practice_recent.json",
+            ma_tran_path=MA_TRAN_PATH,
+            glossary_path=GLOSSARY_PATH,
+            chroma_sqlite_path=CHROMA_SQLITE_PATH,
+        )
+        atomic_write_json(self.config.seed_pack_path, [])
+        self.vault = QuestionVault(self.config, self.normalizer)
+
+    def tearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    def test_release_teacher_item_rejects_empty_stem_and_incomplete_mcq_choices(self) -> None:
+        empty_mcq = {
+            "bai_hoc": "Bài 16",
+            "muc_do": "NB",
+            "loai_cau_hoi": "MCQ",
+            "question_json": {"cau_hoi": "   ", "A": "1", "B": "2", "C": "3", "D": "4", "dap_an": "A"},
+        }
+        with self.assertRaises(ValueError):
+            self.vault.release_teacher_item_to_practice(empty_mcq)
+
+        two_choice_mcq = {
+            "bai_hoc": "Bài 16",
+            "muc_do": "NB",
+            "loai_cau_hoi": "MCQ",
+            "question_json": {"cau_hoi": "Phép gán nào đúng?", "A": "x = 1", "B": "1 = x", "dap_an": "A"},
+        }
+        with self.assertRaises(ValueError):
+            self.vault.release_teacher_item_to_practice(two_choice_mcq)
+
+    def test_normalizer_supports_noi_dung_and_lua_chon_aliases(self) -> None:
+        legacy_form_payload = {
+            "bai_hoc": "Bài 17",
+            "muc_do": "NB",
+            "loai_cau_hoi": "MCQ",
+            "noi_dung": "Toán tử chia lấy phần dư trong Python là kí hiệu nào?",
+            "lua_chon": {"A": "%", "B": "//", "C": "/", "D": "**"},
+            "dap_an": "A",
+            "giai_thich": "Kí hiệu % là phép chia lấy dư.",
+        }
+        norm = self.normalizer.normalize_item(legacy_form_payload)
+        self.assertFalse(norm.quarantined, norm.quarantine_reason)
+        self.assertIn("chia lấy phần dư", norm.public.stem)
+        self.assertEqual(len(norm.public.choices), 4)
+        self.assertEqual(norm.secret.dap_an, "A")
+
+    def test_build_teacher_release_payload_all_4_types_release_cleanly(self) -> None:
+        from student_module.ui.streamlit_views import build_teacher_release_payload
+
+        p_mcq = build_teacher_release_payload(
+            bai_hoc="Bài 16",
+            muc_do="NB",
+            loai_cau_hoi="MCQ",
+            stem="Đâu là từ khóa hợp lệ của Python?",
+            choices={"A": "while", "B": "repeat", "C": "until", "D": "then"},
+            dap_an="A",
+            giai_thich="while là từ khóa vòng lặp.",
+        )
+        p_tf = build_teacher_release_payload(
+            bai_hoc="Bài 19",
+            muc_do="TH",
+            loai_cau_hoi="TRUE_FALSE",
+            stem="Cho đoạn mã x = 7; if x % 2 == 1: print('Le')",
+            tf_statements={"a": "x là số lẻ.", "b": "Điều kiện sai.", "c": "In ra Le.", "d": "Thiếu dấu hai chấm."},
+            tf_truth_map={"a": True, "b": False, "c": True, "d": False},
+            giai_thich="7 % 2 == 1 là True.",
+        )
+        p_sa = build_teacher_release_payload(
+            bai_hoc="Bài 20",
+            muc_do="TH",
+            loai_cau_hoi="SHORT_ANSWER",
+            stem="Giá trị của len(range(2, 9, 3)) bằng bao nhiêu?",
+            dap_an_ngan="3",
+            giai_thich="Các số là 2, 5, 8 -> 3 phần tử.",
+        )
+        p_ec = build_teacher_release_payload(
+            bai_hoc="Bài 18",
+            muc_do="VD",
+            loai_cau_hoi="ESSAY_CODE",
+            tinh_huong="Tính gấp ba một số nguyên nhập từ bàn phím.",
+            yeu_cau_hoc_sinh="Nhập số nguyên n và in ra 3 * n.",
+            dap_an_mau="n = int(input())\nprint(3 * n)\n",
+            visible_tests=[
+                {"name": "v1", "stdin": "4\n", "expected_stdout": "12"},
+                {"name": "v2", "stdin": "0\n", "expected_stdout": "0"},
+            ],
+            hidden_tests=[
+                {"name": "h1", "stdin": "-5\n", "expected_stdout": "-15"},
+                {"name": "h2", "stdin": "10\n", "expected_stdout": "30"},
+            ],
+        )
+        for payload in (p_mcq, p_tf, p_sa, p_ec):
+            rel = self.vault.release_teacher_item_to_practice(payload)
+            self.assertFalse(rel.quarantined)
+            self.assertTrue(bool(rel.public.stem.strip() or rel.public.yeu_cau_hoc_sinh.strip()))
+        self.assertEqual(self.vault.practice_count, 4)
+
+    def test_register_exam_vault_item_is_idempotent_on_duplicate_content_uid(self) -> None:
+        raw_exam = {
+            "id": "EX_DUP_1",
+            "bai_hoc": "Bài 18",
+            "muc_do": "NB",
+            "loai_cau_hoi": "MCQ",
+            "question_json": {
+                "cau_hoi": "Hàm print() dùng để làm gì trong chương trình Python?",
+                "A": "Đưa dữ liệu ra màn hình",
+                "B": "Xóa tệp hệ thống",
+                "C": "Tắt máy tính",
+                "D": "Cài đặt hệ điều hành",
+                "dap_an": "A",
+            },
+        }
+        first = self.vault.register_exam_vault_item(raw_exam)
+        second = self.vault.register_exam_vault_item(raw_exam)
+        self.assertEqual(first.public.content_uid, second.public.content_uid)
+        self.assertEqual(len(self.vault.list_exam_vault_canonical_items()), 1)
+
+    def test_student_data_dir_relocates_mutable_paths_outside_git_repo(self) -> None:
+        ext_dir = self.tmp / "external_writable_data"
+        cfg = load_config(
+            repo_root=REPO_ROOT,
+            environ={"STUDENT_DATA_DIR": str(ext_dir)},
+        )
+        self.assertEqual(cfg.practice_vault_path.parent, ext_dir.resolve())
+        self.assertEqual(cfg.exam_vault_path.parent, ext_dir.resolve())
+        self.assertEqual(cfg.telemetry_db_path.parent, ext_dir.resolve())
+
+    def test_concurrent_multithreaded_vault_release_preserves_json_integrity(self) -> None:
+        import threading
+        from student_module.ui.streamlit_views import build_teacher_release_payload
+
+        errors: list[Exception] = []
+
+        def release_worker(idx: int) -> None:
+            try:
+                payload = build_teacher_release_payload(
+                    bai_hoc=f"Bài {16 + (idx % 10)}",
+                    muc_do="NB",
+                    loai_cau_hoi="SHORT_ANSWER",
+                    stem=f"Câu hỏi đồng thời độc lập thứ {idx}: kết quả của {idx} + 100 là bao nhiêu?",
+                    dap_an_ngan=str(idx + 100),
+                )
+                self.vault.release_teacher_item_to_practice(payload)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=release_worker, args=(i,)) for i in range(6)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=10.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.vault.practice_count, 6)
+        persisted = json.loads(self.config.practice_vault_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(persisted), 6)
+
+    def test_pool_build_oracle_verifies_all_36_symbolic_essay_code_blueprints_on_real_sandbox(self) -> None:
+        """AG-05 & AG-06: Toàn bộ 36/36 blueprint ESSAY_CODE sinh đủ >=2 visible + >=4 hidden, mẫu PASS 1.0, spoof FAIL."""
+        from student_module.data_access.pool_build_oracle import verify_all_symbolic_ec_blueprints
+
+        report = verify_all_symbolic_ec_blueprints(max_workers=4)
+        self.assertEqual(report["expected_total"], 36)
+        self.assertEqual(report["total_verified"], 36)
+        self.assertEqual(report["missing_specs"], [])
+        self.assertEqual(report["failures"], [])
+        self.assertTrue(report["all_passed"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,53 @@
+{
+  "experiment": "E3_MonteCarlo_Synthetic_Learner_Simulation",
+  "seed": 20260503,
+  "n_learners": 400,
+  "items_per_learner": 40,
+  "overall_metrics": {
+    "rmse_heuristic_v1": 0.3225,
+    "rmse_elo_pelanek": 0.1602,
+    "rmse_bkt_baseline": 0.4379,
+    "auc_heuristic_v1": 0.5823,
+    "auc_elo_pelanek": 0.7922,
+    "auc_bkt_baseline": 0.5535,
+    "random_guesser_false_mastery_rate_heur_pct": 29.0,
+    "random_guesser_false_mastery_rate_elo_pct": 0.0,
+    "random_guesser_false_mastery_rate_bkt_pct": 58.0
+  },
+  "statistical_significance_heur_vs_elo": {
+    "paired_t_stat": 10.076,
+    "paired_t_two_tailed_p": 7.053536809487303e-24,
+    "wilcoxon_z": 9.2357,
+    "wilcoxon_two_tailed_p": 2.5652299226305494e-20,
+    "significant_at_p_lt_0_01": true
+  },
+  "by_persona": {
+    "P1_RANDOM_GUESSER": {
+      "n": 100,
+      "rmse_heuristic_v1": 0.5072,
+      "rmse_elo_pelanek": 0.0497,
+      "rmse_bkt_baseline": 0.6528
+    },
+    "P2_FAST_LEARNER": {
+      "n": 100,
+      "rmse_heuristic_v1": 0.2236,
+      "rmse_elo_pelanek": 0.2433,
+      "rmse_bkt_baseline": 0.1685
+    },
+    "P3_DELTA_T_FORGETTER": {
+      "n": 100,
+      "rmse_heuristic_v1": 0.1972,
+      "rmse_elo_pelanek": 0.0636,
+      "rmse_bkt_baseline": 0.1971
+    },
+    "P4_PREREQUISITE_BLOCKED": {
+      "n": 100,
+      "rmse_heuristic_v1": 0.2644,
+      "rmse_elo_pelanek": 0.1921,
+      "rmse_bkt_baseline": 0.5231
+    }
+  },
+  "thresholds_met": true,
+  "elapsed_sec": 1.18,
+  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp3_spss_learners.csv"
+}

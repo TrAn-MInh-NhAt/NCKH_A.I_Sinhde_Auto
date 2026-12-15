@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Máy trạng thái Gia sư Socratic 3 Tầng (`S0–S6`), Cổng Cưỡng bức Thử nghiệm
-(`Attempt-Gating`) và Bộ kiểm tra biến đổi cấu trúc mã nguồn (`AST Edit-Delta`)
-(Mục 5.3-C1, C2).
+Máy trạng thái Gia sư Socratic 3 Tầng (`S0–S6`), Cổng Cưỡng bức Thử nghiệm (`Attempt-Gating`),
+Bộ kiểm tra biến đổi cấu trúc mã nguồn (`AST Edit-Delta`), Chặn Văn xuôi Tiếng Việt Rác
+và Chống Gian lận Ping-Pong `A -> B -> A` (`SOC-02`).
 """
 
 from __future__ import annotations
@@ -81,6 +81,24 @@ LAMBDA_BY_STATE: dict[str, float] = {
     S6_TIER3_VERIFIED_REVEAL: 0.00,
 }
 
+# SOC-02: Nhận diện dấu hiệu cú pháp Python tối thiểu vs văn xuôi chat tiếng Việt
+_MIN_PYTHON_CONSTRUCT_RE = re.compile(
+    r"(?:\b(?:def|for|while|if|elif|else|return|print|input|import|from|range|len|"
+    r"int|float|str|list|sum|max|min|round|abs|bool|True|False|None|and|or|not|in|break|continue|global)\b"
+    r"|[A-Za-z_][A-Za-z0-9_]*\s*(?:\+=|-=|\*=|/=|//=|%=|\*\*=|=)(?!=)"
+    r"|[A-Za-z_][A-Za-z0-9_]*\s*[\(\[]"
+    r"|(?:==|!=|<=|>=|//|\*\*))",
+    re.UNICODE,
+)
+_QUOTED_LITERAL_RE = re.compile(
+    r"('''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"|'[^'\n]*'|\"[^\"\n]*\")"
+)
+_VI_DIACRITIC_WORD_RE = re.compile(r"\b[a-zA-Z]*[À-ỹ][a-zA-ZÀ-ỹ]*\b", re.UNICODE)
+_CHAT_PLEA_PHRASE_RE = re.compile(
+    r"\b(?:thầy\s*ơi|cô\s*ơi|gợi\s*ý|cho\s*em\s*xin|đáp\s*án|không\s*biết\s*làm|giúp\s*em|chịu\s*thua)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+
 
 class StateTransitionError(ValueError):
     """Ném ra khi yêu cầu chuyển trạng thái hoặc mở tầng gợi ý vi phạm cổng Attempt-Gating."""
@@ -95,6 +113,7 @@ class GateDecision:
     reason_code: str
     encouraging_message: str
     new_ast_hash: str = ""
+    answer_signature: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -103,15 +122,12 @@ class GateDecision:
             "reason_code": self.reason_code,
             "encouraging_message": self.encouraging_message,
             "new_ast_hash": self.new_ast_hash,
+            "answer_signature": self.answer_signature,
         }
 
 
 def lambda_for_state(state_or_tier: str | int) -> float:
-    """
-    Trả về hệ số phạt gợi ý chống thổi phồng năng lực `lambda(t)`:
-    `0 -> 1.00`, `1 -> 0.75`, `2 -> 0.45`, `3 -> 0.00`.
-    Hỗ trợ nhận cả số nguyên tầng (`0..3`) hoặc tên trạng thái `S0..S6 / S_SOLVED_*`.
-    """
+    """Trả về hệ số phạt gợi ý chống thổi phồng năng lực `lambda(t)`."""
     if isinstance(state_or_tier, int) and not isinstance(state_or_tier, bool):
         clamped = max(0, min(3, state_or_tier))
         return LAMBDA_BY_TIER[clamped]
@@ -125,10 +141,7 @@ def lambda_for_state(state_or_tier: str | int) -> float:
 
 
 def _strip_comments_and_whitespace_fallback(code: str) -> list[str]:
-    """
-    Loại bỏ chú thích `#...` (ngoài chuỗi nháy) và khoảng trắng thừa
-    khi mã có SyntaxError để vẫn chặn được mẹo chỉ thêm comment/khoảng trắng.
-    """
+    """Loại bỏ chú thích `#...` (ngoài chuỗi nháy) và khoảng trắng thừa."""
     cleaned_lines: list[str] = []
     for raw_line in str(code or "").splitlines():
         in_single = False
@@ -153,6 +166,43 @@ def _strip_comments_and_whitespace_fallback(code: str) -> list[str]:
         if line:
             cleaned_lines.append(line)
     return cleaned_lines
+
+
+def is_plausible_python_attempt(code: str) -> bool:
+    """
+    Kiểm tra bài nộp `ESSAY_CODE` có thực sự là mã Python (kể cả mã đang lỗi cú pháp dở dang)
+    chứ KHÔNG phải văn xuôi tiếng Việt chat xin gợi ý như `'thầy ơi gợi ý đi'` (`SOC-02`).
+    """
+    lines = _strip_comments_and_whitespace_fallback(code)
+    non_pass = [ln for ln in lines if ln not in ("pass", "...")]
+    if not non_pass:
+        return False
+
+    joined = "\n".join(non_pass)
+    try:
+        tree = ast.parse(joined, mode="exec")
+        exec_stmts = _count_ast_executable_stmts(tree.body)
+        if exec_stmts <= 0:
+            return False
+        # Chặn trường hợp học sinh chỉ gõ 1 từ đơn vô nghĩa dạng `ast.Expr(ast.Name('help'))`
+        if (
+            len(tree.body) == 1
+            and isinstance(tree.body[0], ast.Expr)
+            and isinstance(tree.body[0].value, ast.Name)
+        ):
+            return False
+        return True
+    except SyntaxError:
+        # Xóa chuỗi nháy hợp lệ trước khi đo tỷ lệ văn xuôi tiếng Việt ngoài chuỗi
+        unquoted = _QUOTED_LITERAL_RE.sub("''", joined)
+        if _CHAT_PLEA_PHRASE_RE.search(unquoted):
+            return False
+        diacritic_words = _VI_DIACRITIC_WORD_RE.findall(unquoted)
+        if len(diacritic_words) >= 2:
+            return False
+        if not _MIN_PYTHON_CONSTRUCT_RE.search(unquoted):
+            return False
+        return True
 
 
 def _count_ast_executable_stmts(stmts: list[ast.stmt]) -> int:
@@ -183,8 +233,6 @@ def compute_ast_structural_hash(
     """
     Tính dấu vân tay cấu trúc AST bất biến với khoảng trắng & chú thích:
     Trả về `(structural_hash, executable_stmt_count, parsed_ok)`.
-    Ưu tiên dùng `ast.dump(ast.parse(code), include_attributes=False)` thuần stdlib `ast`
-    để so sánh đồng nhất giữa các lần nộp; fallback sang `ast_features` nếu mã rỗng.
     """
     raw = str(code or "")
     if raw.strip():
@@ -199,6 +247,8 @@ def compute_ast_structural_hash(
             non_pass_lines = [ln for ln in lines if ln != "pass"]
             joined = "\n".join(lines)
             h = "SYNTAX:" + hashlib.sha256(joined.encode("utf-8")).hexdigest()
+            if not is_plausible_python_attempt(raw):
+                return h, 0, False
             return h, len(non_pass_lines), False
 
     if ast_features is not None and ast_features.ast_structural_hash:
@@ -216,14 +266,13 @@ def compute_ast_edit_delta(
     prev_ast_hash: str = "",
     new_ast_features: Optional[ASTFeatures] = None,
 ) -> tuple[bool, int, str]:
-    """
-    So sánh biến đổi cấu trúc AST giữa hai lần nộp mã (`AST Edit-Delta`).
-    - Dùng `ast.dump(ast.parse(code), include_attributes=False)` trực tiếp bằng stdlib `ast`
-      nên chỉ thêm chú thích `#...` hoặc dấu cách/dòng trống sẽ bị từ chối (`changed=False, delta=0`).
-    - Trả về `(changed: bool, ast_delta: int, new_hash: str)`.
-    """
+    """So sánh biến đổi cấu trúc AST giữa hai lần nộp mã (`AST Edit-Delta`)."""
     prev_str = str(prev_code or "")
     new_str = str(new_code or "")
+
+    if not is_plausible_python_attempt(new_str):
+        new_hash, _, _ = compute_ast_structural_hash(new_str, new_ast_features)
+        return False, 0, new_hash
 
     new_hash, new_stmts, _ = compute_ast_structural_hash(new_str, new_ast_features)
     if new_stmts <= 0:
@@ -242,7 +291,7 @@ def compute_ast_edit_delta(
 
 
 def canonicalize_short_answer(answer: Any) -> str:
-    """Chuẩn hóa câu trả lời ngắn (cắt khoảng trắng, hạ chữ thường, tương đương số học)."""
+    """Chuẩn hóa câu trả lời ngắn (cắt khoảng trắng, hạ chữ thường, tương đương số học kể cả 12,5)."""
     if isinstance(answer, Mapping):
         raw = str(answer.get("answer") or answer.get("value") or "")
     else:
@@ -250,15 +299,20 @@ def canonicalize_short_answer(answer: Any) -> str:
     cleaned = re.sub(r"\s+", " ", raw.strip()).lower()
     if not cleaned:
         return ""
-    num_candidate = cleaned.replace(",", ".")
-    try:
-        val = float(num_candidate)
-        if math.isfinite(val):
-            if val.is_integer():
-                return f"num:{int(val)}"
-            return f"num:{val:.6f}".rstrip("0").rstrip(".")
-    except ValueError:
-        pass
+    num_candidate = (
+        cleaned.replace(",", ".")
+        if ("." not in cleaned and re.match(r"^[+-]?\d+,\d+$", cleaned))
+        else cleaned
+    )
+    if "," not in num_candidate:
+        try:
+            val = float(num_candidate)
+            if math.isfinite(val):
+                if val.is_integer():
+                    return f"num:{int(val)}"
+                return f"num:{val:.6f}".rstrip("0").rstrip(".")
+        except ValueError:
+            pass
     return f"str:{cleaned}"
 
 
@@ -268,7 +322,11 @@ def _extract_mcq_choice(payload: Any) -> str:
     else:
         raw = str(payload or "")
     cleaned = raw.strip().upper()
-    if cleaned and cleaned[0] in ("A", "B", "C", "D") and (len(cleaned) == 1 or cleaned[1] in (".", ")", ":", " ")):
+    if (
+        cleaned
+        and cleaned[0] in ("A", "B", "C", "D")
+        and (len(cleaned) == 1 or cleaned[1] in (".", ")", ":", " "))
+    ):
         return cleaned[0]
     return ""
 
@@ -289,7 +347,11 @@ def _parse_bool_value(val: Any) -> Optional[bool]:
 def _extract_tf_map(payload: Any) -> dict[str, bool]:
     if not isinstance(payload, Mapping):
         return {}
-    source = payload.get("answers") if isinstance(payload.get("answers"), Mapping) else payload
+    source = (
+        payload.get("answers")
+        if isinstance(payload.get("answers"), Mapping)
+        else payload
+    )
     result: dict[str, bool] = {}
     for k in ("a", "b", "c", "d"):
         raw_v = source.get(k) if k in source else source.get(k.upper())
@@ -301,7 +363,12 @@ def _extract_tf_map(payload: Any) -> dict[str, bool]:
 
 def _extract_code_text(payload: Any) -> str:
     if isinstance(payload, Mapping):
-        return str(payload.get("code") or payload.get("student_code") or "")
+        return str(
+            payload.get("code")
+            or payload.get("student_code")
+            or payload.get("source_code")
+            or ""
+        )
     return str(payload or "")
 
 
@@ -309,7 +376,8 @@ class SocraticStateMachine:
     """
     Máy trạng thái Socratic 3 Tầng (`S0–S6`) với Cổng cưỡng bức thử nghiệm:
     - Chặn 100% việc nhảy cóc `S0 -> S2 -> S4 -> S6` khi chưa có nỗ lực sửa bài thực chất.
-    - Hỗ trợ tối đa `2` câu hỏi làm rõ khái niệm SGK trong `S4_TIER2_SHOWN` mà không bỏ qua `attempt_2`.
+    - Chặn 100% văn xuôi chat tiếng Việt giả dạng mã lỗi cú pháp (`NON_CODE_TEXT_REJECTED`).
+    - Chặn 100% gian lận Ping-Pong `A -> B -> A` qua lịch sử `seen_ast_hashes` / `seen_answer_signatures`.
     """
 
     def validate_attempt_gate(
@@ -320,9 +388,6 @@ class SocraticStateMachine:
         secret: Optional[SecretEnvelope] = None,
         ast_features: Optional[ASTFeatures] = None,
     ) -> GateDecision:
-        """
-        Kiểm tra điều kiện vượt cổng cho lần nộp hiện tại trên cả 4 dạng đề.
-        """
         if session.state in TERMINAL_STATES:
             return GateDecision(
                 allowed=False,
@@ -330,13 +395,17 @@ class SocraticStateMachine:
                 reason_code="SESSION_TERMINAL",
                 encouraging_message=(
                     "Phiên làm bài cho câu hỏi này đã kết thúc. "
-                    "Em hãy bấm 'Thử ngay 1 bài tương đương' hoặc chuyển sang câu tiếp theo nhé!"
+                    "Em hãy bấm 'Làm ngay 1 bài tương đương' hoặc chuyển sang câu tiếp theo nhé!"
                 ),
             )
 
         qtype = public_item.loai_cau_hoi
         is_first_attempt = session.attempt_count == 0 or session.state == S0_UNATTEMPTED
         requires_delta = session.state in (S2_TIER1_SHOWN, S4_TIER2_SHOWN)
+        seen_sigs = set(session.seen_answer_signatures or [])
+        seen_hashes = set(session.seen_ast_hashes or [])
+        if session.last_ast_hash:
+            seen_hashes.add(session.last_ast_hash)
 
         if qtype == "MCQ":
             choice = _extract_mcq_choice(submission_payload)
@@ -349,6 +418,7 @@ class SocraticStateMachine:
                         "Em hãy chọn một phương án (A, B, C hoặc D) theo suy nghĩ của mình trước khi kiểm tra nhé!"
                     ),
                 )
+            sig = f"mcq:{choice}"
             if not is_first_attempt:
                 prev_choice = _extract_mcq_choice(session.last_attempt_payload)
                 if requires_delta and choice == prev_choice:
@@ -360,12 +430,25 @@ class SocraticStateMachine:
                             f"Em vừa nộp lại đúng phương án **{choice}** như lần trước. "
                             "Hãy đọc kỹ gợi ý vừa rồi và thử chọn một phương án khác hợp lý hơn nhé!"
                         ),
+                        answer_signature=sig,
+                    )
+                if sig in seen_sigs:
+                    return GateDecision(
+                        allowed=False,
+                        ast_delta=0,
+                        reason_code="PING_PONG_ATTEMPT",
+                        encouraging_message=(
+                            f"Phương án **{choice}** đã được em thử ở lượt trước. "
+                            "Hãy suy luận để thử một phương án mới chưa chọn nhé!"
+                        ),
+                        answer_signature=sig,
                     )
             return GateDecision(
                 allowed=True,
                 ast_delta=1,
                 reason_code="OK",
                 encouraging_message="Đã ghi nhận lựa chọn của em!",
+                answer_signature=sig,
             )
 
         if qtype == "TRUE_FALSE":
@@ -379,42 +462,58 @@ class SocraticStateMachine:
                         "Em hãy chọn Đúng/Sai cho đầy đủ cả 4 mệnh đề (a, b, c, d) trước khi nộp bài nhé!"
                     ),
                 )
-            if not is_first_attempt and requires_delta:
-                prev_map = _extract_tf_map(session.last_attempt_payload)
-                if secret is not None and secret.tf_truth_map:
-                    wrong_keys = [
-                        k
-                        for k in ("a", "b", "c", "d")
-                        if k in secret.tf_truth_map
-                        and prev_map.get(k) != secret.tf_truth_map[k]
-                    ]
-                    if wrong_keys and not any(
-                        tf_map.get(k) != prev_map.get(k) for k in wrong_keys
-                    ):
+            sig = "tf:" + ",".join(f"{k}={int(tf_map[k])}" for k in ("a", "b", "c", "d"))
+            if not is_first_attempt:
+                if requires_delta:
+                    prev_map = _extract_tf_map(session.last_attempt_payload)
+                    if secret is not None and secret.tf_truth_map:
+                        wrong_keys = [
+                            k
+                            for k in ("a", "b", "c", "d")
+                            if k in secret.tf_truth_map
+                            and prev_map.get(k) != secret.tf_truth_map[k]
+                        ]
+                        if wrong_keys and not any(
+                            tf_map.get(k) != prev_map.get(k) for k in wrong_keys
+                        ):
+                            return GateDecision(
+                                allowed=False,
+                                ast_delta=0,
+                                reason_code="NO_WRONG_TF_CHANGE",
+                                encouraging_message=(
+                                    "Các mệnh đề em đang làm sai ở lần trước vẫn chưa được thay đổi. "
+                                    "Hãy rà soát lại từng ý theo gợi ý và điều chỉnh ít nhất 1 mệnh đề chưa đúng nhé!"
+                                ),
+                                answer_signature=sig,
+                            )
+                    elif tf_map == prev_map:
                         return GateDecision(
                             allowed=False,
                             ast_delta=0,
                             reason_code="NO_WRONG_TF_CHANGE",
                             encouraging_message=(
-                                "Các mệnh đề em đang làm sai ở lần trước vẫn chưa được thay đổi. "
-                                "Hãy rà soát lại từng ý theo gợi ý và điều chỉnh ít nhất 1 mệnh đề chưa đúng nhé!"
+                                "Em chưa thay đổi nhận định nào so với lần nộp trước. "
+                                "Hãy thử điều chỉnh ít nhất 1 mệnh đề theo gợi ý nhé!"
                             ),
+                            answer_signature=sig,
                         )
-                elif tf_map == prev_map:
+                if sig in seen_sigs:
                     return GateDecision(
                         allowed=False,
                         ast_delta=0,
-                        reason_code="NO_WRONG_TF_CHANGE",
+                        reason_code="PING_PONG_ATTEMPT",
                         encouraging_message=(
-                            "Em chưa thay đổi nhận định nào so với lần nộp trước. "
-                            "Hãy thử điều chỉnh ít nhất 1 mệnh đề theo gợi ý nhé!"
+                            "Tổ hợp Đúng/Sai này trùng với một lần thử trước đó của em. "
+                            "Hãy phân tích kỹ hơn để thử một tổ hợp mới nhé!"
                         ),
+                        answer_signature=sig,
                     )
             return GateDecision(
                 allowed=True,
                 ast_delta=1,
                 reason_code="OK",
                 encouraging_message="Đã ghi nhận đầy đủ 4 mệnh đề Đúng/Sai của em!",
+                answer_signature=sig,
             )
 
         if qtype == "SHORT_ANSWER":
@@ -428,9 +527,9 @@ class SocraticStateMachine:
                         "Em hãy nhập câu trả lời ngắn của mình (giá trị số hoặc kết quả in ra) trước khi gửi nhé!"
                     ),
                 )
-            if not is_first_attempt and requires_delta:
+            if not is_first_attempt:
                 prev_canon = canonicalize_short_answer(session.last_attempt_payload)
-                if canon == prev_canon:
+                if requires_delta and canon == prev_canon:
                     return GateDecision(
                         allowed=False,
                         ast_delta=0,
@@ -439,16 +538,54 @@ class SocraticStateMachine:
                             "Kết quả mới vẫn trùng với lần nộp trước của em. "
                             "Hãy tính lại từng bước theo gợi ý rồi nhập kết quả đã chỉnh sửa nhé!"
                         ),
+                        answer_signature=canon,
+                    )
+                if canon in seen_sigs:
+                    return GateDecision(
+                        allowed=False,
+                        ast_delta=0,
+                        reason_code="PING_PONG_ATTEMPT",
+                        encouraging_message=(
+                            "Đáp án này đã được em thử ở lượt trước. "
+                            "Hãy kiểm tra lại phép tính để nhập kết quả mới nhé!"
+                        ),
+                        answer_signature=canon,
                     )
             return GateDecision(
                 allowed=True,
                 ast_delta=1,
                 reason_code="OK",
                 encouraging_message="Đã ghi nhận câu trả lời ngắn của em!",
+                answer_signature=canon,
             )
 
-        # ESSAY_CODE: kiểm tra >= 1 câu lệnh thực thi tại attempt_0 và AST Edit-Delta tại attempt_1/2
+        # ESSAY_CODE: kiểm tra mã Python hợp lệ (chặn văn xuôi chat tiếng Việt) + AST Edit-Delta + chống Ping-Pong
         code = _extract_code_text(submission_payload)
+        stripped_lines = _strip_comments_and_whitespace_fallback(code)
+        non_pass_lines = [ln for ln in stripped_lines if ln not in ("pass", "...")]
+
+        if not non_pass_lines:
+            return GateDecision(
+                allowed=False,
+                ast_delta=0,
+                reason_code="NO_EXECUTABLE_STMT",
+                encouraging_message=(
+                    "Bài làm chưa có câu lệnh Python thực thi nào (chỉ có khoảng trắng, chú thích hoặc `pass`). "
+                    "Đừng ngại sai — em hãy viết ít nhất 1 câu lệnh Python đầu tiên rồi chạy thử nhé!"
+                ),
+            )
+
+        if not is_plausible_python_attempt(code):
+            return GateDecision(
+                allowed=False,
+                ast_delta=0,
+                reason_code="NON_CODE_TEXT_REJECTED",
+                encouraging_message=(
+                    "Ô làm bài chỉ nhận mã lệnh Python (không nhận câu chat tiếng Việt). "
+                    "Em hãy viết thử ít nhất 1 câu lệnh Python (như gán biến, `if`, `for`, `def` hoặc `print(...)`) để bắt đầu nhé!"
+                ),
+            )
+
         new_hash, stmt_count, _ = compute_ast_structural_hash(code, ast_features)
         if stmt_count < 1:
             return GateDecision(
@@ -456,13 +593,13 @@ class SocraticStateMachine:
                 ast_delta=0,
                 reason_code="NO_EXECUTABLE_STMT",
                 encouraging_message=(
-                    "Bài làm chưa có câu lệnh Python thực thi nào (chỉ có khoảng trắng, chú thích hoặc `pass`). "
-                    "Đừng ngại sai — em hãy viết ít nhất 1 câu lệnh theo ý tưởng ban đầu rồi chạy thử nhé!"
+                    "Bài làm chưa có câu lệnh Python thực thi thực chất. "
+                    "Em hãy viết ít nhất 1 câu lệnh Python cụ thể để kiểm thử nhé!"
                 ),
                 new_ast_hash=new_hash,
             )
 
-        if not is_first_attempt and requires_delta:
+        if not is_first_attempt:
             prev_code = _extract_code_text(session.last_attempt_payload)
             changed, delta, computed_hash = compute_ast_edit_delta(
                 prev_code=prev_code,
@@ -470,7 +607,7 @@ class SocraticStateMachine:
                 prev_ast_hash=session.last_ast_hash,
                 new_ast_features=ast_features,
             )
-            if not changed:
+            if not changed and requires_delta:
                 return GateDecision(
                     allowed=False,
                     ast_delta=0,
@@ -482,28 +619,26 @@ class SocraticStateMachine:
                     ),
                     new_ast_hash=computed_hash,
                 )
+            if computed_hash and computed_hash in seen_hashes:
+                return GateDecision(
+                    allowed=False,
+                    ast_delta=0,
+                    reason_code=(
+                        "NO_AST_EDIT_DELTA"
+                        if computed_hash == session.last_ast_hash
+                        else "PING_PONG_ATTEMPT"
+                    ),
+                    encouraging_message=(
+                        "Mã nguồn này trùng với một phiên bản em đã nộp trước đó (không được quay vòng A -> B -> A). "
+                        "Hãy thử phát triển hướng tiếp cận mới để mở khóa gợi ý tiếp theo nhé!"
+                    ),
+                    new_ast_hash=computed_hash,
+                )
             return GateDecision(
                 allowed=True,
-                ast_delta=delta,
+                ast_delta=max(1, delta),
                 reason_code="OK",
                 encouraging_message="Tuyệt vời! Em đã điều chỉnh cấu trúc mã nguồn để thử nghiệm lại.",
-                new_ast_hash=computed_hash,
-            )
-
-        # Lần nộp đầu hoặc nộp lại tự nguyện khi đang ở S1/S3/S5
-        if not is_first_attempt:
-            prev_code = _extract_code_text(session.last_attempt_payload)
-            changed, delta, computed_hash = compute_ast_edit_delta(
-                prev_code=prev_code,
-                new_code=code,
-                prev_ast_hash=session.last_ast_hash,
-                new_ast_features=ast_features,
-            )
-            return GateDecision(
-                allowed=True,
-                ast_delta=delta,
-                reason_code="OK",
-                encouraging_message="Đã tiếp nhận mã Python của em để chấm kiểm thử.",
                 new_ast_hash=computed_hash,
             )
 
@@ -523,9 +658,6 @@ class SocraticStateMachine:
         diagnosis: DeterministicErrorDiagnosisPacket,
         secret: Optional[SecretEnvelope] = None,
     ) -> tuple[HintSessionState, GateDecision]:
-        """
-        Kiểm tra cổng và cập nhật chuyển trạng thái `HintSessionState` sau khi AutoGrader trả kết quả.
-        """
         decision = self.validate_attempt_gate(
             session=session,
             public_item=public_item,
@@ -540,6 +672,11 @@ class SocraticStateMachine:
         session.last_attempt_payload = submission_payload
         if decision.new_ast_hash:
             session.last_ast_hash = decision.new_ast_hash
+            if decision.new_ast_hash not in session.seen_ast_hashes:
+                session.seen_ast_hashes.append(decision.new_ast_hash)
+        if decision.answer_signature:
+            if decision.answer_signature not in session.seen_answer_signatures:
+                session.seen_answer_signatures.append(decision.answer_signature)
         session.last_diagnosis = diagnosis
         session.updated_at = utc_now_iso()
 
@@ -563,14 +700,12 @@ class SocraticStateMachine:
                 session.state = S3_ELIGIBLE_TIER2
             elif session.state == S4_TIER2_SHOWN:
                 session.state = S5_ELIGIBLE_TIER3
-            # Nếu ở S1/S3/S5 và HS chủ động thử lại nhưng vẫn chưa đạt -> giữ nguyên trạng thái đủ điều kiện hiện tại
 
         return session, decision
 
     def can_request_hint(
         self, session: HintSessionState, target_tier: int
     ) -> tuple[bool, str]:
-        """Kiểm tra học sinh đã đủ điều kiện mở khóa gợi ý Tầng 1 / 2 / 3 hay chưa."""
         tier = int(target_tier)
         if tier not in (1, 2, 3):
             return False, f"Tầng gợi ý không hợp lệ: {tier}. Chỉ hỗ trợ Tầng 1, 2 hoặc 3."
@@ -604,7 +739,6 @@ class SocraticStateMachine:
                 )
             return False, "Gợi ý Tầng 2 đã được mở trong phiên này."
 
-        # tier == 3
         if session.state == S5_ELIGIBLE_TIER3:
             return True, "Đủ điều kiện mở lời giải Tầng 3 đã kiểm chứng."
         if session.state == S4_TIER2_SHOWN:
@@ -621,7 +755,6 @@ class SocraticStateMachine:
     def unlock_hint_tier(
         self, session: HintSessionState, target_tier: int
     ) -> HintSessionState:
-        """Chuyển trạng thái phiên khi học sinh mở khóa hợp lệ Tầng 1, 2 hoặc 3."""
         ok, msg = self.can_request_hint(session, target_tier)
         if not ok:
             raise StateTransitionError(msg)
@@ -641,7 +774,6 @@ class SocraticStateMachine:
     def can_ask_conceptual_question(
         self, session: HintSessionState
     ) -> tuple[bool, str]:
-        """Kiểm tra quyền đặt câu hỏi khái niệm SGK trong trạng thái `S4_TIER2_SHOWN` (tối đa 2 câu)."""
         if session.state != S4_TIER2_SHOWN:
             return (
                 False,
@@ -658,18 +790,21 @@ class SocraticStateMachine:
     def record_conceptual_question_used(
         self, session: HintSessionState
     ) -> HintSessionState:
-        """Ghi nhận 1 lượt hỏi khái niệm trong `S4_TIER2_SHOWN` mà KHÔNG vượt cổng `attempt_2`."""
         ok, msg = self.can_ask_conceptual_question(session)
         if not ok:
             raise StateTransitionError(msg)
         session.conceptual_questions_used += 1
         session.updated_at = utc_now_iso()
-        # Giữ cứng trạng thái S4_TIER2_SHOWN để không bỏ qua cổng thử lại #2
         session.state = S4_TIER2_SHOWN
         return session
 
 
 __all__ = [
+    "ALL_STATES",
+    "GateDecision",
+    "LAMBDA_BY_STATE",
+    "LAMBDA_BY_TIER",
+    "MAX_CONCEPTUAL_QUESTIONS",
     "S0_UNATTEMPTED",
     "S1_ELIGIBLE_TIER1",
     "S2_TIER1_SHOWN",
@@ -680,16 +815,15 @@ __all__ = [
     "S_SOLVED_INDEPENDENT",
     "S_SOLVED_TIER1",
     "S_SOLVED_TIER2",
-    "ALL_STATES",
-    "TERMINAL_STATES",
-    "MAX_CONCEPTUAL_QUESTIONS",
-    "LAMBDA_BY_TIER",
-    "LAMBDA_BY_STATE",
-    "StateTransitionError",
-    "GateDecision",
     "SocraticStateMachine",
-    "lambda_for_state",
-    "compute_ast_structural_hash",
-    "compute_ast_edit_delta",
+    "StateTransitionError",
+    "TERMINAL_STATES",
+    "_extract_code_text",
+    "_extract_mcq_choice",
+    "_extract_tf_map",
     "canonicalize_short_answer",
+    "compute_ast_edit_delta",
+    "compute_ast_structural_hash",
+    "is_plausible_python_attempt",
+    "lambda_for_state",
 ]

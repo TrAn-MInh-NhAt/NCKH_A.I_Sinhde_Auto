@@ -72,6 +72,14 @@ ATTEMPT_COLUMNS: tuple[str, ...] = (
     "created_at",
 )
 
+# Cột mở rộng cho lưu trữ nội bộ SQLite v2 (tách phiên & chế độ thi Pre/Post-test)
+ATTEMPT_EXTENDED_COLUMNS: tuple[str, ...] = ATTEMPT_COLUMNS + (
+    "session_id",
+    "assessment_mode",
+    "assignment_id",
+    "exam_code",
+)
+
 
 def _as_str_tuple(values: Any) -> tuple[str, ...]:
     if values is None:
@@ -95,7 +103,7 @@ class TestCase:
     var_overrides: dict[str, Any] = field(default_factory=dict)
     match_mode: str = "exact_trimmed"
     float_rel_tol: float = 1e-4
-    float_abs_tol: float = 1e-2
+    float_abs_tol: float = 1e-5
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", str(self.name))
@@ -139,7 +147,7 @@ class TestCase:
             var_overrides=dict(data.get("var_overrides") or {}),
             match_mode=str(data.get("match_mode", "exact_trimmed")),
             float_rel_tol=float(data.get("float_rel_tol", 1e-4)),
-            float_abs_tol=float(data.get("float_abs_tol", 1e-2)),
+            float_abs_tol=float(data.get("float_abs_tol", 1e-5)),
         )
 
 
@@ -157,6 +165,11 @@ class ASTFeatures:
     uses_input: bool = False
     top_level_assigns: tuple[str, ...] = ()
     uses_neg_step_slice: bool = False
+    uses_dynamic_step_slice: bool = False
+    has_global: bool = False
+    has_try_except: bool = False
+    top_level_functions: tuple[str, ...] = ()
+    top_level_function_arg_counts: dict[str, int] = field(default_factory=dict)
     ast_structural_hash: str = ""
     ast_node_count: int = 0
     ast_max_depth: int = 0
@@ -178,6 +191,22 @@ class ASTFeatures:
         object.__setattr__(
             self, "uses_neg_step_slice", bool(self.uses_neg_step_slice)
         )
+        object.__setattr__(
+            self, "uses_dynamic_step_slice", bool(self.uses_dynamic_step_slice)
+        )
+        object.__setattr__(self, "has_global", bool(self.has_global))
+        object.__setattr__(self, "has_try_except", bool(self.has_try_except))
+        object.__setattr__(
+            self, "top_level_functions", _as_str_tuple(self.top_level_functions)
+        )
+        object.__setattr__(
+            self,
+            "top_level_function_arg_counts",
+            {
+                str(k): int(v)
+                for k, v in (self.top_level_function_arg_counts or {}).items()
+            },
+        )
         object.__setattr__(self, "ast_structural_hash", str(self.ast_structural_hash))
         object.__setattr__(self, "ast_node_count", int(self.ast_node_count))
         object.__setattr__(self, "ast_max_depth", int(self.ast_max_depth))
@@ -194,6 +223,11 @@ class ASTFeatures:
             "uses_input": self.uses_input,
             "top_level_assigns": list(self.top_level_assigns),
             "uses_neg_step_slice": self.uses_neg_step_slice,
+            "uses_dynamic_step_slice": self.uses_dynamic_step_slice,
+            "has_global": self.has_global,
+            "has_try_except": self.has_try_except,
+            "top_level_functions": list(self.top_level_functions),
+            "top_level_function_arg_counts": dict(self.top_level_function_arg_counts),
             "ast_structural_hash": self.ast_structural_hash,
             "ast_node_count": self.ast_node_count,
             "ast_max_depth": self.ast_max_depth,
@@ -212,6 +246,13 @@ class ASTFeatures:
             uses_input=bool(data.get("uses_input", False)),
             top_level_assigns=tuple(data.get("top_level_assigns") or ()),
             uses_neg_step_slice=bool(data.get("uses_neg_step_slice", False)),
+            uses_dynamic_step_slice=bool(data.get("uses_dynamic_step_slice", False)),
+            has_global=bool(data.get("has_global", False)),
+            has_try_except=bool(data.get("has_try_except", False)),
+            top_level_functions=tuple(data.get("top_level_functions") or ()),
+            top_level_function_arg_counts=dict(
+                data.get("top_level_function_arg_counts") or {}
+            ),
             ast_structural_hash=str(data.get("ast_structural_hash", "")),
             ast_node_count=int(data.get("ast_node_count", 0)),
             ast_max_depth=int(data.get("ast_max_depth", 0)),
@@ -701,7 +742,7 @@ class HintMessage:
 class HintSessionState:
     """
     Trạng thái phiên tương tác Socratic S0–S6 cho cặp (học sinh, câu hỏi).
-    (Để khả biến để StateMachine và st.session_state cập nhật chuyển trạng thái tự nhiên.)
+    (Để khả biến để StateMachine và SQLite `sessions` cập nhật chuyển trạng thái bền vững.)
     """
 
     session_id: str
@@ -711,9 +752,19 @@ class HintSessionState:
     attempt_count: int = 0
     last_attempt_payload: Any = None
     last_ast_hash: str = ""
+    seen_ast_hashes: list[str] = field(default_factory=list)
+    seen_answer_signatures: list[str] = field(default_factory=list)
+    last_attempt_id: str = ""
     last_diagnosis: Optional[DeterministicErrorDiagnosisPacket] = None
     highest_tier_unlocked: int = 0
+    tier3_revealed: bool = False
+    transfer_required: bool = False
+    transfer_completed: bool = False
+    transfer_variant_uid: str = ""
     conceptual_questions_used: int = 0
+    assessment_mode: str = "PRACTICE"
+    assignment_id: str = ""
+    exam_code: str = ""
     messages: list[HintMessage] = field(default_factory=list)
     started_at: str = ""
     updated_at: str = ""
@@ -724,6 +775,22 @@ class HintSessionState:
             self.started_at = now
         if not self.updated_at:
             self.updated_at = now
+        self.seen_ast_hashes = [str(x) for x in (self.seen_ast_hashes or []) if str(x)]
+        if self.last_ast_hash and self.last_ast_hash not in self.seen_ast_hashes:
+            self.seen_ast_hashes.append(str(self.last_ast_hash))
+        self.seen_answer_signatures = [
+            str(x) for x in (self.seen_answer_signatures or []) if str(x)
+        ]
+        self.last_attempt_id = str(self.last_attempt_id or "")
+        self.tier3_revealed = bool(
+            self.tier3_revealed or self.highest_tier_unlocked >= 3
+        )
+        self.transfer_required = bool(self.transfer_required)
+        self.transfer_completed = bool(self.transfer_completed)
+        self.transfer_variant_uid = str(self.transfer_variant_uid or "")
+        self.assessment_mode = str(self.assessment_mode or "PRACTICE").strip().upper()
+        self.assignment_id = str(self.assignment_id or "")
+        self.exam_code = str(self.exam_code or "")
         self.messages = [
             m if isinstance(m, HintMessage) else HintMessage.from_dict(m)
             for m in (self.messages or [])
@@ -738,11 +805,21 @@ class HintSessionState:
             "attempt_count": self.attempt_count,
             "last_attempt_payload": self.last_attempt_payload,
             "last_ast_hash": self.last_ast_hash,
+            "seen_ast_hashes": list(self.seen_ast_hashes),
+            "seen_answer_signatures": list(self.seen_answer_signatures),
+            "last_attempt_id": self.last_attempt_id,
             "last_diagnosis": self.last_diagnosis.to_dict()
             if self.last_diagnosis is not None
             else None,
             "highest_tier_unlocked": self.highest_tier_unlocked,
+            "tier3_revealed": self.tier3_revealed,
+            "transfer_required": self.transfer_required,
+            "transfer_completed": self.transfer_completed,
+            "transfer_variant_uid": self.transfer_variant_uid,
             "conceptual_questions_used": self.conceptual_questions_used,
+            "assessment_mode": self.assessment_mode,
+            "assignment_id": self.assignment_id,
+            "exam_code": self.exam_code,
             "messages": [m.to_dict() for m in self.messages],
             "started_at": self.started_at,
             "updated_at": self.updated_at,
@@ -759,11 +836,21 @@ class HintSessionState:
             attempt_count=int(data.get("attempt_count", 0)),
             last_attempt_payload=data.get("last_attempt_payload"),
             last_ast_hash=str(data.get("last_ast_hash", "")),
+            seen_ast_hashes=list(data.get("seen_ast_hashes") or []),
+            seen_answer_signatures=list(data.get("seen_answer_signatures") or []),
+            last_attempt_id=str(data.get("last_attempt_id", "")),
             last_diagnosis=DeterministicErrorDiagnosisPacket.from_dict(diag)
             if isinstance(diag, Mapping)
             else diag,
             highest_tier_unlocked=int(data.get("highest_tier_unlocked", 0)),
+            tier3_revealed=bool(data.get("tier3_revealed", False)),
+            transfer_required=bool(data.get("transfer_required", False)),
+            transfer_completed=bool(data.get("transfer_completed", False)),
+            transfer_variant_uid=str(data.get("transfer_variant_uid", "")),
             conceptual_questions_used=int(data.get("conceptual_questions_used", 0)),
+            assessment_mode=str(data.get("assessment_mode", "PRACTICE")),
+            assignment_id=str(data.get("assignment_id", "")),
+            exam_code=str(data.get("exam_code", "")),
             messages=[
                 m if isinstance(m, HintMessage) else HintMessage.from_dict(m)
                 for m in (data.get("messages") or [])
@@ -835,6 +922,8 @@ class MasterySnapshot:
     n_items: int
     band: str
     confidence: str = "ASSESSED"
+    elo_rating: float = 0.0
+    elo_uncertainty: float = 1.0
     updated_at: str = ""
 
     def __post_init__(self) -> None:
@@ -847,6 +936,8 @@ class MasterySnapshot:
         object.__setattr__(self, "n_items", int(self.n_items))
         object.__setattr__(self, "band", str(self.band))
         object.__setattr__(self, "confidence", str(self.confidence or "ASSESSED"))
+        object.__setattr__(self, "elo_rating", float(self.elo_rating))
+        object.__setattr__(self, "elo_uncertainty", float(self.elo_uncertainty))
         object.__setattr__(
             self,
             "updated_at",
@@ -864,6 +955,8 @@ class MasterySnapshot:
             "n_items": self.n_items,
             "band": self.band,
             "confidence": self.confidence,
+            "elo_rating": self.elo_rating,
+            "elo_uncertainty": self.elo_uncertainty,
             "updated_at": self.updated_at,
         }
 
@@ -885,13 +978,15 @@ class MasterySnapshot:
             n_items=n_items,
             band=str(data.get("band", default_conf)),
             confidence=str(data.get("confidence", default_conf)),
+            elo_rating=float(data.get("elo_rating", 0.0)),
+            elo_uncertainty=float(data.get("elo_uncertainty", 1.0)),
             updated_at=str(data.get("updated_at", "")),
         )
 
 
 @dataclass(frozen=True)
 class AttemptRecord:
-    """Bản ghi lượt làm bài khớp đúng 25 cột bảng `attempts` (Mục 5.2-B2)."""
+    """Bản ghi lượt làm bài khớp đúng 25 cột SPSS chuẩn + 4 cột ngữ cảnh phiên/khảo thí."""
 
     attempt_id: str
     student_pseudonym_id: str
@@ -916,8 +1011,12 @@ class AttemptRecord:
     latency_ms: float = 0.0
     vram_lock_wait_ms: float = 0.0
     leak_filter_triggered: int = 0
-    inference_provider: str = "deterministic_offline"
+    inference_provider: str = "grader_only"
     created_at: str = ""
+    session_id: str = ""
+    assessment_mode: str = "PRACTICE"
+    assignment_id: str = ""
+    exam_code: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "attempt_id", str(self.attempt_id))
@@ -956,13 +1055,21 @@ class AttemptRecord:
         object.__setattr__(
             self,
             "inference_provider",
-            str(self.inference_provider or "deterministic_offline"),
+            str(self.inference_provider or "grader_only"),
         )
         object.__setattr__(
             self,
             "created_at",
             str(self.created_at) if self.created_at else utc_now_iso(),
         )
+        object.__setattr__(self, "session_id", str(self.session_id or ""))
+        object.__setattr__(
+            self,
+            "assessment_mode",
+            str(self.assessment_mode or "PRACTICE").strip().upper(),
+        )
+        object.__setattr__(self, "assignment_id", str(self.assignment_id or ""))
+        object.__setattr__(self, "exam_code", str(self.exam_code or ""))
 
     @property
     def chi_bao_NLc(self) -> tuple[str, ...]:
@@ -976,23 +1083,42 @@ class AttemptRecord:
         return ()
 
     def to_row_tuple(self) -> tuple[Any, ...]:
-        """Trả về bộ 25 giá trị đúng thứ tự ATTEMPT_COLUMNS để ghi SQLite/CSV."""
+        """Trả về bộ 25 giá trị đúng thứ tự ATTEMPT_COLUMNS chuẩn SPSS."""
         return tuple(getattr(self, col) for col in ATTEMPT_COLUMNS)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {col: getattr(self, col) for col in ATTEMPT_COLUMNS}
+    def to_extended_row_tuple(self) -> tuple[Any, ...]:
+        """Trả về bộ 29 giá trị đúng thứ tự ATTEMPT_EXTENDED_COLUMNS cho SQLite v2."""
+        return tuple(getattr(self, col) for col in ATTEMPT_EXTENDED_COLUMNS)
+
+    def to_dict(self, include_extended: bool = False) -> dict[str, Any]:
+        cols = ATTEMPT_EXTENDED_COLUMNS if include_extended else ATTEMPT_COLUMNS
+        return {col: getattr(self, col) for col in cols}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "AttemptRecord":
-        return cls(**{col: data.get(col) for col in ATTEMPT_COLUMNS})
+        kwargs: dict[str, Any] = {col: data.get(col) for col in ATTEMPT_COLUMNS}
+        for ext_col, default_val in (
+            ("session_id", ""),
+            ("assessment_mode", "PRACTICE"),
+            ("assignment_id", ""),
+            ("exam_code", ""),
+        ):
+            if ext_col in data and data[ext_col] is not None:
+                kwargs[ext_col] = data[ext_col]
+            else:
+                kwargs[ext_col] = default_val
+        return cls(**kwargs)
 
     @classmethod
     def from_row(cls, row: Sequence[Any]) -> "AttemptRecord":
-        if len(row) != len(ATTEMPT_COLUMNS):
-            raise ValueError(
-                f"Expected {len(ATTEMPT_COLUMNS)} columns for AttemptRecord, got {len(row)}"
-            )
-        return cls(**dict(zip(ATTEMPT_COLUMNS, row)))
+        if len(row) == len(ATTEMPT_COLUMNS):
+            return cls(**dict(zip(ATTEMPT_COLUMNS, row)))
+        if len(row) == len(ATTEMPT_EXTENDED_COLUMNS):
+            return cls(**dict(zip(ATTEMPT_EXTENDED_COLUMNS, row)))
+        raise ValueError(
+            f"Expected {len(ATTEMPT_COLUMNS)} or {len(ATTEMPT_EXTENDED_COLUMNS)} "
+            f"columns for AttemptRecord, got {len(row)}"
+        )
 
 
 @dataclass(frozen=True)
@@ -1004,6 +1130,7 @@ class RecommendationItem:
     target_axis: str = ""
     priority_score: float = 0.0
     reason: str = ""
+    is_isomorphic_variant: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.public_item, PublicItemDTO):
@@ -1014,6 +1141,7 @@ class RecommendationItem:
         object.__setattr__(self, "target_axis", str(self.target_axis or ""))
         object.__setattr__(self, "priority_score", float(self.priority_score))
         object.__setattr__(self, "reason", str(self.reason or ""))
+        object.__setattr__(self, "is_isomorphic_variant", bool(self.is_isomorphic_variant))
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1022,6 +1150,7 @@ class RecommendationItem:
             "target_axis": self.target_axis,
             "priority_score": self.priority_score,
             "reason": self.reason,
+            "is_isomorphic_variant": self.is_isomorphic_variant,
         }
 
     @classmethod
@@ -1032,6 +1161,7 @@ class RecommendationItem:
             target_axis=str(data.get("target_axis", "")),
             priority_score=float(data.get("priority_score", 0.0)),
             reason=str(data.get("reason", "")),
+            is_isomorphic_variant=bool(data.get("is_isomorphic_variant", False)),
         )
 
 
@@ -1096,6 +1226,7 @@ class RecommendationPlan:
 
 __all__ = [
     "ATTEMPT_COLUMNS",
+    "ATTEMPT_EXTENDED_COLUMNS",
     "SECRET_FIELD_NAMES",
     "utc_now_iso",
     "TestCase",

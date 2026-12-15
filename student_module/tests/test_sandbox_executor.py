@@ -223,6 +223,142 @@ class TestSandboxExecutor(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             docker_sb.run_code("print(1)")
 
+    # ------------------------------------------------------------------
+    # Pha 4 (TT-01): Kiểm thử hồi quy chuyên sâu SB-01..SB-05
+    # ------------------------------------------------------------------
+    def test_sanitize_error_message_scrubs_full_spaced_windows_and_posix_paths(self) -> None:
+        samples = [
+            r'File "D:\Nghiên Cứu Khoa Học CNTT-2026\NCKH_A.I_Sinhde_Auto\runner_bootstrap.py", line 9, in <module>',
+            r"Traceback at D:\Nghiên Cứu Khoa Học CNTT-2026\NCKH_A.I_Sinhde_Auto\student_module\sandbox\executor.py:120",
+            r"Error reading 'C:/Users/Admin/My Documents/NCKH 2026/secret_config.json'",
+            r"PermissionError: /home/student_runner/workspace/NCKH 2026/runner_bootstrap.py",
+            f"Temp path leak: {tempfile.gettempdir()}\\py10_sb_12345\\spec.json",
+        ]
+        forbidden_fragments = (
+            "D:\\",
+            "D:/",
+            "C:/Users",
+            "Nghiên Cứu",
+            "Cứu Khoa Học",
+            "CNTT-2026",
+            "NCKH_A.I_Sinhde_Auto",
+            "runner_bootstrap.py",
+            "secret_config.json",
+            "/home/student_runner",
+            tempfile.gettempdir(),
+        )
+        for raw_msg in samples:
+            scrubbed = sanitize_error_message(raw_msg)
+            for frag in forbidden_fragments:
+                if frag:
+                    self.assertNotIn(
+                        frag,
+                        scrubbed,
+                        f"Đoạn đường dẫn '{frag}' vẫn bị rò trong '{scrubbed}' (từ '{raw_msg}')",
+                    )
+
+    def test_runtime_dynamic_pow_bomb_blocked_quickly(self) -> None:
+        t0 = time.monotonic()
+        res = self.sandbox.run_code(
+            "m = 10**4\nk = m * 100\nx = 10 ** k\nprint(x)\n",
+            timeout_sec=2.0,
+        )
+        elapsed = time.monotonic() - t0
+        self.assertNotEqual(res.status, "PASS")
+        self.assertIn(res.status, ("MEMORY_LIMIT_EXCEEDED", "RUNTIME_ERROR", "SECURITY_VIOLATION"))
+        self.assertLess(elapsed, 2.0)
+
+    def test_runtime_dynamic_pow_builtin_bomb_blocked(self) -> None:
+        res = self.sandbox.run_code(
+            "a = 10\nb = 500000\nx = pow(a, b)\nprint(x)\n",
+            timeout_sec=2.0,
+        )
+        self.assertNotEqual(res.status, "PASS")
+        self.assertIn(res.status, ("MEMORY_LIMIT_EXCEEDED", "RUNTIME_ERROR", "SECURITY_VIOLATION"))
+
+    def test_runtime_augassign_mul_sequence_growth_bomb_blocked(self) -> None:
+        t0 = time.monotonic()
+        res = self.sandbox.run_code(
+            "s = [1] * 1000\nfor _ in range(20):\n    s *= 2\nprint(len(s))\n",
+            timeout_sec=2.5,
+        )
+        elapsed = time.monotonic() - t0
+        self.assertNotEqual(res.status, "PASS")
+        self.assertIn(res.status, ("MEMORY_LIMIT_EXCEEDED", "RUNTIME_ERROR"))
+        self.assertLess(elapsed, 2.5)
+
+    def test_runtime_slice_builtin_blocked_in_both_layers(self) -> None:
+        res = self.sandbox.run_code("s = 'python'\nprint(s[slice(None, None, -1)])\n")
+        self.assertEqual(res.status, "SECURITY_VIOLATION")
+
+    def test_runtime_dynamic_negative_step_slice_blocked_when_forbid_neg_step(self) -> None:
+        res = self.sandbox.run_code(
+            "s = 'python'\nk = -1\nprint(s[::k])\n",
+            forbid_neg_step_slice=True,
+        )
+        self.assertNotEqual(res.status, "PASS")
+
+    def test_layer3_bootstrap_blocks_match_case_globals_directly(self) -> None:
+        exploit = (
+            "def f():\n    return 1\n"
+            "match f:\n"
+            "    case object(__globals__=g):\n"
+            "        print('LEAK', len(g))\n"
+        )
+        nonce = secrets.token_hex(16)
+        with tempfile.TemporaryDirectory(prefix="py10_l3_match_") as tmpdir:
+            spec_path = Path(tmpdir) / "spec.json"
+            spec_path.write_text(
+                json.dumps(
+                    {
+                        "code": exploit,
+                        "stdin": "",
+                        "mode": "stdin_stdout",
+                        "allowed_imports": [],
+                        "nonce": nonce,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "-X", "utf8", str(_BOOTSTRAP_PATH), str(spec_path)],
+                cwd=tmpdir,
+                env=_build_minimal_env(tmpdir),
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+            )
+            start = f"<<<PY10_RES_{nonce}>>>"
+            end = f"<<<END_{nonce}>>>"
+            self.assertIn(start, proc.stdout)
+            payload = json.loads(
+                proc.stdout[proc.stdout.index(start) + len(start) : proc.stdout.index(end)]
+            )
+            self.assertEqual(payload["status"], "SECURITY_VIOLATION")
+            self.assertNotIn("LEAK", payload.get("stdout", ""))
+
+    @unittest.skipUnless(os.name == "nt", "Kiểm thử Win32 Job Object chỉ chạy trên Windows")
+    def test_win32_job_object_failure_is_fail_closed_infra_error(self) -> None:
+        from unittest.mock import patch
+
+        before_dirs = _list_sb_tempdirs()
+        with patch("student_module.sandbox.executor._AssignProcessToJobObject", return_value=0):
+            res = self.sandbox.run_code("print('UNCONTAINED_MUST_NOT_RUN')\n")
+        after_dirs = _list_sb_tempdirs()
+        self.assertEqual(res.status, "INFRA_ERROR")
+        self.assertNotIn("UNCONTAINED_MUST_NOT_RUN", res.stdout)
+        self.assertEqual(before_dirs, after_dirs)
+
+    def test_concurrent_sandbox_bounded_semaphore_handles_parallel_burst(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        sb = SubprocessSandbox(max_concurrent=3)
+        codes = [f"x = {i}\nprint(x * x)\n" for i in range(1, 7)]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(sb.run_code, codes))
+        self.assertEqual([r.status for r in results], ["PASS"] * 6)
+        self.assertEqual([r.stdout.strip() for r in results], [str(i * i) for i in range(1, 7)])
+
 
 if __name__ == "__main__":
     unittest.main()

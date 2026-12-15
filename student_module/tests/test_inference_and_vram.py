@@ -475,6 +475,174 @@ class TestOllamaAndDeterministicAdapters(unittest.TestCase):
             self.assertEqual(res2.inference_provider, "deterministic_offline")
             self.assertIn("___", res2.text)
 
+    # ------------------------------------------------------------------
+    # Pha 4 (TT-01): Kiểm thử hồi quy chuyên sâu ARCH-01..02, INF-01..02
+    # ------------------------------------------------------------------
+    def test_redactor_preserves_python_constants_and_sgk_phrases_zero_false_redactions(self) -> None:
+        code = (
+            "MOD = 1000000007\n"
+            "INF = 1000000000\n"
+            "msg = 'Chào mừng các em đến với Tin học lớp 10 Kết nối tri thức'\n"
+            "print(MOD, INF, msg)\n"
+        )
+        cleaned, cnt = scrub_vietnamese_pii(code)
+        self.assertEqual(cnt, 0, f"Bị tẩy nhầm hằng số Python/cụm SGK: {cleaned}")
+        self.assertIn("MOD = 1000000007", cleaned)
+        self.assertIn("Tin học lớp 10 Kết nối tri thức", cleaned)
+
+    def test_redactor_scrubs_pii_inside_strings_and_spaced_phone_numbers(self) -> None:
+        code_with_string_pii = (
+            'thong_tin = "Họ và tên: Trần Bảo Ngọc, Lớp: 10A2, SĐT: 0912 345 678, CCCD: 048209001234"\n'
+            'mon_hoc = "Tin học lớp 10"\n'
+            "MOD = 1000000007\n"
+            "print(MOD)\n"
+        )
+        cleaned, cnt = scrub_vietnamese_pii(code_with_string_pii)
+        self.assertGreaterEqual(cnt, 3)
+        self.assertNotIn("Trần Bảo Ngọc", cleaned)
+        self.assertNotIn("0912 345 678", cleaned)
+        self.assertNotIn("048209001234", cleaned)
+        self.assertIn("MOD = 1000000007", cleaned)
+        self.assertIn("Tin học lớp 10", cleaned)
+
+    def test_dotenv_supports_api_base_url_api_key_and_api_model_aliases(self) -> None:
+        from student_module.config import load_config
+
+        env_file = self.tmp / ".env"
+        env_file.write_text(
+            "\n".join(
+                [
+                    "DEPLOYMENT_ENV=dev",
+                    "STUDENT_INFERENCE_MODE=openai_compatible_redacted",
+                    "ALLOW_EXTERNAL_API_FALLBACK=true",
+                    "API_BASE_URL=https://api.openai-compat.local/v1",
+                    "API_KEY=sk-alias-key-123",
+                    "API_MODEL=qwen2.5-coder-7b",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        cfg = load_config(repo_root=self.tmp, env_path=env_file, environ={})
+        self.assertEqual(cfg.api_base_url, "https://api.openai-compat.local/v1")
+        self.assertEqual(cfg.api_key, "sk-alias-key-123")
+        self.assertEqual(cfg.api_model, "qwen2.5-coder-7b")
+        self.assertTrue(cfg.is_external_api_permitted)
+
+    def test_empty_api_url_writes_zero_fake_redaction_audit_lines(self) -> None:
+        audit_file = self.tmp / "no_fake_audit.jsonl"
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="",
+            api_key="",
+            redaction_audit_path=audit_file,
+        )
+        adapter = PrivacyRedactedAPIAdapter(
+            cfg,
+            fallback_adapter=DeterministicTemplateAdapter(self.sgk_store),
+        )
+        res = adapter.generate_hint(_make_practice_item(), _make_diagnosis(), "x = 1\nprint(x)", tier=1)
+        self.assertTrue(res.fallback_used)
+        self.assertEqual(res.inference_provider, "deterministic_offline")
+        if audit_file.exists():
+            lines = [ln for ln in audit_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(lines, [], "URL rỗng không được phép ghi log audit giả đã gửi dữ liệu đi!")
+
+    def test_vram_coordinator_strict_fifo_order_across_6_competing_threads(self) -> None:
+        coord = VRAMCoordinator(
+            lock_file_path=self.tmp / ".fifo_vram.lock",
+            acquire_timeout_sec=10.0,
+            poll_interval_sec=0.005,
+        )
+        acquired_order: list[str] = []
+        order_lock = threading.Lock()
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        errors: list[Exception] = []
+
+        def holder_first() -> None:
+            try:
+                with coord.acquire():
+                    with order_lock:
+                        acquired_order.append("T0")
+                    first_entered.set()
+                    release_first.wait(timeout=4.0)
+            except Exception as exc:
+                errors.append(exc)
+
+        def waiter(name: str) -> None:
+            try:
+                with coord.acquire():
+                    with order_lock:
+                        acquired_order.append(name)
+                    time.sleep(0.015)
+            except Exception as exc:
+                errors.append(exc)
+
+        t0 = threading.Thread(target=holder_first)
+        t0.start()
+        self.assertTrue(first_entered.wait(timeout=2.0))
+
+        waiters: list[threading.Thread] = []
+        for idx in range(1, 6):
+            th = threading.Thread(target=waiter, args=(f"T{idx}",))
+            th.start()
+            waiters.append(th)
+            # Khoảng trễ nhỏ bảo đảm thứ tự rút vé ticket FIFO xác định T1 -> T2 -> T3 -> T4 -> T5
+            time.sleep(0.03)
+
+        release_first.set()
+        t0.join(timeout=5.0)
+        for th in waiters:
+            th.join(timeout=5.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(acquired_order, ["T0", "T1", "T2", "T3", "T4", "T5"])
+
+    def test_privacy_api_503_transient_error_retries_and_falls_back(self) -> None:
+        audit_file = self.tmp / "retry_audit.jsonl"
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://api.example.com/v1",
+            api_key="sk-retry-test",
+            api_model="llama-3.2-3b",
+            redaction_audit_path=audit_file,
+        )
+        adapter = PrivacyRedactedAPIAdapter(
+            cfg,
+            fallback_adapter=DeterministicTemplateAdapter(self.sgk_store),
+        )
+        err_resp = MagicMock()
+        err_resp.status_code = 503
+        with patch("student_module.inference.adapter.requests.post", return_value=err_resp) as mock_post:
+            res = adapter.generate_hint(_make_practice_item(), _make_diagnosis(), "x = 1", tier=1)
+            self.assertTrue(res.fallback_used)
+            self.assertEqual(res.inference_provider, "deterministic_offline")
+            self.assertGreaterEqual(mock_post.call_count, 2)
+
+    def test_ollama_passes_configured_request_timeout(self) -> None:
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            inference_mode="local_ollama",
+            ollama_request_timeout_sec=19.5,
+        )
+        adapter = OllamaLocalAdapter(
+            cfg,
+            vram_coordinator=VRAMCoordinator(lock_file_path=self.tmp / ".to_vram.lock"),
+            fallback_adapter=DeterministicTemplateAdapter(self.sgk_store),
+        )
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {"message": {"content": "Hãy kiểm tra lại chỉ số vòng lặp nhé!"}}
+        with patch("student_module.inference.adapter.requests.post", return_value=ok_resp) as mock_post:
+            adapter.generate_hint(_make_practice_item(), _make_diagnosis(), "x = 1", tier=1)
+            self.assertEqual(mock_post.call_args.kwargs["timeout"], 19.5)
+
 
 if __name__ == "__main__":
     unittest.main()

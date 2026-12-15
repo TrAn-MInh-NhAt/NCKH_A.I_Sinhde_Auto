@@ -1,15 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Gói Gia sư Socratic 3 Tầng (`S0–S6`), Bộ lọc Cấm rò 3 Lớp và TutorService."""
+"""Gói Gia sư Socratic 3 Tầng (`S0–S6`), Bộ lọc Cấm rò 3 Lớp, TutorService & ExamSessionService."""
 
+from student_module.tutoring.exam_service import (
+    EXAM_GRACE_PERIOD_SEC,
+    ExamSessionService,
+    VALID_EXAM_MODES,
+    derive_student_exam_code,
+)
 from student_module.tutoring.leak_filter import (
-    OUT_OF_SCOPE_TOPICS,
     LeakCheckResult,
+    OUT_OF_SCOPE_TOPICS,
     PromptIsolationError,
     ThreeLayerLeakFilter,
     extract_candidate_code_blocks,
 )
 from student_module.tutoring.state_machine import (
     ALL_STATES,
+    GateDecision,
     LAMBDA_BY_STATE,
     LAMBDA_BY_TIER,
     MAX_CONCEPTUAL_QUESTIONS,
@@ -23,23 +30,28 @@ from student_module.tutoring.state_machine import (
     S_SOLVED_INDEPENDENT,
     S_SOLVED_TIER1,
     S_SOLVED_TIER2,
-    TERMINAL_STATES,
-    GateDecision,
     SocraticStateMachine,
     StateTransitionError,
+    TERMINAL_STATES,
     canonicalize_short_answer,
     compute_ast_edit_delta,
     compute_ast_structural_hash,
+    is_plausible_python_attempt,
     lambda_for_state,
 )
 from student_module.tutoring.tutor_service import TutorService
 
 __all__ = [
+    "ALL_STATES",
+    "EXAM_GRACE_PERIOD_SEC",
+    "ExamSessionService",
+    "GateDecision",
+    "LAMBDA_BY_STATE",
+    "LAMBDA_BY_TIER",
+    "LeakCheckResult",
+    "MAX_CONCEPTUAL_QUESTIONS",
     "OUT_OF_SCOPE_TOPICS",
     "PromptIsolationError",
-    "LeakCheckResult",
-    "ThreeLayerLeakFilter",
-    "extract_candidate_code_blocks",
     "S0_UNATTEMPTED",
     "S1_ELIGIBLE_TIER1",
     "S2_TIER1_SHOWN",
@@ -50,17 +62,17 @@ __all__ = [
     "S_SOLVED_INDEPENDENT",
     "S_SOLVED_TIER1",
     "S_SOLVED_TIER2",
-    "ALL_STATES",
-    "TERMINAL_STATES",
-    "MAX_CONCEPTUAL_QUESTIONS",
-    "LAMBDA_BY_TIER",
-    "LAMBDA_BY_STATE",
-    "StateTransitionError",
-    "GateDecision",
     "SocraticStateMachine",
-    "lambda_for_state",
-    "compute_ast_structural_hash",
-    "compute_ast_edit_delta",
-    "canonicalize_short_answer",
+    "StateTransitionError",
+    "TERMINAL_STATES",
+    "ThreeLayerLeakFilter",
     "TutorService",
+    "VALID_EXAM_MODES",
+    "canonicalize_short_answer",
+    "compute_ast_edit_delta",
+    "compute_ast_structural_hash",
+    "derive_student_exam_code",
+    "extract_candidate_code_blocks",
+    "is_plausible_python_attempt",
+    "lambda_for_state",
 ]

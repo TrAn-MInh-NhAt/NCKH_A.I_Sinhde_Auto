@@ -58,6 +58,59 @@ FORBIDDEN_NAMES: frozenset[str] = frozenset(
         "exit",
         "quit",
         "input_raw",
+        "slice",
+    }
+)
+
+_BUILTIN_CALLABLE_OR_TYPE_TARGETS: frozenset[str] = frozenset(
+    {
+        "abs",
+        "all",
+        "any",
+        "ascii",
+        "bin",
+        "bool",
+        "bytearray",
+        "bytes",
+        "callable",
+        "chr",
+        "complex",
+        "dict",
+        "divmod",
+        "enumerate",
+        "filter",
+        "float",
+        "format",
+        "frozenset",
+        "hash",
+        "hex",
+        "input",
+        "int",
+        "isinstance",
+        "issubclass",
+        "iter",
+        "len",
+        "list",
+        "map",
+        "max",
+        "min",
+        "next",
+        "oct",
+        "ord",
+        "pow",
+        "print",
+        "range",
+        "repr",
+        "reversed",
+        "round",
+        "set",
+        "slice",
+        "sorted",
+        "str",
+        "sum",
+        "tuple",
+        "type",
+        "zip",
     }
 )
 
@@ -69,20 +122,21 @@ _TRIVIAL_DEPTH_TYPES: tuple[type, ...] = (
     ast.boolop,
 )
 
-_ALWAYS_BLOCKED_NODES: tuple[type, ...] = (
-    ast.ClassDef,
-    ast.AsyncFunctionDef,
-    ast.AsyncFor,
-    ast.AsyncWith,
-    ast.Await,
-    ast.With,
-    ast.Yield,
-    ast.YieldFrom,
-    ast.Lambda,
-    ast.Nonlocal,
+_PATTERN_MATCHING_NODE_SPECS: tuple[tuple[str, str], ...] = (
+    ("Match", "Cấu trúc so khớp mẫu (match-case)"),
+    ("match_case", "Nhánh so khớp mẫu (case)"),
+    ("MatchValue", "Mẫu giá trị (match-case)"),
+    ("MatchSingleton", "Mẫu hằng đơn (match-case)"),
+    ("MatchSequence", "Mẫu tuần tự (match-case)"),
+    ("MatchMapping", "Mẫu ánh xạ (match-case)"),
+    ("MatchClass", "Mẫu lớp đối tượng (MatchClass)"),
+    ("MatchStar", "Mẫu sao (match-case)"),
+    ("MatchAs", "Mẫu gán tên (match-case)"),
+    ("MatchOr", "Mẫu hợp (match-case)"),
+    ("TypeAlias", "Khai báo bí danh kiểu (type alias)"),
 )
 
-_BLOCKED_NODE_LABELS: dict[type, str] = {
+_BASE_BLOCKED_NODE_LABELS: dict[type, str] = {
     ast.ClassDef: "Định nghĩa lớp (class)",
     ast.AsyncFunctionDef: "Hàm bất đồng bộ (async def)",
     ast.AsyncFor: "Vòng lặp bất đồng bộ (async for)",
@@ -94,6 +148,13 @@ _BLOCKED_NODE_LABELS: dict[type, str] = {
     ast.Lambda: "Hàm ẩn danh lambda",
     ast.Nonlocal: "Từ khóa nonlocal",
 }
+for _node_name, _node_label in _PATTERN_MATCHING_NODE_SPECS:
+    _cls = getattr(ast, _node_name, None)
+    if isinstance(_cls, type):
+        _BASE_BLOCKED_NODE_LABELS[_cls] = _node_label
+
+_BLOCKED_NODE_LABELS: dict[type, str] = _BASE_BLOCKED_NODE_LABELS
+_ALWAYS_BLOCKED_NODES: tuple[type, ...] = tuple(_BLOCKED_NODE_LABELS.keys())
 
 _LARGE_NUMBER_SENTINEL: int = 10**18
 
@@ -237,12 +298,9 @@ def _is_sequence_expr(node: ast.AST, sequence_vars: set[str]) -> bool:
 def _is_docstring_or_pass(stmt: ast.stmt) -> bool:
     if isinstance(stmt, ast.Pass):
         return True
-    if (
-        isinstance(stmt, ast.Expr)
-        and isinstance(stmt.value, ast.Constant)
-        and isinstance(stmt.value.value, str)
-    ):
-        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+        if isinstance(stmt.value.value, str) or stmt.value.value is Ellipsis:
+            return True
     return False
 
 
@@ -293,14 +351,22 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
         self.has_if: bool = False
         self.has_elif: bool = False
         self.defined_functions: list[str] = []
+        self.top_level_functions: list[str] = []
+        self.top_level_function_arg_counts: dict[str, int] = {}
         self.called_names: list[str] = []
         self.uses_input: bool = False
         self.top_level_assigns: list[str] = []
         self.uses_neg_step_slice: bool = False
+        self.uses_dynamic_step_slice: bool = False
+        self.has_global: bool = False
+        self.has_try_except: bool = False
 
         # Theo dõi nội bộ
         self._allowed_type_name_ids: set[int] = set()
         self._sequence_vars: set[str] = set()
+        self._imported_names: set[str] = set()
+        self._all_function_names: set[str] = set()
+        self._func_nesting_depth: int = 0
         self._block_depth: int = 0
 
     def _add_security(self, node: ast.AST, code_tag: str, message: str) -> None:
@@ -380,6 +446,9 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             mod_name = str(alias.name or "").strip()
+            bound_name = str(alias.asname or mod_name.split(".")[0]).strip()
+            if bound_name:
+                self._imported_names.add(bound_name)
             if mod_name not in self.allowed_imports:
                 allowed_txt = ", ".join(sorted(self.allowed_imports)) or "(không có)"
                 self._add_security(
@@ -410,13 +479,22 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
 
         for alias in node.names:
             sym = str(alias.name or "").strip()
-            if sym.startswith("_"):
+            bound_name = str(alias.asname or sym).strip()
+            if bound_name and bound_name != "*":
+                self._imported_names.add(bound_name)
+            if sym == "*":
+                self._add_security(
+                    node,
+                    "wildcard_import:*",
+                    "Không được phép dùng 'from ... import *'; hãy liệt kê rõ tên hàm cần nhập (ví dụ: from math import sqrt).",
+                )
+            elif sym.startswith("_"):
                 self._add_security(
                     node,
                     f"private_import_symbol:{sym}",
                     f"Không được phép nhập biểu tượng riêng tư '{sym}'.",
                 )
-            elif sym != "*":
+            else:
                 self._check_identifier(node, sym, "biểu tượng import")
             if alias.asname:
                 if alias.asname.startswith("_"):
@@ -428,14 +506,39 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
                 else:
                     self._check_identifier(node, alias.asname, "bí danh import")
 
+    def visit_Match(self, node: ast.AST) -> None:
+        """Tường phòng ngự thứ 2 chặn tuyệt đối cấu trúc match-case Python 3.10+ (SB-01)."""
+        self._add_security(
+            node,
+            "AST_FORBIDDEN_SYNTAX:Match",
+            "Cấu trúc match-case không thuộc phạm vi Chủ đề F (Bài 16–32) và bị chặn trong Sandbox.",
+        )
+
+    def visit_MatchClass(self, node: ast.AST) -> None:
+        """Chặn tuyệt đối MatchClass trích xuất thuộc tính nội bộ qua kwd_attrs (SB-01)."""
+        for attr in getattr(node, "kwd_attrs", ()) or ():
+            attr_str = str(attr or "")
+            if attr_str.startswith("_") or attr_str in FORBIDDEN_NAMES:
+                self._add_security(
+                    node,
+                    f"AST_FORBIDDEN_SYNTAX:MatchClass:{attr_str}",
+                    f"Cấm truy cập thuộc tính '{attr_str}' qua MatchClass.",
+                )
+        self._add_security(
+            node,
+            "AST_FORBIDDEN_SYNTAX:MatchClass",
+            "Mẫu MatchClass không được phép sử dụng trong Sandbox.",
+        )
+
     def visit_Global(self, node: ast.Global) -> None:
         if not self.allow_global:
             self._add_security(
                 node,
                 "blocked_node:Global",
-                "Từ khóa 'global' chỉ được phép sử dụng trong các bài học về phạm vi biến (Bài 28).",
+                "Từ khóa 'global' chỉ được phép sử dụng trong các bài học về phạm vi biến (Bài 28, 31, 32).",
             )
             return
+        self.has_global = True
         for name in node.names:
             self._check_identifier(node, name, "biến global")
 
@@ -444,9 +547,10 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
             self._add_security(
                 node,
                 "blocked_node:Try",
-                "Cấu trúc try/except chỉ được mở ở các bài kiểm thử và xử lý ngoại lệ (Bài 29–30).",
+                "Cấu trúc try/except chỉ được mở ở các bài xử lý ngoại lệ được cho phép.",
             )
             return
+        self.has_try_except = True
         self.generic_visit(node)
 
     def visit_TryStar(self, node: ast.AST) -> None:
@@ -506,8 +610,16 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         self._check_identifier(node, node.name, "tên hàm")
-        if node.name not in self.defined_functions:
-            self.defined_functions.append(node.name)
+        self._all_function_names.add(node.name)
+        is_stub = _is_stub_function(node)
+        if self._func_nesting_depth == 0 and not is_stub:
+            if node.name not in self.top_level_functions:
+                self.top_level_functions.append(node.name)
+            if node.name not in self.defined_functions:
+                self.defined_functions.append(node.name)
+            self.top_level_function_arg_counts[node.name] = len(
+                node.args.posonlyargs
+            ) + len(node.args.args)
 
         all_args: list[ast.arg] = (
             list(node.args.posonlyargs)
@@ -521,7 +633,11 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
         for arg in all_args:
             self._check_identifier(arg, arg.arg, "tham số hàm")
 
-        self.generic_visit(node)
+        self._func_nesting_depth += 1
+        try:
+            self.generic_visit(node)
+        finally:
+            self._func_nesting_depth -= 1
 
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
@@ -574,8 +690,11 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
     def visit_Slice(self, node: ast.Slice) -> None:
         if node.step is not None:
             step_val = _eval_static_number(node.step)
-            if step_val is not None and step_val < 0:
-                self.uses_neg_step_slice = True
+            if step_val is not None:
+                if step_val < 0:
+                    self.uses_neg_step_slice = True
+            else:
+                self.uses_dynamic_step_slice = True
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -590,6 +709,27 @@ class _SecurityAndFeatureVisitor(ast.NodeVisitor):
                     and not node.keywords
                     and not isinstance(node.args[0], ast.Starred)
                 ):
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Name) and (
+                        arg0.id in _BUILTIN_CALLABLE_OR_TYPE_TARGETS
+                        or arg0.id in self._all_function_names
+                        or arg0.id in self._imported_names
+                    ):
+                        self._add_security(
+                            node,
+                            f"unsafe_type_target:{arg0.id}",
+                            f"Không được phép gọi type() lên hàm/mô-đun/kiểu dựng sẵn '{arg0.id}'.",
+                        )
+                    elif (
+                        isinstance(arg0, ast.Attribute)
+                        and isinstance(arg0.value, ast.Name)
+                        and arg0.value.id in self._imported_names
+                    ):
+                        self._add_security(
+                            node,
+                            f"unsafe_type_target:{arg0.value.id}.{arg0.attr}",
+                            "Không được phép gọi type() lên hàm/thuộc tính của mô-đun.",
+                        )
                     self._allowed_type_name_ids.add(id(node.func))
                 else:
                     self._add_security(
@@ -807,6 +947,11 @@ class SecurityASTGate:
             uses_input=visitor.uses_input,
             top_level_assigns=tuple(visitor.top_level_assigns),
             uses_neg_step_slice=visitor.uses_neg_step_slice,
+            uses_dynamic_step_slice=visitor.uses_dynamic_step_slice,
+            has_global=visitor.has_global,
+            has_try_except=visitor.has_try_except,
+            top_level_functions=tuple(visitor.top_level_functions),
+            top_level_function_arg_counts=dict(visitor.top_level_function_arg_counts),
             ast_structural_hash=structural_hash,
             ast_node_count=node_count,
             ast_max_depth=max_depth,
@@ -847,6 +992,22 @@ class SecurityASTGate:
             error_msg="",
             features=features,
             violations=(),
+        )
+
+    def check_source(
+        self,
+        code: str,
+        *,
+        allowed_imports: Sequence[str] = ("math",),
+        allow_global: bool = False,
+        allow_try_except: bool = False,
+    ) -> ASTInspectionResult:
+        """Bí danh tương thích với cầu nối `core/sandbox.py` và `core/validator.py`."""
+        return self.inspect(
+            code,
+            allowed_imports=allowed_imports,
+            allow_global=allow_global,
+            allow_try_except=allow_try_except,
         )
 
 

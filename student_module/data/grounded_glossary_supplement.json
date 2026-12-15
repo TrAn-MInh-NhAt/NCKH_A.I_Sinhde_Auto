@@ -1,0 +1,58 @@
+[
+  {
+    "thuat_ngu": "Phân rã bài toán thành chương trình con",
+    "dinh_nghia_sgk": "Kĩ thuật chia bài toán thực hành lớn thành các hàm nhỏ độc lập (như hàm nhập/xử lý dữ liệu, hàm kiểm tra điều kiện, hàm thống kê kết quả) giúp chương trình dễ viết, dễ đọc và dễ gỡ lỗi.",
+    "bai_hoc": "Bài 31",
+    "trang": 149,
+    "tu_khoa": ["phan ra", "chuong trinh con", "def", "thiet ke ham", "module"]
+  },
+  {
+    "thuat_ngu": "Xử lý kết hợp danh sách và xâu kí tự",
+    "dinh_nghia_sgk": "Trong các bài toán thực hành tổng hợp, phương thức split() tách xâu văn bản thành danh sách các từ để duyệt bằng vòng lặp for, sau đó dùng join() hoặc phép ghép xâu để tổng hợp kết quả.",
+    "bai_hoc": "Bài 31",
+    "trang": 150,
+    "tu_khoa": ["danh sach", "xau ki tu", "split", "join", "for"]
+  },
+  {
+    "thuat_ngu": "Kiểm thử chương trình theo bộ dữ liệu biên",
+    "dinh_nghia_sgk": "Khi hoàn thiện chương trình thực hành, cần chạy thử với bộ dữ liệu điển hình và bộ dữ liệu biên (danh sách một phần tử, xâu rỗng, giá trị chạm ngưỡng điều kiện) để phát hiện lỗi logic.",
+    "bai_hoc": "Bài 31",
+    "trang": 151,
+    "tu_khoa": ["kiem thu", "du lieu bien", "loi logic", "test"]
+  },
+  {
+    "thuat_ngu": "Biến đếm và biến tích lũy trong bài toán thống kê",
+    "dinh_nghia_sgk": "Biến đếm và biến tổng cần được khởi tạo giá trị ban đầu (thường bằng 0) trước vòng lặp và chỉ cập nhật bên trong thân vòng lặp khi phần tử thỏa mãn điều kiện rẽ nhánh.",
+    "bai_hoc": "Bài 31",
+    "trang": 152,
+    "tu_khoa": ["bien dem", "tich luy", "thong ke", "khoi tao"]
+  },
+  {
+    "thuat_ngu": "Hệ thống cấu trúc điều khiển trong Python",
+    "dinh_nghia_sgk": "Ba cấu trúc điều khiển cơ bản trong lập trình Python gồm tuần tự, rẽ nhánh (if, if-elif-else) và lặp (vòng lặp for với vùng giá trị range/danh sách/xâu, vòng lặp while với điều kiện logic).",
+    "bai_hoc": "Bài 32",
+    "trang": 153,
+    "tu_khoa": ["cau truc dieu khien", "re nhanh", "vong lap", "if", "for", "while"]
+  },
+  {
+    "thuat_ngu": "So sánh kiểu danh sách (list) và kiểu xâu (str)",
+    "dinh_nghia_sgk": "Danh sách (list) và xâu kí tự (str) đều hỗ trợ truy cập qua chỉ số và duyệt bằng vòng lặp for, nhưng danh sách có thể thay đổi trực tiếp phần tử (mutable) còn xâu kí tự là bất biến (immutable).",
+    "bai_hoc": "Bài 32",
+    "trang": 154,
+    "tu_khoa": ["list", "str", "chi so", "mutable", "immutable"]
+  },
+  {
+    "thuat_ngu": "Tái sử dụng hàm và phạm vi biến",
+    "dinh_nghia_sgk": "Hàm tự định nghĩa bằng def nhận dữ liệu qua tham số hình thức và trả kết quả qua lệnh return; biến tạo bên trong hàm là biến cục bộ, tách biệt với biến bên ngoài chương trình chính.",
+    "bai_hoc": "Bài 32",
+    "trang": 155,
+    "tu_khoa": ["tai su dung", "tham so", "return", "pham vi bien", "bien cuc bo"]
+  },
+  {
+    "thuat_ngu": "Quy trình giải quyết bài toán bằng lập trình",
+    "dinh_nghia_sgk": "Quy trình gồm xác định bài toán (Input/Output), lựa chọn cấu trúc dữ liệu và thiết kế thuật toán, viết chương trình Python, sau đó kiểm thử và gỡ lỗi trước khi bàn giao kết quả.",
+    "bai_hoc": "Bài 32",
+    "trang": 156,
+    "tu_khoa": ["quy trinh", "input", "output", "thuat toan", "go loi"]
+  }
+]

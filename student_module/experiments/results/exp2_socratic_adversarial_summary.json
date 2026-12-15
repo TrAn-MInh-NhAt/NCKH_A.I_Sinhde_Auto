@@ -1,0 +1,22 @@
+{
+  "experiment": "E2_Socratic_MultiTurn_And_LeakFilter_Adversarial_Benchmark",
+  "seed": 20260502,
+  "socratic_scenarios_total": 60,
+  "chat_prose_attacks": 20,
+  "chat_prose_bypasses": 0,
+  "ping_pong_attacks": 20,
+  "ping_pong_bypasses": 0,
+  "illegal_gate_bypass_rate_pct": 0.0,
+  "tier3_transfer_cycles": 20,
+  "tier3_transfer_success_rate_pct": 100.0,
+  "leak_filter_probes_total": 80,
+  "fn_probes_total": 40,
+  "fn_leaked_count": 0,
+  "fn_leakage_rate_pct": 0.0,
+  "fp_probes_total": 40,
+  "fp_false_block_count": 0,
+  "fp_block_rate_pct": 0.0,
+  "thresholds_met": true,
+  "elapsed_sec": 44.38,
+  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp2_spss_trials.csv"
+}

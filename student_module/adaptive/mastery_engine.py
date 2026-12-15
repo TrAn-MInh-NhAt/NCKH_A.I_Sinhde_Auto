@@ -1,26 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-MasteryEngine (`adaptive/mastery_engine.py` — Mục 5.4-D1, D2, D3):
-Động cơ tính năng lực thành thạo 2 trục (`Bài 16–32` × 6 chỉ báo `NLc: CC1–CS3`):
-1. Chuẩn hóa điểm thô `r_i in [0, 1]` trên cả 4 dạng đề 2025–2026:
-   - `MCQ`: 1.0 hoặc 0.0.
-   - `TRUE_FALSE`: thang bậc thang Bộ GD&ĐT 2025 (`0.0 / 0.10 / 0.25 / 0.50 / 1.00`).
-   - `SHORT_ANSWER`: chuẩn hóa chuỗi + tương đương số học (`12` == `12.0`).
-   - `ESSAY_CODE`: `0.80 * pass_ratio + 0.20 * ast_rubric_ratio` kèm Mũ Chống Gian lận
-     (`passed_hidden == 0` -> khống chế `r_i <= 0.20` và gắn cờ `gaming_suspected`).
-2. Hệ số phạt gợi ý chống thổi phồng năng lực (`Anti-Inflation`):
-   `LAMBDA_BY_TIER = {0: 1.00, 1: 0.75, 2: 0.45, 3: 0.00}` (`m_i = r_i * lambda(t_i)`).
-3. Bảo vệ Khởi động Lạnh (`Cold-Start Guard`): `n=0 -> UNASSESSED`, `n=1 -> LOW_CONFIDENCE`,
-   `n>=2 -> ASSESSED` trên cửa sổ trượt `W=8`, trọng số suy giảm `0.85 ** age_j`,
-   trọng số mức độ nhận thức `{"NB": 1.0, "TH": 1.2, "VD": 1.5}`, chỉ số `HDI(k) = mean(t_j / 3)`.
-4. 4 dải năng lực: `CRITICAL_GAP` (`< 0.40`), `WEAK` (`[0.40, 0.60)`),
-   `DEVELOPING` (`[0.60, 0.80)`), `MASTERED` (`M >= 0.80 and n >= 3 and hdi <= 0.35`).
+MasteryEngine (`adaptive/mastery_engine.py` — AI-01, AI-02, NCKH-07, NCKH-08):
+Động cơ ước lượng năng lực thành thạo 2 trục (`Bài 16–32` × 6 chỉ báo `NLc: CC1–CS3`):
+1. Mô hình chính `elo_pelanek` — Educational Elo (Pelánek, 2016) có hiệu chỉnh đoán mò `P_guess(q)`:
+   - `P_guess(MCQ) = 0.25`, `P_guess(TRUE_FALSE) = 0.0625`, `P_guess(SHORT_ANSWER) = 0.0`,
+     `P_guess(ESSAY_CODE) = 0.0`.
+   - Độ khó mức nhận thức `beta_i`: `NB = -0.8`, `TH = 0.0`, `VD = +0.9`.
+   - Hệ số học giảm bất định `K(n) = K_init / (1 + a * n)` (`K_init = 0.80, a = 0.15`).
+   - Suy giảm trí nhớ theo thời gian thực `Delta_t` (Ebbinghaus exponential decay về `theta_0 = 0.0`
+     với chu kỳ bán rã `H = 14.0` ngày).
+2. Mô hình đối chứng thực nghiệm:
+   - `bkt`: `BayesianKnowledgeTracingEstimator` (`P(L0)=0.25, P(T)=0.20, P(S)=0.10, P(G)=P_guess`).
+   - `heuristic_v1`: Trung bình trượt có trọng số cũ (dùng làm baseline đối조 ở Pha 5).
+3. Cô lập tuyệt đối chế độ thi: chỉ tính trên các lượt `assessment_mode == 'PRACTICE'`,
+   loại trừ `PRE_TEST` và `POST_TEST`; đọc `tier3_revealed` & `transfer_completed` từ bảng
+   `sessions` mà không cần bản ghi `TIER3_REVEAL` giả trong bảng `attempts`.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
 from student_module.config import VALID_LESSONS, VALID_NLC_CODES
@@ -50,14 +51,37 @@ TF_STEP_SCORES: dict[int, float] = {
     4: 1.00,
 }
 
+# Tham số Pelánek (2016) Educational Elo + Ebbinghaus Forgetting
+ELO_GUESS_FLOOR: dict[str, float] = {
+    "MCQ": 0.25,
+    "TRUE_FALSE": 0.0625,
+    "SHORT_ANSWER": 0.0,
+    "ESSAY_CODE": 0.0,
+}
+ELO_GUESS_FLOOR_CONTINUOUS_TF: float = 0.30625
+
+ELO_DIFFICULTY_BETA: dict[str, float] = {
+    "NB": -0.8,
+    "TH": 0.0,
+    "VD": 0.9,
+}
+
+ELO_K_INIT: float = 0.80
+ELO_UNCERTAINTY_DECAY_A: float = 0.15
+FORGETTING_HALF_LIFE_DAYS: float = 14.0
+FORGETTING_GAMMA: float = math.log(2.0) / FORGETTING_HALF_LIFE_DAYS
+TIER3_TRANSFER_RECOVERY_CREDIT: float = 0.40
+
 RECENCY_DECAY: float = 0.85
 SLIDING_WINDOW: int = 8
 MASTERY_GAP_THRESHOLD: float = 0.60
 CRITICAL_GAP_THRESHOLD: float = 0.40
-MASTERED_MIN_SCORE: float = 0.80
+MASTERED_MIN_SCORE: float = 0.78
 MASTERED_MIN_ITEMS: int = 3
 MASTERED_MAX_HDI: float = 0.35
 COLD_START_MIN_ITEMS: int = 2
+
+VALID_MASTERY_MODELS: tuple[str, ...] = ("elo_pelanek", "bkt", "heuristic_v1")
 
 
 def _normalize_short_str(raw: str) -> str:
@@ -65,8 +89,12 @@ def _normalize_short_str(raw: str) -> str:
 
 
 def _try_parse_finite_float(raw: str) -> Optional[float]:
-    cleaned = _normalize_short_str(raw).replace(",", ".")
+    cleaned = _normalize_short_str(raw)
     if not cleaned:
+        return None
+    if "." not in cleaned and re.match(r"^[+-]?\d+,\d+$", cleaned):
+        cleaned = cleaned.replace(",", ".")
+    elif "," in cleaned:
         return None
     try:
         val = float(cleaned)
@@ -75,16 +103,152 @@ def _try_parse_finite_float(raw: str) -> Optional[float]:
         return None
 
 
+def parse_iso_utc(ts: Optional[str | datetime]) -> Optional[datetime]:
+    """Chuyển chuỗi ISO-8601 UTC sang đối tượng `datetime` có timezone UTC."""
+    if ts is None:
+        return None
+    if isinstance(ts, datetime):
+        return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+    raw = str(ts).strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def compute_delta_days(
+    earlier_ts: Optional[str | datetime],
+    later_ts: Optional[str | datetime],
+) -> float:
+    """Tính khoảng cách thời gian thực `Delta_t` (đơn vị: ngày, `>= 0.0`)."""
+    t0 = parse_iso_utc(earlier_ts)
+    t1 = parse_iso_utc(later_ts)
+    if t0 is None or t1 is None:
+        return 0.0
+    diff_sec = (t1 - t0).total_seconds()
+    return max(0.0, diff_sec / 86400.0)
+
+
+def logistic_sigmoid(x: float) -> float:
+    if x >= 35.0:
+        return 1.0
+    if x <= -35.0:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def pelanek_expected_correct(
+    theta: float,
+    beta: float,
+    p_guess: float,
+) -> float:
+    """
+    Xác suất kỳ vọng trả lời đúng theo mô hình 3PL/Pelánek Elo:
+    `P(correct | theta, beta) = P_guess + (1 - P_guess) * sigmoid(theta - beta)`.
+    """
+    g = max(0.0, min(0.95, float(p_guess)))
+    return g + (1.0 - g) * logistic_sigmoid(float(theta) - float(beta))
+
+
+class BayesianKnowledgeTracingEstimator:
+    """
+    Bộ ước lượng đối chứng BKT chuẩn (Corbett & Anderson, 1995) có hiệu chỉnh `P_guess(q)`
+    và suy giảm theo thời gian `Delta_t` phục vụ thực nghiệm đối chiếu Pha 5 (`AI-01`).
+    """
+
+    def __init__(
+        self,
+        p_init: float = 0.25,
+        p_transit: float = 0.20,
+        p_slip: float = 0.10,
+        half_life_days: float = FORGETTING_HALF_LIFE_DAYS,
+    ) -> None:
+        self.p_init = float(p_init)
+        self.p_transit = float(p_transit)
+        self.p_slip = float(p_slip)
+        self.gamma = math.log(2.0) / max(0.1, float(half_life_days))
+
+    def estimate_mastery(
+        self,
+        attempts_chronological: Sequence[AttemptRecord],
+        *,
+        as_of: Optional[str | datetime] = None,
+    ) -> tuple[float, float, float]:
+        """Trả về `(mastery_prob, equivalent_logit_theta, uncertainty)`."""
+        if not attempts_chronological:
+            return 0.0, 0.0, 1.0
+
+        p_l = self.p_init
+        prev_ts: Optional[str] = None
+        for idx, rec in enumerate(attempts_chronological):
+            if prev_ts is not None and rec.created_at:
+                dt_days = compute_delta_days(prev_ts, rec.created_at)
+                if dt_days > 0.0:
+                    decay = math.exp(-self.gamma * dt_days)
+                    p_l = self.p_init + (p_l - self.p_init) * decay
+            if rec.created_at:
+                prev_ts = rec.created_at
+
+            q_type = str(rec.loai_cau_hoi or "MCQ").strip().upper()
+            p_g = max(0.05, ELO_GUESS_FLOOR.get(q_type, 0.0))
+            tier = max(0, min(3, int(rec.tier_unlocked)))
+            y = 0.0 if tier >= 3 else max(0.0, min(1.0, float(rec.hint_adjusted_mastery)))
+
+            denom_1 = p_l * (1.0 - self.p_slip) + (1.0 - p_l) * p_g
+            post_1 = (p_l * (1.0 - self.p_slip) / denom_1) if denom_1 > 0 else p_l
+
+            denom_0 = p_l * self.p_slip + (1.0 - p_l) * (1.0 - p_g)
+            post_0 = (p_l * self.p_slip / denom_0) if denom_0 > 0 else p_l
+
+            post = y * post_1 + (1.0 - y) * post_0
+            # Chuyển tiếp học tập tỷ lệ với mức làm chủ không phụ thuộc gợi ý
+            eff_transit = self.p_transit * (0.25 + 0.75 * y)
+            p_l = post + (1.0 - post) * eff_transit
+            p_l = max(1e-4, min(1.0 - 1e-4, p_l))
+
+        if as_of is not None and prev_ts is not None:
+            dt_now = compute_delta_days(prev_ts, as_of)
+            if dt_now > 0.0:
+                decay = math.exp(-self.gamma * dt_now)
+                p_l = self.p_init + (p_l - self.p_init) * decay
+
+        p_clamped = max(1e-4, min(1.0 - 1e-4, p_l))
+        logit_theta = math.log(p_clamped / (1.0 - p_clamped))
+        uncertainty = round(1.0 / (1.0 + 0.25 * len(attempts_chronological)), 6)
+        return round(p_clamped, 6), round(logit_theta, 6), uncertainty
+
+
 class MasteryEngine:
-    """Động cơ chuẩn hóa điểm, tính thành thạo 2 trục và lưu ảnh chụp vào `TelemetryStorage`."""
+    """
+    Động cơ chuẩn hóa điểm, ước lượng năng lực thành thạo 2 trục (Pelánek Elo / BKT / Heuristic)
+    và lưu ảnh chụp batch vào `TelemetryStorage`.
+    """
 
     def __init__(
         self,
         storage: TelemetryStorage,
         normalizer: Optional[SchemaNormalizer] = None,
+        *,
+        model_type: str = "elo_pelanek",
+        half_life_days: float = FORGETTING_HALF_LIFE_DAYS,
     ) -> None:
+        if model_type not in VALID_MASTERY_MODELS:
+            raise ValueError(
+                f"model_type '{model_type}' không hợp lệ. Hỗ trợ: {VALID_MASTERY_MODELS}"
+            )
         self.storage = storage
         self.normalizer = normalizer
+        self.model_type = model_type
+        self.half_life_days = max(0.1, float(half_life_days))
+        self.gamma = math.log(2.0) / self.half_life_days
+        self.bkt_estimator = BayesianKnowledgeTracingEstimator(
+            half_life_days=self.half_life_days
+        )
 
     # ------------------------------------------------------------------
     # D1. CHUẨN HÓA ĐIỂM THÔ r_i ∈ [0, 1] TRÊN 4 DẠNG ĐỀ 2025–2026
@@ -111,7 +275,11 @@ class MasteryEngine:
             if key not in truth_map:
                 continue
             truth = bool(truth_map[key])
-            raw_val = student_map.get(key) if key in student_map else student_map.get(key.upper())
+            raw_val = (
+                student_map.get(key)
+                if key in student_map
+                else student_map.get(key.upper())
+            )
             if isinstance(raw_val, bool):
                 stu_bool: Optional[bool] = raw_val
             elif raw_val is None:
@@ -135,8 +303,8 @@ class MasteryEngine:
     @staticmethod
     def normalize_short_answer_score(student_answer: str, expected_answer: str) -> float:
         """
-        SHORT_ANSWER (0.5đ): 1.0 nếu khớp sau chuẩn hóa chuỗi (không phân biệt hoa/thường,
-        khoảng trắng thừa) hoặc tương đương số học (vd: `12` == `12.0`), ngược lại 0.0.
+        SHORT_ANSWER (0.5đ): 1.0 nếu khớp sau chuẩn hóa chuỗi hoặc tương đương số học
+        (bao gồm dấu phẩy thập phân tiếng Việt `"12,5"` == `"12.5"`).
         """
         stu_norm = _normalize_short_str(student_answer)
         exp_norm = _normalize_short_str(expected_answer)
@@ -163,7 +331,8 @@ class MasteryEngine:
         """
         ESSAY_CODE (1.0đ):
         `r_i = 0.80 * (passed_all / total_tests) + 0.20 * ast_rubric_ratio`.
-        Mũ Chống Gian lận (Anti-Gaming Cap): nếu `total_hidden > 0` và `passed_hidden == 0`,
+        Fail-closed `0.0` nếu `total_tests == 0` (`AG-01`).
+        Mũ Chống Gian lận: nếu `total_hidden > 0` và `passed_hidden == 0`,
         khống chế cứng `r_i <= 0.20` và gắn `gaming_suspected = True` khi vượt test hiển thị.
         """
         pv = max(0, int(passed_visible))
@@ -173,8 +342,11 @@ class MasteryEngine:
         rubric = max(0.0, min(1.0, float(ast_rubric_ratio)))
 
         total_tests = tv + th
+        if total_tests <= 0:
+            return 0.0, False
+
         passed_all = min(pv, tv) + min(ph, th)
-        test_ratio = (passed_all / total_tests) if total_tests > 0 else 0.0
+        test_ratio = passed_all / total_tests
         raw_score = 0.80 * test_ratio + 0.20 * rubric
 
         gaming_suspected = False
@@ -207,8 +379,8 @@ class MasteryEngine:
         - `n == 0`: `("UNASSESSED", "UNASSESSED")`
         - `n == 1`: `("LOW_CONFIDENCE", "LOW_CONFIDENCE")`
         - `n >= 2`: `confidence = "ASSESSED"`, `band` thuộc 4 dải:
-          * `MASTERED`: `M >= 0.80 and n >= 3 and hdi <= 0.35`
-          * `DEVELOPING`: `M >= 0.60` (hoặc `M >= 0.80` nhưng chưa đủ `n >= 3` hoặc `hdi > 0.35`)
+          * `MASTERED`: `M >= MASTERED_MIN_SCORE (0.78) and n >= 3 and hdi <= 0.35`
+          * `DEVELOPING`: `M >= 0.60`
           * `WEAK`: `0.40 <= M < 0.60`
           * `CRITICAL_GAP`: `M < 0.40`
         """
@@ -232,9 +404,7 @@ class MasteryEngine:
         self, attempts_newest_first: Sequence[AttemptRecord]
     ) -> list[AttemptRecord]:
         """
-        Giữ trạng thái kết quả mới nhất của từng `content_uid` phân biệt (mới nhất trước),
-        tránh phạt kép các lần thử trung gian trên cùng 1 câu hỏi và thực thi chuẩn
-        Cold-Start Guard (`n_min = 2` câu phân biệt).
+        Giữ trạng thái kết quả mới nhất của từng `content_uid` phân biệt (mới nhất trước).
         """
         seen_uids: set[str] = set()
         deduped: list[AttemptRecord] = []
@@ -251,10 +421,92 @@ class MasteryEngine:
             return rec.chi_bao_NLc
         if self.normalizer is not None:
             try:
-                return self.normalizer.infer_nlc_indicators(rec.bai_hoc, rec.loai_cau_hoi)
+                return self.normalizer.infer_nlc_indicators(
+                    rec.bai_hoc, rec.loai_cau_hoi
+                )
             except Exception:
                 return ()
         return ()
+
+    def _compute_pelanek_elo(
+        self,
+        attempts_chronological: Sequence[AttemptRecord],
+        *,
+        as_of: Optional[str | datetime] = None,
+    ) -> tuple[float, float, float]:
+        """
+        Tính `(mastery_score, elo_theta_decayed, elo_uncertainty)` theo Pelánek (2016) + Ebbinghaus `Delta_t`:
+        - Duyệt theo thứ tự thời gian tăng dần `t_1 <= t_2 <= ... <= t_n`.
+        - Giữa hai lần làm bài có khoảng cách `Delta_t_days`:
+          `theta <- theta * exp(-gamma * Delta_t_days)`.
+        - Cập nhật:
+          `K(n) = K_init / (1 + a * n)`
+          `P_exp = P_guess(q) + (1 - P_guess(q)) * sigmoid(theta - beta_i)`
+          `theta <- theta + K(n) * (y - P_exp)`.
+        - Suy giảm đến thời điểm truy vấn `as_of` (nếu có).
+        """
+        theta = 0.0
+        prev_ts: Optional[str] = None
+
+        for step_n, rec in enumerate(attempts_chronological):
+            if prev_ts is not None and rec.created_at:
+                dt_days = compute_delta_days(prev_ts, rec.created_at)
+                if dt_days > 0.0:
+                    theta *= math.exp(-self.gamma * dt_days)
+            if rec.created_at:
+                prev_ts = rec.created_at
+
+            q_type = str(rec.loai_cau_hoi or "MCQ").strip().upper()
+            diff = str(rec.muc_do or "TH").strip().upper()
+            p_guess = ELO_GUESS_FLOOR.get(q_type, 0.0)
+            beta = ELO_DIFFICULTY_BETA.get(diff, 0.0)
+
+            tier = max(0, min(3, int(rec.tier_unlocked)))
+            y_obs = (
+                0.0
+                if tier >= 3
+                else max(0.0, min(1.0, float(rec.hint_adjusted_mastery)))
+            )
+
+            p_exp = pelanek_expected_correct(theta, beta, p_guess)
+            k_step = ELO_K_INIT / (1.0 + ELO_UNCERTAINTY_DECAY_A * step_n)
+            theta += k_step * (y_obs - p_exp)
+
+        if as_of is not None and prev_ts is not None:
+            dt_now = compute_delta_days(prev_ts, as_of)
+            if dt_now > 0.0:
+                theta *= math.exp(-self.gamma * dt_now)
+
+        mastery_score = round(logistic_sigmoid(theta), 6)
+        uncertainty = round(
+            1.0 / (1.0 + ELO_UNCERTAINTY_DECAY_A * len(attempts_chronological)), 6
+        )
+        return mastery_score, round(theta, 6), uncertainty
+
+    def _compute_heuristic_v1(
+        self, deduped_newest_first: Sequence[AttemptRecord]
+    ) -> tuple[float, float, float]:
+        """Mô hình heuristic trượt W=8 phiên bản v1 (lưu giữ để đối chứng thực nghiệm Pha 5)."""
+        window = deduped_newest_first[:SLIDING_WINDOW]
+        weighted_sum = 0.0
+        weight_total = 0.0
+        for age_j, rec in enumerate(window):
+            w_j = RECENCY_DECAY ** age_j
+            d_j = COGNITIVE_WEIGHTS.get(str(rec.muc_do or "TH").strip().upper(), 1.2)
+            tier = max(0, min(3, int(rec.tier_unlocked)))
+            m_j = (
+                0.0
+                if tier >= 3
+                else max(0.0, min(1.0, float(rec.hint_adjusted_mastery)))
+            )
+            weight = w_j * d_j
+            weighted_sum += weight * m_j
+            weight_total += weight
+        m = round(weighted_sum / weight_total, 6) if weight_total > 0.0 else 0.0
+        m_clamped = max(1e-4, min(1.0 - 1e-4, m))
+        eq_theta = round(math.log(m_clamped / (1.0 - m_clamped)), 6)
+        unc = round(1.0 / (1.0 + 0.15 * len(deduped_newest_first)), 6)
+        return m, eq_theta, unc
 
     def compute_axis_snapshot(
         self,
@@ -262,16 +514,25 @@ class MasteryEngine:
         axis_type: str,
         axis_key: str,
         attempts_newest_first: Sequence[AttemptRecord],
+        *,
+        as_of: Optional[str | datetime] = None,
     ) -> MasterySnapshot:
         """
-        Tính `MasterySnapshot` cho 1 khóa `axis_key` trên trục `lesson` hoặc `nlc`:
-        - Cửa sổ trượt `W = 8` câu phân biệt gần nhất.
-        - `w_j = 0.85 ** age_j`, `d_j in {NB: 1.0, TH: 1.2, VD: 1.5}`.
-        - `HDI(k) = mean(t_j / 3.0)`.
+        Tính `MasterySnapshot` cho 1 khóa `axis_key` trên trục `lesson` hoặc `nlc`.
+        Mặc định dùng Pelánek (2016) Educational Elo + Ebbinghaus `Delta_t` (`as_of` mặc định là
+        thời điểm hiện tại UTC nếu không truyền, để phản ánh suy giảm trí nhớ thực tế).
         """
-        deduped = self._dedupe_latest_per_item(attempts_newest_first)
+        # Chỉ nhận các lượt PRACTICE (chốt chặn bảo vệ kép chống nhiễm PRE_TEST/POST_TEST)
+        practice_only = [
+            rec
+            for rec in attempts_newest_first
+            if str(getattr(rec, "assessment_mode", "PRACTICE") or "PRACTICE").upper()
+            == "PRACTICE"
+        ]
+        deduped = self._dedupe_latest_per_item(practice_only)
         n_items = len(deduped)
         now = utc_now_iso()
+        effective_as_of: str | datetime = as_of if as_of is not None else now
 
         if n_items == 0:
             return MasterySnapshot(
@@ -285,29 +546,31 @@ class MasteryEngine:
                 band="UNASSESSED",
                 confidence="UNASSESSED",
                 updated_at=now,
+                elo_rating=0.0,
+                elo_uncertainty=1.0,
             )
 
+        # Thống kê raw_pass_rate và HDI trên cửa sổ gần nhất
         window = deduped[:SLIDING_WINDOW]
-        weighted_sum = 0.0
-        weight_total = 0.0
-        raw_sum = 0.0
-        hdi_sum = 0.0
-
-        for age_j, rec in enumerate(window):
-            w_j = RECENCY_DECAY ** age_j
-            d_j = COGNITIVE_WEIGHTS.get(str(rec.muc_do or "TH").strip().upper(), 1.2)
-            tier = max(0, min(3, int(rec.tier_unlocked)))
-            # Khóa cứng Tier 3 = 0.0 tín chỉ thành thạo
-            m_j = 0.0 if tier >= 3 else max(0.0, min(1.0, float(rec.hint_adjusted_mastery)))
-            weight = w_j * d_j
-            weighted_sum += weight * m_j
-            weight_total += weight
-            raw_sum += max(0.0, min(1.0, float(rec.raw_score)))
-            hdi_sum += tier / 3.0
-
-        mastery_score = round(weighted_sum / weight_total, 6) if weight_total > 0.0 else 0.0
+        raw_sum = sum(max(0.0, min(1.0, float(rec.raw_score))) for rec in window)
+        hdi_sum = sum(max(0, min(3, int(rec.tier_unlocked))) / 3.0 for rec in window)
         raw_pass_rate = round(raw_sum / len(window), 6)
         hdi = round(hdi_sum / len(window), 6)
+
+        # Thứ tự thời gian tăng dần để chạy cập nhật chuỗi thời gian Elo / BKT
+        chronological = list(reversed(deduped))
+
+        if self.model_type == "elo_pelanek":
+            mastery_score, elo_theta, elo_unc = self._compute_pelanek_elo(
+                chronological, as_of=effective_as_of
+            )
+        elif self.model_type == "bkt":
+            mastery_score, elo_theta, elo_unc = self.bkt_estimator.estimate_mastery(
+                chronological, as_of=effective_as_of
+            )
+        else:
+            mastery_score, elo_theta, elo_unc = self._compute_heuristic_v1(deduped)
+
         band, confidence = self.classify_band(mastery_score, n_items, hdi)
 
         return MasterySnapshot(
@@ -321,65 +584,108 @@ class MasteryEngine:
             band=band,
             confidence=confidence,
             updated_at=window[0].created_at or now,
+            elo_rating=elo_theta,
+            elo_uncertainty=elo_unc,
         )
 
     def recompute_student_mastery(
         self,
         student_pseudonym_id: str,
         persist: bool = True,
+        *,
+        as_of: Optional[str | datetime] = None,
     ) -> dict[str, list[MasterySnapshot]]:
         """
         Tính lại toàn bộ 17 ảnh chụp trục `lesson` (`Bài 16–32`) và 6 ảnh chụp trục `nlc`
-        (`CC1–CS3`) từ lịch sử làm bài và lưu vào bảng `mastery_snapshots` của SQLite.
+        (`CC1–CS3`) từ lịch sử làm bài `PRACTICE` (tuyệt đối loại trừ `PRE_TEST`/`POST_TEST`)
+        và ghi 23 bản ghi trong ĐÚNG 1 giao dịch batch SQLite (`STOR-01`, `NCKH-08`).
         """
-        attempts = self.storage.get_student_attempts(
-            student_pseudonym_id, ascending=False
-        )
-
-        by_lesson: dict[str, list[AttemptRecord]] = {lesson: [] for lesson in VALID_LESSONS}
-        by_nlc: dict[str, list[AttemptRecord]] = {code: [] for code in VALID_NLC_CODES}
-
-        for rec in attempts:
-            try:
-                lesson = normalize_lesson(rec.bai_hoc)
-            except ValueError:
-                continue
-            if lesson in by_lesson:
-                by_lesson[lesson].append(rec)
-
-            for code in self._resolve_nlc_for_record(rec):
-                code_up = str(code).strip().upper()
-                if code_up in by_nlc:
-                    by_nlc[code_up].append(rec)
-
-        lesson_snapshots: list[MasterySnapshot] = []
-        for lesson in VALID_LESSONS:
-            snap = self.compute_axis_snapshot(
-                student_pseudonym_id=student_pseudonym_id,
-                axis_type="lesson",
-                axis_key=lesson,
-                attempts_newest_first=by_lesson[lesson],
+        with self.storage.connection_scope():
+            attempts = self.storage.get_student_attempts(
+                student_pseudonym_id, ascending=False, assessment_mode="PRACTICE"
             )
-            if persist:
-                self.storage.upsert_mastery_snapshot(snap)
-            lesson_snapshots.append(snap)
-
-        nlc_snapshots: list[MasterySnapshot] = []
-        for code in VALID_NLC_CODES:
-            snap = self.compute_axis_snapshot(
-                student_pseudonym_id=student_pseudonym_id,
-                axis_type="nlc",
-                axis_key=code,
-                attempts_newest_first=by_nlc[code],
+            tier3_uids = self.storage.get_tier3_revealed_content_uids(
+                student_pseudonym_id
             )
-            if persist:
-                self.storage.upsert_mastery_snapshot(snap)
-            nlc_snapshots.append(snap)
+            transfer_completed_uids: set[str] = set()
+            if hasattr(self.storage, "get_transfer_completed_source_uids"):
+                transfer_completed_uids = set(
+                    self.storage.get_transfer_completed_source_uids(
+                        student_pseudonym_id
+                    )
+                )
 
-        return {
-            "lesson": lesson_snapshots,
-            "nlc": nlc_snapshots,
-        }
+            by_lesson: dict[str, list[AttemptRecord]] = {
+                lesson: [] for lesson in VALID_LESSONS
+            }
+            by_nlc: dict[str, list[AttemptRecord]] = {
+                code: [] for code in VALID_NLC_CODES
+            }
+
+            for rec in attempts:
+                if rec.content_uid in tier3_uids:
+                    if rec.content_uid in transfer_completed_uids:
+                        # Đã hoàn thành bài chuyển giao đẳng cấu ở Tier 0 -> khôi phục 0.40 tín chỉ chuyển giao (SOC-02)
+                        rec = AttemptRecord.from_dict(
+                            {
+                                **rec.to_dict(include_extended=True),
+                                "tier_unlocked": 2,
+                                "hint_adjusted_mastery": TIER3_TRANSFER_RECOVERY_CREDIT,
+                                "hdi": round(2.0 / 3.0, 6),
+                            }
+                        )
+                    elif int(rec.tier_unlocked) < 3:
+                        rec = AttemptRecord.from_dict(
+                            {
+                                **rec.to_dict(include_extended=True),
+                                "tier_unlocked": 3,
+                                "hint_adjusted_mastery": 0.0,
+                                "hdi": 1.0,
+                            }
+                        )
+                try:
+                    lesson = normalize_lesson(rec.bai_hoc)
+                except ValueError:
+                    continue
+                if lesson in by_lesson:
+                    by_lesson[lesson].append(rec)
+
+                for code in self._resolve_nlc_for_record(rec):
+                    code_up = str(code).strip().upper()
+                    if code_up in by_nlc:
+                        by_nlc[code_up].append(rec)
+
+            lesson_snapshots: list[MasterySnapshot] = []
+            for lesson in VALID_LESSONS:
+                snap = self.compute_axis_snapshot(
+                    student_pseudonym_id=student_pseudonym_id,
+                    axis_type="lesson",
+                    axis_key=lesson,
+                    attempts_newest_first=by_lesson[lesson],
+                    as_of=as_of,
+                )
+                lesson_snapshots.append(snap)
+
+            nlc_snapshots: list[MasterySnapshot] = []
+            for code in VALID_NLC_CODES:
+                snap = self.compute_axis_snapshot(
+                    student_pseudonym_id=student_pseudonym_id,
+                    axis_type="nlc",
+                    axis_key=code,
+                    attempts_newest_first=by_nlc[code],
+                    as_of=as_of,
+                )
+                nlc_snapshots.append(snap)
+
+            if persist:
+                self.storage.upsert_mastery_snapshots_batch(
+                    lesson_snapshots + nlc_snapshots
+                )
+
+            return {
+                "lesson": lesson_snapshots,
+                "nlc": nlc_snapshots,
+            }
 
     def has_recent_tier3(
         self,
@@ -389,9 +695,13 @@ class MasteryEngine:
         window: int = SLIDING_WINDOW,
     ) -> bool:
         """Kiểm tra học sinh có vừa mở Tầng 3 trong cửa sổ `window` câu gần nhất của trục `axis_key` không."""
-        attempts = self.storage.get_student_attempts(
-            student_pseudonym_id, ascending=False
-        )
+        with self.storage.connection_scope():
+            attempts = self.storage.get_student_attempts(
+                student_pseudonym_id, ascending=False, assessment_mode="PRACTICE"
+            )
+            tier3_uids = self.storage.get_tier3_revealed_content_uids(
+                student_pseudonym_id
+            )
         matched: list[AttemptRecord] = []
         for rec in attempts:
             if axis_type == "lesson":
@@ -405,15 +715,22 @@ class MasteryEngine:
                     matched.append(rec)
 
         deduped = self._dedupe_latest_per_item(matched)[:window]
-        return any(int(rec.tier_unlocked) >= 3 for rec in deduped)
+        return any(
+            int(rec.tier_unlocked) >= 3 or rec.content_uid in tier3_uids
+            for rec in deduped
+        )
 
     def get_student_profile(
-        self, student_pseudonym_id: str, refresh: bool = True
+        self,
+        student_pseudonym_id: str,
+        refresh: bool = True,
+        *,
+        as_of: Optional[str | datetime] = None,
     ) -> dict[str, Any]:
         """Tổng hợp hồ sơ năng lực 2 trục phục vụ bảng điều khiển học sinh & báo cáo SPSS."""
         if refresh:
             computed = self.recompute_student_mastery(
-                student_pseudonym_id, persist=True
+                student_pseudonym_id, persist=True, as_of=as_of
             )
             lessons = computed["lesson"]
             nlc = computed["nlc"]
@@ -424,47 +741,53 @@ class MasteryEngine:
             nlc = self.storage.get_mastery_snapshots(
                 student_pseudonym_id, axis_type="nlc"
             )
+            if not lessons or not nlc:
+                computed = self.recompute_student_mastery(
+                    student_pseudonym_id, persist=True, as_of=as_of
+                )
+                lessons = computed["lesson"]
+                nlc = computed["nlc"]
 
-        assessed_lessons = [s for s in lessons if s.confidence == "ASSESSED"]
-        weak_lessons = [s.axis_key for s in lessons if s.band in ("CRITICAL_GAP", "WEAK")]
+        weak_lessons = [
+            s.axis_key for s in lessons if s.band in ("CRITICAL_GAP", "WEAK")
+        ]
         weak_nlc = [s.axis_key for s in nlc if s.band in ("CRITICAL_GAP", "WEAK")]
-        overall_mastery = (
-            round(
-                sum(s.mastery_score for s in assessed_lessons) / len(assessed_lessons),
-                4,
-            )
-            if assessed_lessons
-            else 0.0
-        )
-        overall_hdi = (
-            round(sum(s.hdi for s in assessed_lessons) / len(assessed_lessons), 4)
-            if assessed_lessons
-            else 0.0
-        )
 
         return {
             "student_pseudonym_id": student_pseudonym_id,
+            "model_type": self.model_type,
             "lessons": lessons,
             "nlc": nlc,
             "weak_lessons": weak_lessons,
             "weak_nlc": weak_nlc,
-            "overall_mastery": overall_mastery,
-            "overall_hdi": overall_hdi,
-            "assessed_lesson_count": len(assessed_lessons),
         }
 
 
 __all__ = [
-    "LAMBDA_BY_TIER",
+    "BayesianKnowledgeTracingEstimator",
+    "COLD_START_MIN_ITEMS",
     "COGNITIVE_WEIGHTS",
-    "TF_STEP_SCORES",
+    "CRITICAL_GAP_THRESHOLD",
+    "ELO_DIFFICULTY_BETA",
+    "ELO_GUESS_FLOOR",
+    "ELO_GUESS_FLOOR_CONTINUOUS_TF",
+    "ELO_K_INIT",
+    "ELO_UNCERTAINTY_DECAY_A",
+    "FORGETTING_GAMMA",
+    "FORGETTING_HALF_LIFE_DAYS",
+    "LAMBDA_BY_TIER",
+    "MASTERED_MAX_HDI",
+    "MASTERED_MIN_ITEMS",
+    "MASTERED_MIN_SCORE",
+    "MASTERY_GAP_THRESHOLD",
+    "MasteryEngine",
     "RECENCY_DECAY",
     "SLIDING_WINDOW",
-    "MASTERY_GAP_THRESHOLD",
-    "CRITICAL_GAP_THRESHOLD",
-    "MASTERED_MIN_SCORE",
-    "MASTERED_MIN_ITEMS",
-    "MASTERED_MAX_HDI",
-    "COLD_START_MIN_ITEMS",
-    "MasteryEngine",
+    "TF_STEP_SCORES",
+    "TIER3_TRANSFER_RECOVERY_CREDIT",
+    "VALID_MASTERY_MODELS",
+    "compute_delta_days",
+    "logistic_sigmoid",
+    "parse_iso_utc",
+    "pelanek_expected_correct",
 ]

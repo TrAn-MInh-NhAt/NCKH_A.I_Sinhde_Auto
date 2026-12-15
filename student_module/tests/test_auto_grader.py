@@ -384,6 +384,293 @@ class TestAutoGrader(unittest.TestCase):
             self.grader.check_candidate_solves_any_hidden_test(item, "for x in nhiet_do:\n    ___\n")
         )
 
+    # ------------------------------------------------------------------
+    # Pha 4 (TT-01): Kiểm thử hồi quy chuyên sâu AG-01..AG-04
+    # ------------------------------------------------------------------
+    def test_total_tests_zero_returns_config_error_fail_closed(self) -> None:
+        uid = "Q_ag01_zero_tests"
+        zero_test_item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_ZERO_TESTS",
+                blueprint_id="EC_EMPTY_ORACLE",
+                bai_hoc="Bài 20",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="stdin_stdout",
+                visible_tests=(),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau="print(123)\n",
+                hidden_tests=(),
+            ),
+        )
+        diag = self.grader.grade_submission(zero_test_item, "print(123)\n")
+        self.assertEqual(diag.status, "CONFIG_ERROR")
+        self.assertEqual(diag.raw_score, 0.0)
+
+    def test_float_addition_0_1_plus_0_2_passes_default_exact_trimmed_mode(self) -> None:
+        uid = "Q_ag02_ieee_float"
+        item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_IEEE754",
+                blueprint_id="EC_FLOAT_SUM",
+                bai_hoc="Bài 17",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="stdin_stdout",
+                visible_tests=(
+                    TestCase(
+                        name="vis_01_02",
+                        is_hidden=False,
+                        stdin="",
+                        expected_stdout="0.3",
+                        match_mode="exact_trimmed",
+                    ),
+                ),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau="print(0.1 + 0.2)\n",
+                hidden_tests=(
+                    TestCase(
+                        name="hid_03_06",
+                        is_hidden=True,
+                        stdin="",
+                        expected_stdout="0.9",
+                        match_mode="exact_trimmed",
+                    ),
+                ),
+            ),
+        )
+        # Kiểm tra ca 0.1 + 0.2 == 0.30000000000000004 khớp "0.3"
+        single_item = CanonicalQuestion(
+            public=item.public,
+            secret=SecretEnvelope(content_uid=uid, dap_an_mau="print(0.1 + 0.2)\n", hidden_tests=()),
+        )
+        diag = self.grader.grade_submission(single_item, "print(0.1 + 0.2)\n")
+        self.assertEqual(diag.status, "PASS", diag.sanitized_error_msg)
+        self.assertEqual(diag.raw_score, 1.0)
+
+    def test_return_value_tight_tolerance_rejects_0_309_vs_0_30(self) -> None:
+        uid = "Q_ag02_ret_tol"
+        item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_RET_TOL",
+                blueprint_id="EC_RET_FLOAT",
+                bai_hoc="Bài 26",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="function_call",
+                entry_function="tinh_ty_le",
+                visible_tests=(
+                    TestCase(
+                        name="vis_ret",
+                        is_hidden=False,
+                        call_args=(3, 10),
+                        expected_return=0.30,
+                    ),
+                ),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau="def tinh_ty_le(a, b):\n    return a / b\n",
+                hidden_tests=(
+                    TestCase(
+                        name="hid_ret",
+                        is_hidden=True,
+                        call_args=(1, 10),
+                        expected_return=0.10,
+                    ),
+                ),
+            ),
+        )
+        ok_diag = self.grader.grade_submission(item, "def tinh_ty_le(a, b):\n    return a / b\n")
+        self.assertEqual(ok_diag.status, "PASS")
+        self.assertEqual(ok_diag.raw_score, 1.0)
+
+        # Sai lệch 0.009 (0.309 vs 0.30) vượt xa 1e-5 -> PHẢI bị từ chối!
+        bad_diag = self.grader.grade_submission(item, "def tinh_ty_le(a, b):\n    return (a / b) + 0.009\n")
+        self.assertNotEqual(bad_diag.status, "PASS")
+        self.assertEqual(bad_diag.passed_visible, 0)
+        self.assertEqual(bad_diag.passed_hidden, 0)
+
+    def test_vietnamese_comma_decimal_12_5_passes_short_answer_and_stdout(self) -> None:
+        sa_item = _make_sa_item("12.5")
+        sa_diag = self.grader.grade_submission(sa_item, "  12,5  ")
+        self.assertEqual(sa_diag.status, "PASS")
+        self.assertEqual(sa_diag.raw_score, 1.0)
+
+        sa_item_vn = _make_sa_item("12,5")
+        self.assertEqual(self.grader.grade_submission(sa_item_vn, "12.5").raw_score, 1.0)
+
+        # Cũng kiểm tra trên stdout đơn giá trị số thập phân dấu phẩy
+        uid = "Q_ag03_comma_stdout"
+        ec_item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_COMMA_OUT",
+                blueprint_id="EC_COMMA",
+                bai_hoc="Bài 18",
+                muc_do="NB",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="stdin_stdout",
+                visible_tests=(
+                    TestCase(name="v1", is_hidden=False, stdin="25\n", expected_stdout="12.5", match_mode="float_tol"),
+                ),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau="n = float(input())\nprint(n / 2)\n",
+                hidden_tests=(
+                    TestCase(name="h1", is_hidden=True, stdin="15\n", expected_stdout="7.5", match_mode="float_tol"),
+                ),
+            ),
+        )
+        ec_diag = self.grader.grade_submission(
+            ec_item,
+            "s = input().replace(',', '.')\nval = float(s) / 2\nprint(str(val).replace('.', ','))\n",
+        )
+        self.assertEqual(ec_diag.status, "PASS")
+        self.assertEqual(ec_diag.raw_score, 1.0)
+
+    def test_multi_item_comma_list_stdout_not_corrupted_by_decimal_comma(self) -> None:
+        uid = "Q_ag03_csv_list"
+        ec_item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_CSV_OUT",
+                blueprint_id="EC_CSV",
+                bai_hoc="Bài 22",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="stdin_stdout",
+                visible_tests=(
+                    TestCase(name="v1", is_hidden=False, stdin="", expected_stdout="12, 5"),
+                ),
+            ),
+            secret=SecretEnvelope(content_uid=uid, dap_an_mau="print('12, 5')\n", hidden_tests=()),
+        )
+        # "12.5" không được khớp bừa với danh sách 2 phần tử "12, 5"
+        bad_diag = self.grader.grade_submission(ec_item, "print('12.5')\n")
+        self.assertNotEqual(bad_diag.status, "PASS")
+
+    def test_nested_return_inside_inner_function_fails_outer_require_return_rubric(self) -> None:
+        item = _make_function_call_item()
+        nested_spoof = (
+            "def la_so_nguyen_to(n):\n"
+            "    def inner():\n"
+            "        return True\n"
+            "    inner()\n"
+        )
+        diag = self.grader.grade_submission(item, nested_spoof)
+        self.assertNotEqual(diag.status, "PASS")
+        self.assertLess(diag.ast_rubric_ratio, 1.0)
+        self.assertTrue(any("return" in v.lower() for v in diag.ast_rubric_violations))
+
+    def test_wrong_function_name_fails_required_functions_rubric(self) -> None:
+        item = _make_function_call_item()
+        wrong_name_code = (
+            "def kiem_tra_snt_khac_ten(n):\n"
+            "    if n < 2:\n"
+            "        return False\n"
+            "    return True\n"
+        )
+        diag = self.grader.grade_submission(item, wrong_name_code)
+        self.assertNotEqual(diag.status, "PASS")
+        self.assertLess(diag.raw_score, 1.0)
+
+    def test_lesson_26_hybrid_def_plus_top_level_print_grades_consistently(self) -> None:
+        uid = "Q_ag04_b26_hybrid"
+        hybrid_code = (
+            "def binh_phuong(x):\n"
+            "    return x * x\n"
+            "n = 6\n"
+            "print(binh_phuong(n))\n"
+        )
+        item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_B26_HYBRID",
+                blueprint_id="EC_B26_HYBRID",
+                bai_hoc="Bài 26",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="legacy_var_override",
+                entry_function="binh_phuong",
+                input_var_names=("n",),
+                visible_tests=(
+                    TestCase(
+                        name="vis_var",
+                        is_hidden=False,
+                        var_overrides={"n": 6},
+                        expected_stdout="36",
+                    ),
+                ),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau=hybrid_code,
+                hidden_tests=(
+                    TestCase(
+                        name="hid_var1",
+                        is_hidden=True,
+                        var_overrides={"n": 9},
+                        expected_stdout="81",
+                    ),
+                    TestCase(
+                        name="hid_fn1",
+                        is_hidden=True,
+                        call_args=(12,),
+                        expected_return=144,
+                    ),
+                ),
+                ast_rubric_checks={
+                    "require_def": True,
+                    "required_functions": ["binh_phuong"],
+                    "require_return": True,
+                },
+            ),
+        )
+        diag = self.grader.grade_submission(item, hybrid_code)
+        self.assertEqual(diag.status, "PASS", diag.sanitized_error_msg)
+        self.assertEqual(diag.raw_score, 1.0)
+        self.assertEqual(diag.passed_hidden, 2)
+
+    def test_dynamic_negative_step_slice_caught_when_rubric_forbids_neg_step(self) -> None:
+        uid = "Q_sb03_rev_str"
+        item = CanonicalQuestion(
+            public=PublicItemDTO(
+                content_uid=uid,
+                item_id="T_REV_STR",
+                blueprint_id="EC_REVERSE_STRING",
+                bai_hoc="Bài 24",
+                muc_do="TH",
+                loai_cau_hoi="ESSAY_CODE",
+                grading_mode="legacy_var_override",
+                input_var_names=("s",),
+                visible_tests=(
+                    TestCase(name="v1", is_hidden=False, var_overrides={"s": "abc"}, expected_stdout="cba"),
+                ),
+            ),
+            secret=SecretEnvelope(
+                content_uid=uid,
+                dap_an_mau="s = 'abc'\nres = ''\nfor ch in s:\n    res = ch + res\nprint(res)\n",
+                hidden_tests=(
+                    TestCase(name="h1", is_hidden=True, var_overrides={"s": "Tin10"}, expected_stdout="01niT"),
+                ),
+                ast_rubric_checks={"require_for": True, "forbid_neg_step_slice": True},
+            ),
+        )
+        # Lách bằng bước nhảy biến động k = -1 -> runtime hook + rubric chặn đứng!
+        bypass_code = "s = 'abc'\nfor _ in [1]:\n    k = -1\nprint(s[::k])\n"
+        diag = self.grader.grade_submission(item, bypass_code)
+        self.assertNotEqual(diag.status, "PASS")
+        self.assertLess(diag.raw_score, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,8 +16,15 @@ import threading
 import time
 import uuid
 from collections import Counter
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Collection, Mapping, Optional
+from typing import Any, Collection, Iterator, Mapping, Optional
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 from student_module.config import StudentModuleConfig
 from student_module.schemas.models import (
@@ -42,20 +49,104 @@ class ContaminationError(ValueError):
     """Ném ra khi một câu luyện tập nhiễm chéo với Vault A (kho đề thi SUMMATIVE)."""
 
 
-def atomic_write_json(path: Path | str, data: Any) -> None:
+_HELD_LOCK_PATHS = threading.local()
+
+
+@contextmanager
+def cross_process_file_lock(
+    target_path: Path | str, timeout_sec: float = 10.0
+) -> Iterator[None]:
     """
-    Ghi tệp JSON nguyên tử chống hỏng tệp khi mất điện hoặc tranh chấp trên Windows:
-    ghi vào tệp tạm cùng thư mục -> flush -> os.fsync -> os.replace.
+    Khóa liên tiến trình (`msvcrt.locking` trên Windows, `fcntl.flock` trên POSIX)
+    kết hợp `_WRITE_LOCK` đa luồng và bộ đếm re-entrant theo luồng để bảo vệ chu trình
+    Read-Modify-Write JSON (`STOR-02`, `STOR-05`).
+    """
+    target = Path(target_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = (target.parent / f".{target.name}.lock").resolve()
+    lock_key = str(lock_path).lower()
+
+    held_map: dict[str, int] = getattr(_HELD_LOCK_PATHS, "counts", None)
+    if held_map is None:
+        held_map = {}
+        _HELD_LOCK_PATHS.counts = held_map
+
+    if held_map.get(lock_key, 0) > 0:
+        held_map[lock_key] += 1
+        try:
+            yield
+        finally:
+            held_map[lock_key] -= 1
+            if held_map[lock_key] <= 0:
+                held_map.pop(lock_key, None)
+        return
+
+    deadline = time.monotonic() + max(0.5, float(timeout_sec))
+
+    with _WRITE_LOCK:
+        flags = os.O_CREAT | os.O_RDWR
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(str(lock_path), flags, 0o600)
+        locked = False
+        try:
+            try:
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\x00")
+            except OSError:
+                pass
+
+            while True:
+                try:
+                    if os.name == "nt":
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    else:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0.0:
+                        raise TimeoutError(
+                            f"Hết thời gian chờ khóa tệp JSON '{lock_path}'."
+                        )
+                    time.sleep(min(0.02, rem))
+
+            held_map[lock_key] = 1
+            try:
+                yield
+            finally:
+                held_map.pop(lock_key, None)
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def atomic_write_text(path: Path | str, content: str) -> None:
+    """
+    Ghi văn bản nguyên tử (`cross_process_file_lock` -> temp -> flush -> fsync -> `os.replace`).
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
-    serialized = json.dumps(data, ensure_ascii=False, indent=2)
-
-    with _WRITE_LOCK:
+    tmp_path = (
+        target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    )
+    with cross_process_file_lock(target):
         try:
             with tmp_path.open("w", encoding="utf-8", newline="\n") as fh:
-                fh.write(serialized)
+                fh.write(str(content))
                 fh.flush()
                 os.fsync(fh.fileno())
 
@@ -77,6 +168,15 @@ def atomic_write_json(path: Path | str, data: Any) -> None:
             except OSError:
                 pass
             raise
+
+
+def atomic_write_json(path: Path | str, data: Any) -> None:
+    """
+    Ghi tệp JSON nguyên tử chống hỏng tệp khi mất điện hoặc tranh chấp đa tiến trình trên Windows:
+    `cross_process_file_lock` -> ghi vào tệp tạm cùng thư mục -> flush -> os.fsync -> os.replace.
+    """
+    serialized = json.dumps(data, ensure_ascii=False, indent=2)
+    atomic_write_text(path, serialized)
 
 
 def _load_json_list(path: Optional[Path]) -> list[dict[str, Any]]:
@@ -136,34 +236,68 @@ class QuestionVault:
         )
         self.similarity_threshold = float(similarity_threshold)
 
-        # Chỉ mục chống nhiễm chéo của Vault A (tuyệt đối không lưu bản ghi để phát cho HS)
+        # Chỉ mục chống nhiễm chéo của Vault A + kho câu thi phía server cho ExamMode (PRE/POST)
         self._vault_a_uids: set[str] = set()
         self._vault_a_fingerprints: set[str] = set()
         self._vault_a_vectors: list[tuple[str, Counter[str]]] = []
+        self._exam_items: dict[str, CanonicalQuestion] = {}
 
         # Kho luyện tập Vault B được đánh chỉ mục theo content_uid
         self._practice_items: dict[str, CanonicalQuestion] = {}
         self._practice_order: list[str] = []
+        self._last_practice_mtime_ns: int = 0
+        self._last_exam_mtime_ns: int = 0
 
         self.reload()
+
+    def _current_file_mtime_ns(self, path: Optional[Path]) -> int:
+        if path is None:
+            return 0
+        try:
+            return int(path.stat().st_mtime_ns) if path.is_file() else 0
+        except OSError:
+            return 0
+
+    def reload_if_changed(self) -> bool:
+        """Tự động nạp lại Vault A & Vault B nếu tệp trên đĩa đã được tiến trình/tab khác cập nhật (`ARCH-06`)."""
+        p_mtime = self._current_file_mtime_ns(self.config.practice_vault_path)
+        e_mtime = self._current_file_mtime_ns(self.config.exam_vault_path)
+        if (
+            p_mtime != self._last_practice_mtime_ns
+            or e_mtime != self._last_exam_mtime_ns
+        ):
+            self.reload()
+            return True
+        return False
 
     def reload(self) -> None:
         """Nạp lại chỉ mục dấu vân tay Vault A và kho luyện tập Vault B."""
         self._load_vault_a_index()
         self._load_or_bootstrap_vault_b()
+        self._last_practice_mtime_ns = self._current_file_mtime_ns(
+            self.config.practice_vault_path
+        )
+        self._last_exam_mtime_ns = self._current_file_mtime_ns(
+            self.config.exam_vault_path
+        )
 
     def _index_vault_a_item(self, item: CanonicalQuestion) -> None:
-        self._vault_a_uids.add(item.public.content_uid)
+        uid = item.public.content_uid
+        is_new_uid = uid not in self._vault_a_uids
+        self._vault_a_uids.add(uid)
+        self._exam_items[uid] = item
         if item.param_fingerprint:
             self._vault_a_fingerprints.add(item.param_fingerprint)
-        vec = token_tf_vector(_similarity_text_for_item(item))
-        if vec:
-            self._vault_a_vectors.append((item.public.content_uid, vec))
+        if is_new_uid:
+            vec = token_tf_vector(_similarity_text_for_item(item))
+            if vec:
+                self._vault_a_vectors.append((uid, vec))
 
     def _load_vault_a_index(self) -> None:
         self._vault_a_uids = set()
         self._vault_a_fingerprints = set()
         self._vault_a_vectors = []
+        self._exam_items = {}
 
         raw_exam_records: list[dict[str, Any]] = []
         raw_exam_records.extend(_load_json_list(self.config.exam_vault_path))
@@ -230,6 +364,9 @@ class QuestionVault:
             if uid in self._practice_items
         ]
         atomic_write_json(self.config.practice_vault_path, payload)
+        self._last_practice_mtime_ns = self._current_file_mtime_ns(
+            self.config.practice_vault_path
+        )
 
     def _coerce_canonical(
         self, item: CanonicalQuestion | Mapping[str, Any], usage_scope: str = "PRACTICE"
@@ -299,19 +436,39 @@ class QuestionVault:
     ) -> CanonicalQuestion:
         """
         Ghi 1 câu đề thi chính thức vào Vault A (`exam_vault.json`, usage_scope='SUMMATIVE')
-        và cập nhật tức thời chỉ mục chống nhiễm chéo. Không bao giờ đưa vào Vault B.
+        theo cơ chế Idempotent Upsert chống trùng `content_uid` & `param_fingerprint` (`ARCH-04`, `STOR-02`).
+        Không bao giờ đưa vào Vault B.
         """
         canonical = self._coerce_canonical(raw_item, usage_scope="SUMMATIVE")
         if canonical.public.usage_scope != "SUMMATIVE":
             canonical = self.normalizer.normalize_item(
                 canonical.to_dict(), usage_scope="SUMMATIVE"
             )
+        if not canonical.public.stem.strip():
+            raise ValueError(
+                "Không thể đăng ký câu đề thi rỗng (`stem == ''`) vào Vault A."
+            )
 
         exam_path = self.config.exam_vault_path
         if exam_path is not None:
-            existing = _load_json_list(exam_path)
-            existing.append(canonical.to_dict())
-            atomic_write_json(exam_path, existing)
+            with cross_process_file_lock(exam_path):
+                existing = _load_json_list(exam_path)
+                updated_list: list[dict[str, Any]] = []
+                replaced = False
+                for entry in existing:
+                    try:
+                        norm_e = self._coerce_canonical(entry, usage_scope="SUMMATIVE")
+                        if norm_e.public.content_uid == canonical.public.content_uid:
+                            updated_list.append(canonical.to_dict())
+                            replaced = True
+                            continue
+                    except Exception:
+                        pass
+                    updated_list.append(entry)
+                if not replaced:
+                    updated_list.append(canonical.to_dict())
+                atomic_write_json(exam_path, updated_list)
+                self._last_exam_mtime_ns = self._current_file_mtime_ns(exam_path)
 
         self._index_vault_a_item(canonical)
 
@@ -338,7 +495,8 @@ class QuestionVault:
         """
         Cơ chế Giáo viên Phát hành Tường minh (Teacher Explicit Release — opt-in):
         đưa 1 câu hỏi đã kiểm duyệt vào Vault B (`practice_vault.json`) sau khi
-        vượt qua cổng cách ly (quarantine) và bộ lọc chống nhiễm chéo Vault A.
+        vượt qua cổng cách ly (quarantine), kiểm tra đủ test-case (`AG-01`), và
+        bộ lọc chống nhiễm chéo Vault A.
         """
         seen_ids = {
             it.public.item_id: uid for uid, it in self._practice_items.items()
@@ -353,7 +511,60 @@ class QuestionVault:
             )
         )
 
+        # AG-01: Nếu là ESSAY_CODE nhưng chưa có ca kiểm thử -> thử gắn qua PoolBuildOracle;
+        # nếu vẫn == 0 thì tự động đưa vào hàng đợi kiểm dịch (quarantined_items)!
+        if canonical.public.loai_cau_hoi == "ESSAY_CODE":
+            total_tc = len(canonical.public.visible_tests) + len(
+                canonical.secret.hidden_tests
+            )
+            if total_tc == 0 and canonical.has_executable_oracle:
+                try:
+                    from student_module.data_access.pool_build_oracle import (
+                        PoolBuildOracle,
+                    )
+
+                    enriched = PoolBuildOracle().attach_tests_to_canonical(canonical)
+                    if enriched is not None:
+                        canonical = enriched
+                        total_tc = len(canonical.public.visible_tests) + len(
+                            canonical.secret.hidden_tests
+                        )
+                except Exception:
+                    pass
+            if total_tc == 0:
+                quarantined_copy = replace(
+                    canonical,
+                    quarantined=True,
+                    quarantine_reason=canonical.quarantine_reason
+                    or "missing_essay_code_test_cases",
+                )
+                uid_q = quarantined_copy.public.content_uid
+                if uid_q not in self._practice_items:
+                    self._practice_order.append(uid_q)
+                self._practice_items[uid_q] = quarantined_copy
+                self.save_practice_vault()
+                raise ValueError(
+                    f"Câu ESSAY_CODE '{uid_q}' chưa có ca kiểm thử (visible/hidden tests); "
+                    "đã đưa vào hàng đợi kiểm dịch (quarantined_items)."
+                )
+
+        if not canonical.public.stem.strip():
+            raise ValueError(
+                "Không thể phát hành câu hỏi có nội dung đề bài rỗng (`stem == ''`)."
+            )
+        if canonical.public.loai_cau_hoi == "MCQ" and sum(
+            1 for v in canonical.public.choices.values() if str(v).strip()
+        ) < 4:
+            raise ValueError(
+                "Câu hỏi MCQ phải có đủ 4 phương án lựa chọn (A, B, C, D) không rỗng."
+            )
+
         if canonical.quarantined:
+            uid_q = canonical.public.content_uid
+            if uid_q not in self._practice_items:
+                self._practice_order.append(uid_q)
+            self._practice_items[uid_q] = canonical
+            self.save_practice_vault()
             raise ValueError(
                 f"Không thể phát hành câu bị cách ly '{canonical.public.content_uid}': "
                 f"{canonical.quarantine_reason}"
@@ -377,19 +588,76 @@ class QuestionVault:
             )
 
         uid = canonical.public.content_uid
-        if uid not in self._practice_items:
-            self._practice_order.append(uid)
-        self._practice_items[uid] = canonical
-        self.save_practice_vault()
+        if self.config.practice_vault_path is not None:
+            with cross_process_file_lock(self.config.practice_vault_path):
+                if uid not in self._practice_items:
+                    self._practice_order.append(uid)
+                self._practice_items[uid] = canonical
+                self.save_practice_vault()
+        else:
+            if uid not in self._practice_items:
+                self._practice_order.append(uid)
+            self._practice_items[uid] = canonical
         return canonical
+
+    def add_practice_item(
+        self,
+        raw_item: CanonicalQuestion | Mapping[str, Any],
+        similarity_threshold: Optional[float] = None,
+    ) -> CanonicalQuestion:
+        """Bí danh tương thích cho `release_teacher_item_to_practice` (`AG-01`)."""
+        return self.release_teacher_item_to_practice(
+            raw_item, similarity_threshold=similarity_threshold
+        )
+
+    def delete_practice_or_quarantined_item(self, content_uid: str) -> bool:
+        """Xóa 1 bản ghi (đặc biệt bản ghi đang cách ly) khỏi Vault B (`ARCH-04`)."""
+        uid = str(content_uid or "").strip()
+        if uid not in self._practice_items:
+            return False
+        self._practice_items.pop(uid, None)
+        if uid in self._practice_order:
+            self._practice_order.remove(uid)
+        self.save_practice_vault()
+        return True
+
+    def update_and_approve_quarantined_item(
+        self,
+        old_content_uid: str,
+        updated_raw_item: CanonicalQuestion | Mapping[str, Any],
+    ) -> CanonicalQuestion:
+        """Sửa trực tiếp một câu trong `quarantined_items`, kiểm chứng lại và phát hành vào Vault B (`ARCH-04`)."""
+        old_uid = str(old_content_uid or "").strip()
+        old_entry = self._practice_items.get(old_uid)
+        if old_uid in self._practice_items:
+            self._practice_items.pop(old_uid, None)
+            if old_uid in self._practice_order:
+                self._practice_order.remove(old_uid)
+        try:
+            approved = self.release_teacher_item_to_practice(updated_raw_item)
+            return approved
+        except Exception:
+            if (
+                old_entry is not None
+                and old_uid not in self._practice_items
+            ):
+                self._practice_order.append(old_uid)
+                self._practice_items[old_uid] = old_entry
+                self.save_practice_vault()
+            raise
 
     def _is_student_eligible(self, item: CanonicalQuestion) -> bool:
         if item.public.usage_scope != "PRACTICE":
             return False
         if item.quarantined:
             return False
-        if item.public.loai_cau_hoi == "ESSAY_CODE" and not item.has_executable_oracle:
+        if not item.public.stem.strip():
             return False
+        if item.public.loai_cau_hoi == "ESSAY_CODE":
+            if not item.has_executable_oracle:
+                return False
+            if (len(item.public.visible_tests) + len(item.secret.hidden_tests)) == 0:
+                return False
         return True
 
     def get_public_items(
@@ -463,20 +731,37 @@ class QuestionVault:
             if uid in self._practice_items and self._practice_items[uid].quarantined
         ]
 
+    def get_exam_vault_canonical_item(
+        self, content_uid: str
+    ) -> Optional[CanonicalQuestion]:
+        """CHỈ DÙNG PHÍA SERVER CHO CHẾ ĐỘ THI (ExamSessionService PRE_TEST/POST_TEST)."""
+        return self._exam_items.get(str(content_uid))
+
+    def list_exam_vault_canonical_items(self) -> list[CanonicalQuestion]:
+        """CHỈ DÙNG PHÍA SERVER CHO GIÁO VIÊN TẠO BÀI THI PRE_TEST / POST_TEST TỪ VAULT A."""
+        return [
+            item
+            for item in self._exam_items.values()
+            if not item.quarantined and item.public.stem.strip()
+        ]
+
     def _record_practice_recent_blueprint(self, blueprint_id: str) -> None:
         if not blueprint_id or self.config.practice_recent_path is None:
             return
-        raw_list: list[str] = []
-        if self.config.practice_recent_path.is_file():
-            try:
-                with self.config.practice_recent_path.open("r", encoding="utf-8") as fh:
-                    parsed = json.load(fh)
-                if isinstance(parsed, list):
-                    raw_list = [str(x) for x in parsed if isinstance(x, str)]
-            except Exception:
-                raw_list = []
-        raw_list.append(blueprint_id)
-        atomic_write_json(self.config.practice_recent_path, raw_list[-60:])
+        with cross_process_file_lock(self.config.practice_recent_path):
+            raw_list: list[str] = []
+            if self.config.practice_recent_path.is_file():
+                try:
+                    with self.config.practice_recent_path.open(
+                        "r", encoding="utf-8"
+                    ) as fh:
+                        parsed = json.load(fh)
+                    if isinstance(parsed, list):
+                        raw_list = [str(x) for x in parsed if isinstance(x, str)]
+                except Exception:
+                    raw_list = []
+            raw_list.append(blueprint_id)
+            atomic_write_json(self.config.practice_recent_path, raw_list[-60:])
 
     def _try_generate_from_symbolic_engine(
         self,
@@ -557,6 +842,20 @@ class QuestionVault:
             candidate_fns.sort(key=_fn_affinity, reverse=True)
             candidate_fns = candidate_fns[:12]
 
+        def _normalize_symbolic_pack(raw_pack: Mapping[str, Any]) -> CanonicalQuestion:
+            raw_type = str(raw_pack.get("loai_cau_hoi") or "").strip().upper()
+            raw_bp = str(raw_pack.get("blueprint_id") or "").strip().upper()
+            if raw_type == "ESSAY_CODE":
+                from student_module.data_access.pool_build_oracle import PoolBuildOracle
+
+                oracle = getattr(self, "_pool_oracle", None)
+                if oracle is None:
+                    oracle = PoolBuildOracle()
+                    self._pool_oracle = oracle
+                if oracle.supports_blueprint(raw_bp):
+                    return oracle.attach_tests_and_verify(raw_pack, self.normalizer)
+            return self.normalizer.normalize_item(raw_pack, usage_scope="PRACTICE")
+
         # Lưu trạng thái RNG toàn cục để không ảnh hưởng luồng sinh đề Giáo viên
         saved_state = random.getstate()
         try:
@@ -570,9 +869,7 @@ class QuestionVault:
                         sample = fn()
                         if str(sample.get("blueprint_id", "")).strip().upper() == target_bp:
                             matched_fn = fn
-                            cand = self.normalizer.normalize_item(
-                                sample, usage_scope="PRACTICE"
-                            )
+                            cand = _normalize_symbolic_pack(sample)
                             if (
                                 self._is_student_eligible(cand)
                                 and cand.public.content_uid not in exclude_uids
@@ -599,9 +896,7 @@ class QuestionVault:
                 ):
                     continue
                 try:
-                    cand = self.normalizer.normalize_item(
-                        raw_pack, usage_scope="PRACTICE"
-                    )
+                    cand = _normalize_symbolic_pack(raw_pack)
                 except Exception:
                     continue
                 if (
@@ -710,4 +1005,6 @@ __all__ = [
     "ContaminationError",
     "QuestionVault",
     "atomic_write_json",
+    "atomic_write_text",
+    "cross_process_file_lock",
 ]

@@ -46,10 +46,13 @@ DEFAULT_TIMEOUT_SEC: float = 2.0
 DEFAULT_MEMORY_LIMIT_MB: int = 128
 DEFAULT_MAX_STDOUT_BYTES: int = 16_384
 DEFAULT_MAX_STDERR_BYTES: int = 8_192
+DEFAULT_MAX_CONCURRENT_SANDBOXES: int = 8
 
 _BOOTSTRAP_PATH: Path = Path(__file__).resolve().parent / "runner_bootstrap.py"
+_REPO_ROOT_PATH: Path = Path(__file__).resolve().parents[2]
+_WORKSPACE_PARENT_PATH: Path = _REPO_ROOT_PATH.parent
 
-# Các mã thoát Windows thường gặp khi bị giới hạn bộ nhớ / crash cấp thấp
+# Các mã thoát Windows thường gặp khi bị giới hạn bộ nhớ / CPU Job Object / crash cấp thấp
 _WINDOWS_OOM_CODES: frozenset[int] = frozenset(
     {
         0xC0000017,  # STATUS_NO_MEMORY
@@ -60,10 +63,27 @@ _WINDOWS_OOM_CODES: frozenset[int] = frozenset(
         -1073741571,  # signed int32 của 0xC00000FD
     }
 )
+_WINDOWS_JOB_TIME_CODES: frozenset[int] = frozenset(
+    {
+        0xC0000044,  # STATUS_QUOTA_EXCEEDED
+        -1073741756,
+    }
+)
 
-_WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s'\",;:)\]}]+")
+# Bắt cả đường dẫn có khoảng trắng trong dấu nháy lẫn không nháy (Windows & POSIX — SB-05)
+_QUOTED_HOST_PATH_RE = re.compile(
+    r"""(['"])(?:[A-Za-z]:[\\/]|/(?:home|Users|tmp|var|usr|opt|etc|app|workspace|root|mnt|srv|private)/)[^'"\r\n]*\1""",
+    re.IGNORECASE,
+)
+_WIN_PATH_RE = re.compile(
+    r"(?i)[A-Za-z]:[\\/](?:[^'\"\r\n:*?<>|;,)\]}]*[\\/])*"
+    r"(?:[^'\"\r\n:*?<>|;,)\]}]+?\.(?:py|pyc|pyo|pyd|json|jsonl|db|sqlite|sqlite3|txt|log|exe|dll|bat|cmd|ps1|sh|md)"
+    r"|[^'\"\s\r\n:*?<>|;,)\]}]+)"
+)
 _POSIX_PATH_RE = re.compile(
-    r"/(?:home|Users|tmp|var|usr|opt|etc|app|workspace|root)/[^\s'\",;:)\]}]+"
+    r"/(?:home|Users|tmp|var|usr|opt|etc|app|workspace|root|mnt|srv|private)"
+    r"(?:/[^'\"\r\n:*?<>|;,)\]}]+)+",
+    re.IGNORECASE,
 )
 
 
@@ -131,29 +151,44 @@ def sanitize_error_message(
     *,
     extra_paths: Sequence[str] = (),
 ) -> str:
-    """Tẩy sạch toàn bộ đường dẫn tệp máy chủ khỏi thông điệp lỗi trước khi trả về."""
+    """Tẩy sạch toàn bộ đường dẫn tệp máy chủ (kể cả đường dẫn có khoảng trắng) khỏi thông điệp lỗi."""
     cleaned = str(msg or "").strip()
     if not cleaned:
         return ""
 
-    paths_to_scrub = [
-        str(p)
-        for p in (
-            *extra_paths,
-            str(_BOOTSTRAP_PATH),
-            str(_BOOTSTRAP_PATH.parent),
-            sys.executable,
-            sys.prefix,
-        )
-        if p
+    default_candidates = [
+        *extra_paths,
+        os.getcwd(),
+        str(_REPO_ROOT_PATH),
+        str(_WORKSPACE_PARENT_PATH),
+        tempfile.gettempdir(),
+        str(_BOOTSTRAP_PATH),
+        str(_BOOTSTRAP_PATH.parent),
+        sys.executable,
+        sys.prefix,
+        getattr(sys, "base_prefix", ""),
+        os.environ.get("USERPROFILE", ""),
+        os.environ.get("HOME", ""),
     ]
-    # Thay đường dẫn dài trước để tránh còn sót phần đuôi
+    paths_to_scrub: list[str] = []
+    for p in default_candidates:
+        s = str(p or "").strip().rstrip("\\/")
+        if len(s) >= 3 and s not in paths_to_scrub:
+            paths_to_scrub.append(s)
+
+    cleaned = _QUOTED_HOST_PATH_RE.sub(r"\1<sandbox>\1", cleaned)
+
+    # Thay đường dẫn dài trước để tránh còn sót phần đuôi có khoảng trắng
     paths_to_scrub.sort(key=len, reverse=True)
     for raw_path in paths_to_scrub:
-        cleaned = cleaned.replace(raw_path, "<sandbox>")
-        alt_path = raw_path.replace("\\", "/")
-        if alt_path != raw_path:
-            cleaned = cleaned.replace(alt_path, "<sandbox>")
+        for variant in {raw_path, raw_path.replace("\\", "/"), raw_path.replace("/", "\\")}:
+            if not variant:
+                continue
+            pat = re.compile(
+                re.escape(variant) + r"(?:[\\/][^'\"\s\r\n:*?<>|;,)\]}]+)*",
+                re.IGNORECASE,
+            )
+            cleaned = pat.sub("<sandbox>", cleaned)
 
     cleaned = _WIN_PATH_RE.sub("<sandbox>", cleaned)
     cleaned = _POSIX_PATH_RE.sub("<sandbox>", cleaned)
@@ -195,7 +230,9 @@ def _safe_rmtree(path: str) -> None:
 # Win32 Job Object (chỉ định nghĩa & dùng trên Windows thuần ctypes)
 # ---------------------------------------------------------------------------
 if os.name == "nt":
+    _CREATE_SUSPENDED = 0x00000004
     _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+    _JOB_OBJECT_LIMIT_PROCESS_TIME = 0x00000002
     _JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
     _JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -260,11 +297,31 @@ if os.name == "nt":
     _CloseHandle.argtypes = [ctypes.c_void_p]
     _CloseHandle.restype = ctypes.c_int
 
+    _ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+    _NtResumeProcess = _ntdll.NtResumeProcess
+    _NtResumeProcess.argtypes = [ctypes.c_void_p]
+    _NtResumeProcess.restype = ctypes.c_int32
+
+
+def _resume_suspended_win32_process(proc: subprocess.Popen[bytes]) -> bool:
+    """Đánh thức tiến trình con Windows sau khi đã gắn vào Win32 Job Object (0ms race window)."""
+    if os.name != "nt":
+        return True
+    proc_handle = getattr(proc, "_handle", None)
+    if not proc_handle:
+        return False
+    status = _NtResumeProcess(int(proc_handle))
+    return int(status) == 0
+
 
 class _Win32JobGuard:
-    """Bọc Win32 Job Object để giới hạn RAM (128 MB), số tiến trình (=1) và diệt cây tiến trình."""
+    """Bọc Win32 Job Object để giới hạn RAM (128 MB), CPU time, số tiến trình (=1) và diệt cây tiến trình."""
 
-    def __init__(self, memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB) -> None:
+    def __init__(
+        self,
+        memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB,
+        cpu_time_limit_sec: Optional[float] = None,
+    ) -> None:
         self.handle: Optional[int] = None
         self.assigned: bool = False
         self.memory_limit_bytes: int = max(32, int(memory_limit_mb)) * 1024 * 1024
@@ -276,12 +333,19 @@ class _Win32JobGuard:
         if not job:
             return
 
-        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = (
+        limit_flags = (
             _JOB_OBJECT_LIMIT_PROCESS_MEMORY
             | _JOB_OBJECT_LIMIT_ACTIVE_PROCESS
             | _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         )
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        if cpu_time_limit_sec is not None and float(cpu_time_limit_sec) > 0.0:
+            limit_flags |= _JOB_OBJECT_LIMIT_PROCESS_TIME
+            # Win32 PerProcessUserTimeLimit tính theo đơn vị 100-nanosecond ticks
+            info.BasicLimitInformation.PerProcessUserTimeLimit = max(
+                1_000_000, int(math.ceil(float(cpu_time_limit_sec) * 10_000_000))
+            )
+        info.BasicLimitInformation.LimitFlags = limit_flags
         info.BasicLimitInformation.ActiveProcessLimit = 1
         info.ProcessMemoryLimit = self.memory_limit_bytes
 
@@ -354,6 +418,13 @@ def _kill_process_tree(
         proc.wait(timeout=1.0)
     except Exception:
         pass
+
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except Exception:
+                pass
 
 
 def _make_posix_preexec_fn(memory_limit_mb: int, timeout_sec: float):
@@ -462,6 +533,7 @@ class SandboxExecutor(ABC):
         allowed_imports: tuple[str, ...] = ("math",),
         allow_global: bool = False,
         allow_try_except: bool = False,
+        forbid_neg_step_slice: bool = False,
         var_overrides: Optional[dict[str, Any]] = None,
         entry_function: str = "",
         call_args: Optional[list[Any]] = None,
@@ -473,7 +545,7 @@ class SandboxExecutor(ABC):
 class SubprocessSandbox(SandboxExecutor):
     """
     Bộ thực thi mã Python an toàn 4 lớp thuần thư viện chuẩn Python
-    (AST Gate + runner_bootstrap + Win32 Job Object / Linux rlimit + Bounded Pipe Reader).
+    (AST Gate + runner_bootstrap + Win32 Job Object CREATE_SUSPENDED / Linux rlimit + Bounded Pipe Reader).
     """
 
     def __init__(
@@ -483,12 +555,15 @@ class SubprocessSandbox(SandboxExecutor):
         memory_limit_mb: int = DEFAULT_MEMORY_LIMIT_MB,
         max_stdout_bytes: int = DEFAULT_MAX_STDOUT_BYTES,
         max_stderr_bytes: int = DEFAULT_MAX_STDERR_BYTES,
+        max_concurrent: int = DEFAULT_MAX_CONCURRENT_SANDBOXES,
         bootstrap_path: Optional[Path | str] = None,
     ) -> None:
         self.ast_gate = ast_gate or SecurityASTGate()
         self.memory_limit_mb = int(memory_limit_mb)
         self.max_stdout_bytes = int(max_stdout_bytes)
         self.max_stderr_bytes = int(max_stderr_bytes)
+        self.max_concurrent = max(1, int(max_concurrent))
+        self._concurrency_sem = threading.BoundedSemaphore(value=self.max_concurrent)
         self.bootstrap_path = (
             Path(bootstrap_path).resolve()
             if bootstrap_path is not None
@@ -504,6 +579,7 @@ class SubprocessSandbox(SandboxExecutor):
         allowed_imports: tuple[str, ...] = ("math",),
         allow_global: bool = False,
         allow_try_except: bool = False,
+        forbid_neg_step_slice: bool = False,
         var_overrides: Optional[dict[str, Any]] = None,
         entry_function: str = "",
         call_args: Optional[list[Any]] = None,
@@ -555,218 +631,457 @@ class SubprocessSandbox(SandboxExecutor):
         job_guard: Optional[_Win32JobGuard] = None
         proc: Optional[subprocess.Popen[bytes]] = None
 
-        try:
-            spec_payload = {
-                "code": code,
-                "stdin": str(stdin or ""),
-                "mode": mode,
-                "entry_function": str(entry_function or ""),
-                "call_args": list(call_args or []),
-                "call_kwargs": dict(call_kwargs or {}),
-                "var_overrides": dict(var_overrides or {}),
-                "allowed_imports": list(allowed_imports or ()),
-                "nonce": nonce,
-                "max_stdout_bytes": self.max_stdout_bytes,
-                "max_stderr_bytes": self.max_stderr_bytes,
-            }
-            with open(spec_path, "w", encoding="utf-8") as fh:
-                json.dump(spec_payload, fh, ensure_ascii=False)
+        with self._concurrency_sem:
+            try:
+                spec_payload = {
+                    "code": code,
+                    "stdin": str(stdin or ""),
+                    "mode": mode,
+                    "entry_function": str(entry_function or ""),
+                    "call_args": list(call_args or []),
+                    "call_kwargs": dict(call_kwargs or {}),
+                    "var_overrides": dict(var_overrides or {}),
+                    "allowed_imports": list(allowed_imports or ()),
+                    "forbid_neg_step_slice": bool(forbid_neg_step_slice),
+                    "nonce": nonce,
+                    "max_stdout_bytes": self.max_stdout_bytes,
+                    "max_stderr_bytes": self.max_stderr_bytes,
+                }
+                with open(spec_path, "w", encoding="utf-8") as fh:
+                    json.dump(spec_payload, fh, ensure_ascii=False)
 
-            cmd = [
-                sys.executable,
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
-                str(self.bootstrap_path),
-                spec_path,
-            ]
-            env = _build_minimal_env(tmpdir)
+                cmd = [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(self.bootstrap_path),
+                    spec_path,
+                ]
+                env = _build_minimal_env(tmpdir)
 
-            popen_kwargs: dict[str, Any] = {
-                "cwd": tmpdir,
-                "env": env,
-                "stdin": subprocess.DEVNULL,
-                "stdout": subprocess.PIPE,
-                "stderr": subprocess.PIPE,
-            }
-            if os.name == "nt":
-                popen_kwargs["creationflags"] = (
-                    getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                )
-                job_guard = _Win32JobGuard(memory_limit_mb=self.memory_limit_mb)
-            else:
-                popen_kwargs["preexec_fn"] = _make_posix_preexec_fn(
-                    self.memory_limit_mb, timeout_val
-                )
+                popen_kwargs: dict[str, Any] = {
+                    "cwd": tmpdir,
+                    "env": env,
+                    "stdin": subprocess.DEVNULL,
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.PIPE,
+                }
+                if os.name == "nt":
+                    job_guard = _Win32JobGuard(
+                        memory_limit_mb=self.memory_limit_mb,
+                        cpu_time_limit_sec=timeout_val + 0.5,
+                    )
+                    if not job_guard.handle:
+                        elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+                        return SandboxRunResult(
+                            status="INFRA_ERROR",
+                            stdout="",
+                            stderr="",
+                            return_value=None,
+                            error_type="JobGuardError",
+                            error_line=None,
+                            sanitized_error_msg=(
+                                "Không thể khởi tạo Win32 Job Object bảo vệ tiến trình con (fail-closed)."
+                            ),
+                            execution_time_ms=elapsed_ms,
+                            ast_features=inspection.features,
+                        )
+                    popen_kwargs["creationflags"] = (
+                        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                        | _CREATE_SUSPENDED
+                    )
+                else:
+                    popen_kwargs["preexec_fn"] = _make_posix_preexec_fn(
+                        self.memory_limit_mb, timeout_val
+                    )
 
-            proc = subprocess.Popen(cmd, **popen_kwargs)
-            if job_guard is not None:
-                job_guard.assign(proc)
-
-            overflow_event = threading.Event()
-            kill_lock = threading.Lock()
-
-            def _trigger_kill() -> None:
-                with kill_lock:
-                    if proc is not None:
+                proc = subprocess.Popen(cmd, **popen_kwargs)
+                if job_guard is not None:
+                    assigned = job_guard.assign(proc)
+                    if not assigned:
                         _kill_process_tree(proc, job_guard)
+                        elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+                        return SandboxRunResult(
+                            status="INFRA_ERROR",
+                            stdout="",
+                            stderr="",
+                            return_value=None,
+                            error_type="JobGuardError",
+                            error_line=None,
+                            sanitized_error_msg=(
+                                "Không thể áp dụng giới hạn Job Object OS cho tiến trình con (fail-closed)."
+                            ),
+                            execution_time_ms=elapsed_ms,
+                            ast_features=inspection.features,
+                        )
+                    if not _resume_suspended_win32_process(proc):
+                        _kill_process_tree(proc, job_guard)
+                        elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+                        return SandboxRunResult(
+                            status="INFRA_ERROR",
+                            stdout="",
+                            stderr="",
+                            return_value=None,
+                            error_type="JobGuardError",
+                            error_line=None,
+                            sanitized_error_msg=(
+                                "Không thể tiếp tục tiến trình con sau khi gắn Job Object (fail-closed)."
+                            ),
+                            execution_time_ms=elapsed_ms,
+                            ast_features=inspection.features,
+                        )
 
-            # Trần raw pipe stdout đủ chứa gói JSON bọc <= 16 KB student stdout đã escape
-            raw_stdout_cap = self.max_stdout_bytes * 4 + 16_384
-            stdout_reader = _BoundedPipeReader(
-                proc.stdout, raw_stdout_cap, overflow_event, _trigger_kill
-            )
-            stderr_reader = _BoundedPipeReader(
-                proc.stderr, self.max_stderr_bytes, overflow_event, _trigger_kill
-            )
-            stdout_reader.start()
-            stderr_reader.start()
+                overflow_event = threading.Event()
+                kill_lock = threading.Lock()
 
-            deadline = time.monotonic() + timeout_val
-            timed_out = False
-            while proc.poll() is None:
+                def _trigger_kill() -> None:
+                    with kill_lock:
+                        if proc is not None:
+                            _kill_process_tree(proc, job_guard)
+
+                # Trần raw pipe stdout đủ chứa gói JSON bọc <= 16 KB student stdout đã escape
+                raw_stdout_cap = self.max_stdout_bytes * 4 + 16_384
+                stdout_reader = _BoundedPipeReader(
+                    proc.stdout, raw_stdout_cap, overflow_event, _trigger_kill
+                )
+                stderr_reader = _BoundedPipeReader(
+                    proc.stderr, self.max_stderr_bytes, overflow_event, _trigger_kill
+                )
+                stdout_reader.start()
+                stderr_reader.start()
+
+                deadline = time.monotonic() + timeout_val
+                timed_out = False
+                while proc.poll() is None:
+                    if overflow_event.is_set():
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        _trigger_kill()
+                        break
+                    try:
+                        proc.wait(timeout=min(0.05, remaining))
+                    except subprocess.TimeoutExpired:
+                        continue
+
+                stdout_reader.join(timeout=0.5)
+                stderr_reader.join(timeout=0.5)
+                elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+
+                raw_stdout_text = stdout_reader.get_bytes().decode("utf-8", errors="replace")
+                raw_stderr_text = stderr_reader.get_bytes().decode("utf-8", errors="replace")
+
                 if overflow_event.is_set():
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    timed_out = True
-                    _trigger_kill()
-                    break
-                try:
-                    proc.wait(timeout=min(0.05, remaining))
-                except subprocess.TimeoutExpired:
-                    continue
+                    return SandboxRunResult(
+                        status="OUTPUT_LIMIT_EXCEEDED",
+                        stdout="",
+                        stderr=sanitize_error_message(raw_stderr_text, extra_paths=(tmpdir,)),
+                        return_value=None,
+                        error_type="OutputLimitExceeded",
+                        error_line=None,
+                        sanitized_error_msg=(
+                            f"Đầu ra vượt quá giới hạn cho phép ({self.max_stdout_bytes} bytes stdout / "
+                            f"{self.max_stderr_bytes} bytes stderr)."
+                        ),
+                        execution_time_ms=elapsed_ms,
+                        ast_features=inspection.features,
+                    )
 
-            stdout_reader.join(timeout=0.5)
-            stderr_reader.join(timeout=0.5)
-            elapsed_ms = round((time.perf_counter() - started_at) * 1000.0, 3)
+                if timed_out or (proc.returncode in _WINDOWS_JOB_TIME_CODES):
+                    return SandboxRunResult(
+                        status="TIME_LIMIT_EXCEEDED",
+                        stdout="",
+                        stderr="",
+                        return_value=None,
+                        error_type="TimeoutError",
+                        error_line=None,
+                        sanitized_error_msg=(
+                            f"Chương trình vượt quá giới hạn thời gian {timeout_val:.1f} giây "
+                            "(hãy kiểm tra điều kiện dừng của vòng lặp)."
+                        ),
+                        execution_time_ms=elapsed_ms,
+                        ast_features=inspection.features,
+                    )
 
-            raw_stdout_text = stdout_reader.get_bytes().decode("utf-8", errors="replace")
-            raw_stderr_text = stderr_reader.get_bytes().decode("utf-8", errors="replace")
+                # Phân tích gói JSON đánh dấu bằng nonce 128-bit
+                start_marker = f"<<<PY10_RES_{nonce}>>>"
+                end_marker = f"<<<END_{nonce}>>>"
+                start_idx = raw_stdout_text.rfind(start_marker)
+                end_idx = (
+                    raw_stdout_text.find(end_marker, start_idx + len(start_marker))
+                    if start_idx != -1
+                    else -1
+                )
 
-            if overflow_event.is_set():
+                if start_idx != -1 and end_idx != -1:
+                    json_blob = raw_stdout_text[start_idx + len(start_marker) : end_idx]
+                    try:
+                        runner_data = json.loads(json_blob)
+                    except json.JSONDecodeError:
+                        runner_data = None
+
+                    if isinstance(runner_data, dict):
+                        student_out = str(runner_data.get("stdout", ""))
+                        if len(student_out.encode("utf-8")) > self.max_stdout_bytes:
+                            student_out = (
+                                student_out.encode("utf-8")[: self.max_stdout_bytes]
+                                .decode("utf-8", errors="ignore")
+                            )
+                        student_err = sanitize_error_message(
+                            str(runner_data.get("stderr", "")), extra_paths=(tmpdir,)
+                        )
+                        err_msg = sanitize_error_message(
+                            str(runner_data.get("error_msg", "")), extra_paths=(tmpdir,)
+                        )
+                        return SandboxRunResult(
+                            status=str(runner_data.get("status", "RUNTIME_ERROR")),
+                            stdout=student_out,
+                            stderr=student_err,
+                            return_value=runner_data.get("return_value"),
+                            error_type=str(runner_data.get("error_type", "")),
+                            error_line=runner_data.get("error_line"),
+                            sanitized_error_msg=err_msg,
+                            execution_time_ms=float(
+                                runner_data.get("execution_time_ms", elapsed_ms)
+                            ),
+                            ast_features=inspection.features,
+                        )
+
+                # Tiến trình con dừng bất thường không kịp ghi gói nonce (thường do OOM ở mức OS)
+                exit_code = proc.returncode
+                is_oom = (
+                    (exit_code in _WINDOWS_OOM_CODES)
+                    or (os.name != "nt" and exit_code in (-9, 137))
+                    or ("MemoryError" in raw_stderr_text)
+                    or ("MemoryError" in raw_stdout_text)
+                )
+                if is_oom:
+                    return SandboxRunResult(
+                        status="MEMORY_LIMIT_EXCEEDED",
+                        stdout="",
+                        stderr=sanitize_error_message(raw_stderr_text, extra_paths=(tmpdir,)),
+                        return_value=None,
+                        error_type="MemoryError",
+                        error_line=None,
+                        sanitized_error_msg=(
+                            f"Chương trình vượt quá giới hạn bộ nhớ {self.memory_limit_mb} MB."
+                        ),
+                        execution_time_ms=elapsed_ms,
+                        ast_features=inspection.features,
+                    )
+
+                sanitized_err = sanitize_error_message(
+                    raw_stderr_text or f"Tiến trình thực thi kết thúc bất thường (mã thoát {exit_code}).",
+                    extra_paths=(tmpdir,),
+                )
                 return SandboxRunResult(
-                    status="OUTPUT_LIMIT_EXCEEDED",
+                    status="RUNTIME_ERROR",
                     stdout="",
-                    stderr=sanitize_error_message(raw_stderr_text, extra_paths=(tmpdir,)),
+                    stderr=sanitized_err,
                     return_value=None,
-                    error_type="OutputLimitExceeded",
+                    error_type="RuntimeError",
                     error_line=None,
-                    sanitized_error_msg=(
-                        f"Đầu ra vượt quá giới hạn cho phép ({self.max_stdout_bytes} bytes stdout / "
-                        f"{self.max_stderr_bytes} bytes stderr)."
-                    ),
+                    sanitized_error_msg=sanitized_err,
                     execution_time_ms=elapsed_ms,
                     ast_features=inspection.features,
                 )
 
-            if timed_out:
-                return SandboxRunResult(
-                    status="TIME_LIMIT_EXCEEDED",
-                    stdout="",
-                    stderr="",
-                    return_value=None,
-                    error_type="TimeoutError",
-                    error_line=None,
-                    sanitized_error_msg=(
-                        f"Chương trình vượt quá giới hạn thời gian {timeout_val:.1f} giây "
-                        "(hãy kiểm tra điều kiện dừng của vòng lặp)."
-                    ),
-                    execution_time_ms=elapsed_ms,
-                    ast_features=inspection.features,
+            finally:
+                if proc is not None and proc.poll() is None:
+                    _kill_process_tree(proc, job_guard)
+                if job_guard is not None:
+                    job_guard.close()
+                _safe_rmtree(tmpdir)
+
+
+    def run_batch(
+        self,
+        code: str,
+        batch_cases: Sequence[Mapping[str, Any]],
+        *,
+        timeout_sec: float = DEFAULT_TIMEOUT_SEC,
+        allowed_imports: tuple[str, ...] = ("math",),
+        allow_global: bool = False,
+        allow_try_except: bool = False,
+        forbid_neg_step_slice: bool = False,
+    ) -> Optional[list[SandboxRunResult]]:
+        """
+        Thực thi một lô test-case của cùng 1 bài nộp trong ĐÚNG 1 tiến trình con cô lập 4 lớp.
+        Trả về danh sách `SandboxRunResult` khớp 1-1 với `batch_cases`; trả về `None` nếu tiến trình con
+        bị dừng cưỡng bức bởi timeout / OOM / tràn pipe để `AutoGrader` fallback chạy lẻ từng test.
+        """
+        if not batch_cases:
+            return []
+        inspection = self.ast_gate.inspect(
+            code,
+            allowed_imports=allowed_imports,
+            allow_global=allow_global,
+            allow_try_except=allow_try_except,
+        )
+        if not inspection.ok:
+            return None
+
+        timeout_val = max(0.4, float(timeout_sec))
+        nonce = secrets.token_hex(16)
+        tmpdir = tempfile.mkdtemp(prefix="py10_sb_")
+        spec_path = os.path.join(tmpdir, "spec.json")
+        job_guard: Optional[_Win32JobGuard] = None
+        proc: Optional[subprocess.Popen[bytes]] = None
+
+        with self._concurrency_sem:
+            try:
+                spec_payload = {
+                    "code": code,
+                    "batch_cases": [dict(c) for c in batch_cases],
+                    "allowed_imports": list(allowed_imports or ()),
+                    "forbid_neg_step_slice": bool(forbid_neg_step_slice),
+                    "nonce": nonce,
+                    "max_stdout_bytes": self.max_stdout_bytes,
+                    "max_stderr_bytes": self.max_stderr_bytes,
+                }
+                with open(spec_path, "w", encoding="utf-8") as fh:
+                    json.dump(spec_payload, fh, ensure_ascii=False)
+
+                cmd = [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    str(self.bootstrap_path),
+                    spec_path,
+                ]
+                env = _build_minimal_env(tmpdir)
+                popen_kwargs: dict[str, Any] = {
+                    "cwd": tmpdir,
+                    "env": env,
+                    "stdin": subprocess.DEVNULL,
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.PIPE,
+                }
+                if os.name == "nt":
+                    job_guard = _Win32JobGuard(
+                        memory_limit_mb=self.memory_limit_mb,
+                        cpu_time_limit_sec=timeout_val + 0.5,
+                    )
+                    if not job_guard.handle:
+                        return None
+                    popen_kwargs["creationflags"] = (
+                        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                        | _CREATE_SUSPENDED
+                    )
+                else:
+                    popen_kwargs["preexec_fn"] = _make_posix_preexec_fn(
+                        self.memory_limit_mb, timeout_val
+                    )
+
+                proc = subprocess.Popen(cmd, **popen_kwargs)
+                if job_guard is not None:
+                    if not job_guard.assign(proc) or not _resume_suspended_win32_process(proc):
+                        _kill_process_tree(proc, job_guard)
+                        return None
+
+                overflow_event = threading.Event()
+                kill_lock = threading.Lock()
+
+                def _trigger_kill() -> None:
+                    with kill_lock:
+                        if proc is not None:
+                            _kill_process_tree(proc, job_guard)
+
+                raw_stdout_cap = max(
+                    self.max_stdout_bytes * 4 * len(batch_cases) + 32_768,
+                    131_072,
                 )
+                stdout_reader = _BoundedPipeReader(
+                    proc.stdout, raw_stdout_cap, overflow_event, _trigger_kill
+                )
+                stderr_reader = _BoundedPipeReader(
+                    proc.stderr, self.max_stderr_bytes * max(2, len(batch_cases)), overflow_event, _trigger_kill
+                )
+                stdout_reader.start()
+                stderr_reader.start()
 
-            # Phân tích gói JSON đánh dấu bằng nonce 128-bit
-            start_marker = f"<<<PY10_RES_{nonce}>>>"
-            end_marker = f"<<<END_{nonce}>>>"
-            start_idx = raw_stdout_text.rfind(start_marker)
-            end_idx = (
-                raw_stdout_text.find(end_marker, start_idx + len(start_marker))
-                if start_idx != -1
-                else -1
-            )
+                deadline = time.monotonic() + timeout_val
+                timed_out = False
+                while proc.poll() is None:
+                    if overflow_event.is_set():
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        timed_out = True
+                        _trigger_kill()
+                        break
+                    try:
+                        proc.wait(timeout=min(0.05, remaining))
+                    except subprocess.TimeoutExpired:
+                        continue
 
-            if start_idx != -1 and end_idx != -1:
-                json_blob = raw_stdout_text[start_idx + len(start_marker) : end_idx]
+                stdout_reader.join(timeout=0.5)
+                stderr_reader.join(timeout=0.5)
+                if overflow_event.is_set() or timed_out or (proc.returncode in _WINDOWS_JOB_TIME_CODES):
+                    return None
+
+                raw_stdout_text = stdout_reader.get_bytes().decode("utf-8", errors="replace")
+                start_marker = f"<<<PY10_RES_{nonce}>>>"
+                end_marker = f"<<<END_{nonce}>>>"
+                start_idx = raw_stdout_text.rfind(start_marker)
+                end_idx = (
+                    raw_stdout_text.find(end_marker, start_idx + len(start_marker))
+                    if start_idx != -1
+                    else -1
+                )
+                if start_idx == -1 or end_idx == -1:
+                    return None
                 try:
-                    runner_data = json.loads(json_blob)
+                    runner_data = json.loads(
+                        raw_stdout_text[start_idx + len(start_marker) : end_idx]
+                    )
                 except json.JSONDecodeError:
-                    runner_data = None
+                    return None
+                if not isinstance(runner_data, dict):
+                    return None
+                raw_list = runner_data.get("batch_results")
+                if not isinstance(raw_list, list) or len(raw_list) != len(batch_cases):
+                    return None
 
-                if isinstance(runner_data, dict):
-                    student_out = str(runner_data.get("stdout", ""))
+                out_results: list[SandboxRunResult] = []
+                for item in raw_list:
+                    student_out = str(item.get("stdout", ""))
                     if len(student_out.encode("utf-8")) > self.max_stdout_bytes:
                         student_out = (
                             student_out.encode("utf-8")[: self.max_stdout_bytes]
                             .decode("utf-8", errors="ignore")
                         )
-                    student_err = sanitize_error_message(
-                        str(runner_data.get("stderr", "")), extra_paths=(tmpdir,)
+                    out_results.append(
+                        SandboxRunResult(
+                            status=str(item.get("status", "RUNTIME_ERROR")),
+                            stdout=student_out,
+                            stderr=sanitize_error_message(
+                                str(item.get("stderr", "")), extra_paths=(tmpdir,)
+                            ),
+                            return_value=item.get("return_value"),
+                            error_type=str(item.get("error_type", "")),
+                            error_line=item.get("error_line"),
+                            sanitized_error_msg=sanitize_error_message(
+                                str(item.get("error_msg", "")), extra_paths=(tmpdir,)
+                            ),
+                            execution_time_ms=float(item.get("execution_time_ms", 0.0)),
+                            ast_features=inspection.features,
+                        )
                     )
-                    err_msg = sanitize_error_message(
-                        str(runner_data.get("error_msg", "")), extra_paths=(tmpdir,)
-                    )
-                    return SandboxRunResult(
-                        status=str(runner_data.get("status", "RUNTIME_ERROR")),
-                        stdout=student_out,
-                        stderr=student_err,
-                        return_value=runner_data.get("return_value"),
-                        error_type=str(runner_data.get("error_type", "")),
-                        error_line=runner_data.get("error_line"),
-                        sanitized_error_msg=err_msg,
-                        execution_time_ms=float(
-                            runner_data.get("execution_time_ms", elapsed_ms)
-                        ),
-                        ast_features=inspection.features,
-                    )
-
-            # Tiến trình con dừng bất thường không kịp ghi gói nonce (thường do OOM ở mức OS)
-            exit_code = proc.returncode
-            is_oom = (
-                (exit_code in _WINDOWS_OOM_CODES)
-                or (os.name != "nt" and exit_code in (-9, 137))
-                or ("MemoryError" in raw_stderr_text)
-                or ("MemoryError" in raw_stdout_text)
-            )
-            if is_oom:
-                return SandboxRunResult(
-                    status="MEMORY_LIMIT_EXCEEDED",
-                    stdout="",
-                    stderr=sanitize_error_message(raw_stderr_text, extra_paths=(tmpdir,)),
-                    return_value=None,
-                    error_type="MemoryError",
-                    error_line=None,
-                    sanitized_error_msg=(
-                        f"Chương trình vượt quá giới hạn bộ nhớ {self.memory_limit_mb} MB."
-                    ),
-                    execution_time_ms=elapsed_ms,
-                    ast_features=inspection.features,
-                )
-
-            sanitized_err = sanitize_error_message(
-                raw_stderr_text or f"Tiến trình thực thi kết thúc bất thường (mã thoát {exit_code}).",
-                extra_paths=(tmpdir,),
-            )
-            return SandboxRunResult(
-                status="RUNTIME_ERROR",
-                stdout="",
-                stderr=sanitized_err,
-                return_value=None,
-                error_type="RuntimeError",
-                error_line=None,
-                sanitized_error_msg=sanitized_err,
-                execution_time_ms=elapsed_ms,
-                ast_features=inspection.features,
-            )
-
-        finally:
-            if proc is not None and proc.poll() is None:
-                _kill_process_tree(proc, job_guard)
-            if job_guard is not None:
-                job_guard.close()
-            _safe_rmtree(tmpdir)
+                return out_results
+            finally:
+                if proc is not None and proc.poll() is None:
+                    _kill_process_tree(proc, job_guard)
+                if job_guard is not None:
+                    job_guard.close()
+                _safe_rmtree(tmpdir)
 
 
 class DockerSandbox(SandboxExecutor):
@@ -824,6 +1139,7 @@ class DockerSandbox(SandboxExecutor):
         allowed_imports: tuple[str, ...] = ("math",),
         allow_global: bool = False,
         allow_try_except: bool = False,
+        forbid_neg_step_slice: bool = False,
         var_overrides: Optional[dict[str, Any]] = None,
         entry_function: str = "",
         call_args: Optional[list[Any]] = None,

@@ -227,6 +227,175 @@ class TestSecurityASTGate(unittest.TestCase):
         self.assertIn("open", FORBIDDEN_NAMES)
         self.assertIn("eval", FORBIDDEN_NAMES)
 
+    # ------------------------------------------------------------------
+    # Pha 4 (TT-01): Kiểm thử hồi quy chuyên sâu SB-01, SB-03, AG-04
+    # ------------------------------------------------------------------
+    def test_blocks_match_class_dunder_globals_bypass(self) -> None:
+        poc = (
+            "def f():\n"
+            "    return 1\n"
+            "match f:\n"
+            "    case object(__globals__=g):\n"
+            "        print(g)\n"
+        )
+        res = self.gate.inspect(poc)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+
+    def test_blocks_match_mapping_and_match_sequence_patterns(self) -> None:
+        payloads = [
+            "x = {'a': 1}\nmatch x:\n    case {'a': v, **rest}:\n        print(v)\n",
+            "x = [1, 2, 3]\nmatch x:\n    case [first, * tail]:\n        print(first)\n",
+            "x = 1\nmatch x:\n    case 1 | 2 as y:\n        print(y)\n",
+        ]
+        for code in payloads:
+            res = self.gate.inspect(code)
+            self.assertFalse(res.ok, f"Match-case must be blocked: {code}")
+            self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+
+    def test_blocks_type_builtin_on_builtin_callable_and_functions(self) -> None:
+        for bad in (
+            "print(type(input))",
+            "print(type(print))",
+            "print(type(len))",
+            "def f():\n    return 1\nprint(type(f))\n",
+        ):
+            res = self.gate.inspect(bad)
+            self.assertFalse(res.ok, f"type(fn) bypass must be blocked: {bad}")
+            self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+
+    def test_allows_single_arg_type_on_primitive_expressions(self) -> None:
+        for good in (
+            "x = 42\nprint(type(x) == int)\n",
+            "s = 'tin10'\nprint(type(s) is str)\n",
+            "a = [1, 2]\nprint(type(a[0]) == int)\n",
+        ):
+            res = self.gate.inspect(good)
+            self.assertTrue(res.ok, res.error_msg)
+
+    def test_blocks_slice_builtin_call_and_name_aliasing(self) -> None:
+        for bad in (
+            "s = 'python'\nprint(s[slice(None, None, -1)])\n",
+            "sl = slice\ns = 'abc'\nprint(sl(0, 2))\n",
+        ):
+            res = self.gate.inspect(bad)
+            self.assertFalse(res.ok, f"slice builtin must be blocked: {bad}")
+            self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+            self.assertIn("slice", FORBIDDEN_NAMES)
+
+    def test_detects_negative_and_dynamic_step_slices_for_rubric(self) -> None:
+        r_const_neg = self.gate.inspect("s = 'abc'\nprint(s[::-1])\n")
+        self.assertTrue(r_const_neg.ok)
+        assert r_const_neg.features is not None
+        self.assertTrue(r_const_neg.features.uses_neg_step_slice)
+
+        r_expr_neg = self.gate.inspect("s = 'abc'\nprint(s[::1 - 2])\n")
+        self.assertTrue(r_expr_neg.ok)
+        assert r_expr_neg.features is not None
+        self.assertTrue(r_expr_neg.features.uses_neg_step_slice)
+
+        r_dyn = self.gate.inspect("s = 'abc'\nk = -1\nprint(s[::k])\n")
+        self.assertTrue(r_dyn.ok)
+        assert r_dyn.features is not None
+        self.assertTrue(
+            r_dyn.features.uses_neg_step_slice
+            or getattr(r_dyn.features, "uses_dynamic_step_slice", False)
+        )
+
+    def test_positive_constant_slice_step_does_not_flag_neg_step(self) -> None:
+        r_pos = self.gate.inspect("s = 'abcdef'\nprint(s[1:5:2])\nprint(s[:3])\n")
+        self.assertTrue(r_pos.ok)
+        assert r_pos.features is not None
+        self.assertFalse(r_pos.features.uses_neg_step_slice)
+
+    def test_blocks_global_by_default_and_allows_for_lessons_28_31_32(self) -> None:
+        from student_module.schemas.normalizer import SchemaNormalizer
+        from pathlib import Path
+
+        code_global = "dem = 0\ndef cap_nhat():\n    global dem\n    dem += 1\ncap_nhat()\nprint(dem)\n"
+        self.assertFalse(self.gate.inspect(code_global, allow_global=False).ok)
+        self.assertTrue(self.gate.inspect(code_global, allow_global=True).ok)
+
+        repo_root = Path(__file__).resolve().parents[2]
+        norm = SchemaNormalizer(
+            repo_root / "data" / "ma_tran_de.json",
+            repo_root / "data" / "grounded_glossary.json",
+        )
+        for allowed_lesson in ("Bài 28", "Bài 31", "Bài 32"):
+            item = norm.normalize_item(
+                {
+                    "bai_hoc": allowed_lesson,
+                    "muc_do": "VD",
+                    "loai_cau_hoi": "ESSAY_CODE",
+                    "question_json": {
+                        "tinh_huong": "Biến toàn cục.",
+                        "yeu_cau_hoc_sinh": "Cập nhật biến toàn cục.",
+                        "dap_an_mau": code_global,
+                    },
+                }
+            )
+            self.assertTrue(item.public.allow_global, f"{allowed_lesson} must allow global")
+
+        for disallowed_lesson in ("Bài 16", "Bài 20", "Bài 26", "Bài 27", "Bài 29", "Bài 30"):
+            item = norm.normalize_item(
+                {
+                    "bai_hoc": disallowed_lesson,
+                    "muc_do": "TH",
+                    "loai_cau_hoi": "ESSAY_CODE",
+                    "question_json": {
+                        "tinh_huong": "Hàm cục bộ.",
+                        "yeu_cau_hoc_sinh": "Tính tổng.",
+                        "dap_an_mau": "x = 1\nprint(x)\n",
+                    },
+                }
+            )
+            self.assertFalse(item.public.allow_global, f"{disallowed_lesson} must NOT allow global")
+
+    def test_nested_function_does_not_masquerade_as_top_level_function(self) -> None:
+        code = (
+            "def outer(n):\n"
+            "    def inner():\n"
+            "        return 99\n"
+            "    print(n)\n"
+        )
+        res = self.gate.inspect(code)
+        self.assertTrue(res.ok)
+        assert res.features is not None
+        self.assertEqual(res.features.defined_functions, ("outer",))
+        self.assertNotIn("inner", res.features.defined_functions)
+        top_fns = getattr(res.features, "top_level_functions", ())
+        self.assertEqual(top_fns, ("outer",))
+
+    def test_blocks_unwhitelisted_imports_even_when_math_allowed(self) -> None:
+        r_random = self.gate.inspect("import random\nprint(random.randint(1, 5))\n", allowed_imports=("math",))
+        self.assertFalse(r_random.ok)
+        self.assertEqual(r_random.error_type, "SECURITY_VIOLATION")
+
+        r_from_sys = self.gate.inspect("from sys import modules\n", allowed_imports=("math",))
+        self.assertFalse(r_from_sys.ok)
+        self.assertEqual(r_from_sys.error_type, "SECURITY_VIOLATION")
+
+    def test_blocks_dunder_attribute_and_private_attribute_access(self) -> None:
+        for bad in (
+            "x = []\nprint(x.__class__)\n",
+            "x = []\nprint(x._hidden_attr)\n",
+            "def __hack__():\n    return 1\n",
+        ):
+            res = self.gate.inspect(bad)
+            self.assertFalse(res.ok, f"Must block private/dunder: {bad}")
+            self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+
+    def test_empty_and_comment_only_code_produces_zero_stmt_count(self) -> None:
+        r_empty = self.gate.inspect("   \n# chi co ghi chu\n")
+        self.assertTrue(r_empty.ok)
+        assert r_empty.features is not None
+        self.assertEqual(r_empty.features.stmt_count, 0)
+
+    def test_blocks_dynamic_star_import(self) -> None:
+        res = self.gate.inspect("from math import *\nprint(sqrt(9))\n", allowed_imports=("math",))
+        self.assertFalse(res.ok)
+        self.assertEqual(res.error_type, "SECURITY_VIOLATION")
+
 
 if __name__ == "__main__":
     unittest.main()

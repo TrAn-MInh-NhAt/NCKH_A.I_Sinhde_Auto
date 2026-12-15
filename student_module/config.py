@@ -170,6 +170,7 @@ class StudentModuleConfig:
     tier2_num_predict: int = 180
     ollama_temperature: float = 0.20
     ollama_keep_alive: str = "5m"
+    ollama_request_timeout_sec: float = 20.0
     vram_acquire_timeout_sec: float = 25.0
 
     # Cấu hình OpenAI-compatible REST (Groq / OpenRouter / Gemini)
@@ -177,12 +178,20 @@ class StudentModuleConfig:
     api_key: str = ""
     api_model: str = ""
     api_timeout_sec: float = 20.0
+    api_temperature: float = 0.35
 
-    # Bảo vệ triển khai Internet Cloud & lớp học
+    # Bảo vệ triển khai Internet Cloud, phân quyền GV/HS & giới hạn tài nguyên
     classroom_passcode: Optional[str] = None
+    teacher_pin: Optional[str] = None
+    teacher_pin_hash: Optional[str] = None
     rate_limit_per_min: int = 15
+    max_concurrent_sandboxes: int = 4
 
-    # Đường dẫn dữ liệu neo vào repo_root (tự động điền nếu để None)
+    # Lưu trữ bền vững (hỗ trợ volume ngoài qua STUDENT_DATA_DIR chống mất dữ liệu ephemeral)
+    student_data_dir: Optional[Path] = None
+    student_db_backend: str = "sqlite"
+
+    # Đường dẫn dữ liệu neo vào repo_root / student_data_dir (tự động điền nếu để None)
     exam_vault_path: Optional[Path] = None
     legacy_question_bank_path: Optional[Path] = None
     practice_vault_path: Optional[Path] = None
@@ -217,6 +226,20 @@ class StudentModuleConfig:
             if self.classroom_passcode and str(self.classroom_passcode).strip()
             else None,
         )
+        object.__setattr__(
+            self,
+            "teacher_pin",
+            str(self.teacher_pin).strip()
+            if self.teacher_pin and str(self.teacher_pin).strip()
+            else None,
+        )
+        object.__setattr__(
+            self,
+            "teacher_pin_hash",
+            str(self.teacher_pin_hash).strip().lower()
+            if self.teacher_pin_hash and str(self.teacher_pin_hash).strip()
+            else None,
+        )
         object.__setattr__(self, "ollama_num_ctx", max(512, int(self.ollama_num_ctx)))
         object.__setattr__(
             self, "tier1_num_predict", max(32, int(self.tier1_num_predict))
@@ -226,26 +249,61 @@ class StudentModuleConfig:
         )
         object.__setattr__(
             self,
+            "ollama_request_timeout_sec",
+            max(1.0, float(self.ollama_request_timeout_sec)),
+        )
+        object.__setattr__(
+            self,
             "vram_acquire_timeout_sec",
             max(0.1, float(self.vram_acquire_timeout_sec)),
         )
         object.__setattr__(
+            self,
+            "api_timeout_sec",
+            max(1.0, float(self.api_timeout_sec)),
+        )
+        object.__setattr__(
+            self,
+            "api_temperature",
+            max(0.0, min(2.0, float(self.api_temperature))),
+        )
+        object.__setattr__(
             self, "rate_limit_per_min", max(1, int(self.rate_limit_per_min))
         )
+        object.__setattr__(
+            self,
+            "max_concurrent_sandboxes",
+            max(1, int(self.max_concurrent_sandboxes)),
+        )
+        object.__setattr__(
+            self,
+            "student_db_backend",
+            str(self.student_db_backend or "sqlite").strip().lower() or "sqlite",
+        )
 
-        data_dir = root / "data"
+        repo_data_dir = root / "data"
+        if self.student_data_dir is not None:
+            mutable_dir = Path(self.student_data_dir)
+            if not mutable_dir.is_absolute():
+                mutable_dir = (root / mutable_dir).resolve()
+            else:
+                mutable_dir = mutable_dir.resolve()
+            object.__setattr__(self, "student_data_dir", mutable_dir)
+        else:
+            mutable_dir = repo_data_dir
+
         defaults: dict[str, Path] = {
-            "exam_vault_path": data_dir / "exam_vault.json",
-            "legacy_question_bank_path": data_dir / "question_bank.json",
-            "practice_vault_path": data_dir / "practice_vault.json",
-            "practice_recent_path": data_dir / "practice_recent_blueprints.json",
+            "exam_vault_path": mutable_dir / "exam_vault.json",
+            "legacy_question_bank_path": repo_data_dir / "question_bank.json",
+            "practice_vault_path": mutable_dir / "practice_vault.json",
+            "practice_recent_path": mutable_dir / "practice_recent_blueprints.json",
             "seed_pack_path": root / "student_module" / "data" / "seed_practice_pack.json",
-            "telemetry_db_path": data_dir / "student_telemetry.db",
-            "redaction_audit_path": data_dir / "redaction_audit.jsonl",
-            "vram_lock_path": data_dir / ".gpu_vram.lock",
-            "ma_tran_path": data_dir / "ma_tran_de.json",
-            "glossary_path": data_dir / "grounded_glossary.json",
-            "chroma_sqlite_path": data_dir / "chroma_db_v2" / "chroma.sqlite3",
+            "telemetry_db_path": mutable_dir / "student_telemetry.db",
+            "redaction_audit_path": mutable_dir / "redaction_audit.jsonl",
+            "vram_lock_path": mutable_dir / ".gpu_vram.lock",
+            "ma_tran_path": repo_data_dir / "ma_tran_de.json",
+            "glossary_path": repo_data_dir / "grounded_glossary.json",
+            "chroma_sqlite_path": repo_data_dir / "chroma_db_v2" / "chroma.sqlite3",
         }
         for attr_name, default_path in defaults.items():
             current = getattr(self, attr_name)
@@ -262,14 +320,17 @@ class StudentModuleConfig:
     @property
     def is_external_api_permitted(self) -> bool:
         """
-        API ngoài chỉ được phép khi KHÔNG ở chế độ classroom_pilot và đã bật
-        tường minh chế độ openai_compatible_redacted hoặc allow_external_api_fallback.
+        API ngoài chỉ được phép khi KHÔNG ở chế độ classroom_pilot VÀ đã bật
+        tường minh allow_external_api_fallback kèm api_base_url + api_model hợp lệ
+        (đồng bộ 100% với PrivacyRedactedAPIAdapter._assert_security_gates).
         """
         if self.is_classroom_pilot:
             return False
-        if self.inference_mode == "openai_compatible_redacted":
-            return True
-        return self.allow_external_api_fallback
+        if not self.allow_external_api_fallback:
+            return False
+        return bool(str(self.api_base_url).strip()) and bool(
+            str(self.api_model).strip()
+        )
 
     def with_overrides(self, **kwargs: Any) -> "StudentModuleConfig":
         """Tạo bản sao cấu hình với các trường ghi đè phục vụ kiểm thử/nhúng."""
@@ -325,17 +386,51 @@ class StudentModuleConfig:
             _get("OLLAMA_TEMPERATURE", default="0.20"), 0.20
         )
         ollama_keep_alive = _get("OLLAMA_KEEP_ALIVE", default="5m")
+        ollama_req_timeout = _parse_float(
+            _get("OLLAMA_REQUEST_TIMEOUT_SEC", default="20.0"), 20.0
+        )
         vram_timeout = _parse_float(
             _get("VRAM_ACQUIRE_TIMEOUT_SEC", default="25.0"), 25.0
         )
 
-        api_base_url = _get("INFERENCE_BASE_URL", "STUDENT_API_BASE_URL", default="")
-        api_key = _get("INFERENCE_API_KEY", "STUDENT_API_KEY", default="")
-        api_model = _get("INFERENCE_MODEL", "STUDENT_API_MODEL", default="")
-        api_timeout = _parse_float(_get("INFERENCE_API_TIMEOUT_SEC", default="20.0"), 20.0)
+        api_base_url = _get(
+            "INFERENCE_BASE_URL", "STUDENT_API_BASE_URL", "API_BASE_URL", default=""
+        )
+        api_key = _get("INFERENCE_API_KEY", "STUDENT_API_KEY", "API_KEY", default="")
+        api_model = _get(
+            "INFERENCE_MODEL", "STUDENT_API_MODEL", "API_MODEL", default=""
+        )
+        api_timeout = _parse_float(
+            _get(
+                "INFERENCE_API_TIMEOUT_SEC",
+                "STUDENT_API_TIMEOUT_SEC",
+                "API_TIMEOUT_SEC",
+                default="20.0",
+            ),
+            20.0,
+        )
+        api_temperature = _parse_float(
+            _get(
+                "INFERENCE_API_TEMPERATURE",
+                "STUDENT_API_TEMPERATURE",
+                "API_TEMPERATURE",
+                default="0.35",
+            ),
+            0.35,
+        )
 
         passcode = _get("CLASSROOM_PASSCODE", default="") or None
+        teacher_pin = _get("STUDENT_TEACHER_PIN", "TEACHER_PIN", default="") or None
+        teacher_pin_hash = (
+            _get("STUDENT_TEACHER_PIN_HASH", "TEACHER_PIN_HASH", default="") or None
+        )
         rate_limit = _parse_int(_get("RATE_LIMIT_PER_MIN", default="15"), 15)
+        default_sandboxes = min(4, max(2, os.cpu_count() or 2))
+        max_sandboxes = _parse_int(
+            _get("MAX_CONCURRENT_SANDBOXES", default=str(default_sandboxes)),
+            default_sandboxes,
+        )
+        db_backend = _get("STUDENT_DB_BACKEND", default="sqlite") or "sqlite"
 
         def _opt_path(*keys: str) -> Optional[Path]:
             raw = _get(*keys, default="")
@@ -353,13 +448,20 @@ class StudentModuleConfig:
             tier2_num_predict=tier2_num_predict,
             ollama_temperature=ollama_temperature,
             ollama_keep_alive=ollama_keep_alive,
+            ollama_request_timeout_sec=ollama_req_timeout,
             vram_acquire_timeout_sec=vram_timeout,
             api_base_url=api_base_url,
             api_key=api_key,
             api_model=api_model,
             api_timeout_sec=api_timeout,
+            api_temperature=api_temperature,
             classroom_passcode=passcode,
+            teacher_pin=teacher_pin,
+            teacher_pin_hash=teacher_pin_hash,
             rate_limit_per_min=rate_limit,
+            max_concurrent_sandboxes=max_sandboxes,
+            student_data_dir=_opt_path("STUDENT_DATA_DIR"),
+            student_db_backend=db_backend,
             exam_vault_path=_opt_path("STUDENT_EXAM_VAULT_PATH"),
             legacy_question_bank_path=_opt_path("STUDENT_LEGACY_BANK_PATH"),
             practice_vault_path=_opt_path("STUDENT_PRACTICE_VAULT_PATH"),

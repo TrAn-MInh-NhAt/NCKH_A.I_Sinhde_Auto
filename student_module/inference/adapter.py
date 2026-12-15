@@ -18,6 +18,7 @@ Kiến trúc Dual-Profile thống nhất cho Gia sư Socratic 3 Tầng:
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import re
@@ -317,6 +318,140 @@ class InferenceAdapter(ABC):
         """Sinh gợi ý Socratic Tầng 1–2 hoặc trả lời câu hỏi khái niệm ở S4."""
 
 
+def _extract_ast_pedagogical_cues(
+    student_code: str,
+    error_line: Optional[int],
+    public_item: PublicItemDTO,
+) -> list[str]:
+    """
+    Phân tích AST 0-VRAM trên bài nộp của học sinh (`SOC-01`) để neo gợi ý Socratic
+    trực tiếp vào tên biến, vòng lặp, điều kiện biên hoặc hàm cụ thể học sinh vừa viết
+    (tuyệt đối không chèn mã sửa sẵn).
+    """
+    raw = str(student_code or "").strip()
+    if not raw:
+        return []
+    from student_module.inference.redactor import scrub_vietnamese_pii
+
+    scrubbed_code, _ = scrub_vietnamese_pii(raw, scrub_quoted_name_vars=True)
+    try:
+        tree = ast.parse(scrubbed_code, mode="exec")
+    except SyntaxError:
+        return []
+
+    cues: list[str] = []
+
+    # 1. Kiểm tra hàm có print() nhưng thiếu return giá trị
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            has_print = any(
+                isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Name)
+                and sub.func.id == "print"
+                for sub in ast.walk(node)
+            )
+            has_val_return = any(
+                isinstance(sub, ast.Return) and sub.value is not None
+                for sub in ast.walk(node)
+            )
+            if has_print and not has_val_return:
+                cues.append(
+                    f"Trong hàm `{node.name}` (dòng {node.lineno}), em đang dùng lệnh in ra màn hình "
+                    "nhưng chưa có câu lệnh trả về giá trị từ hàm — hãy phân biệt giữa in hiển thị và trả kết quả về nơi gọi hàm."
+                )
+
+    # 2. Kiểm tra range(...) dễ hụt cận cuối stop - 1
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "range"
+            and len(node.args) in (1, 2)
+        ):
+            stop_arg = node.args[-1]
+            if isinstance(stop_arg, ast.Name):
+                cues.append(
+                    f"Tại vòng lặp dùng `range` (dòng {node.lineno}) với cận dừng là biến `{stop_arg.id}`, "
+                    f"em hãy nhớ vùng giá trị dừng ở `{stop_arg.id}` trừ đi một đơn vị — cận cuối đã bao gồm phần tử đề yêu cầu chưa?"
+                )
+                break
+
+    # 3. Kiểm tra gán lại biến tích lũy = 0 / '' / [] ngay bên trong thân vòng lặp
+    for loop_node in [n for n in ast.walk(tree) if isinstance(n, (ast.For, ast.While))]:
+        for sub in loop_node.body:
+            if isinstance(sub, ast.Assign) and len(sub.targets) == 1 and isinstance(sub.targets[0], ast.Name):
+                t_name = sub.targets[0].id
+                is_zero_reset = (
+                    isinstance(sub.value, ast.Constant) and sub.value.value in (0, 0.0, "")
+                ) or (isinstance(sub.value, ast.List) and len(sub.value.elts) == 0)
+                if is_zero_reset:
+                    cues.append(
+                        f"Biến `{t_name}` đang được khởi tạo lại ở dòng {sub.lineno} ngay bên trong thân vòng lặp — "
+                        f"điều gì xảy ra với kết quả tích lũy của `{t_name}` qua từng lượt lặp?"
+                    )
+                    break
+
+    # 4. Kiểm tra vòng lặp while không cập nhật biến điều kiện trong thân vòng lặp
+    for w_node in [n for n in ast.walk(tree) if isinstance(n, ast.While)]:
+        cond_vars = {
+            sub.id
+            for sub in ast.walk(w_node.test)
+            if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load)
+        }
+        updated_vars: set[str] = set()
+        for sub in ast.walk(w_node):
+            if sub is w_node.test:
+                continue
+            if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+                updated_vars.add(sub.id)
+            elif isinstance(sub, ast.AugAssign) and isinstance(sub.target, ast.Name):
+                updated_vars.add(sub.target.id)
+        missing_update = sorted(cond_vars - updated_vars)
+        if missing_update:
+            cues.append(
+                f"Ở vòng lặp `while` (dòng {w_node.lineno}), biến điều kiện `{missing_update[0]}` "
+                "chưa thấy được thay đổi trong thân vòng lặp — liệu điều kiện dừng có thể đạt tới không?"
+            )
+            break
+
+    # 5. Kiểm tra phép so sánh biên (<, >, <=, >=)
+    op_labels = {
+        ast.Gt: "lớn hơn nghiêm ngặt",
+        ast.Lt: "nhỏ hơn nghiêm ngặt",
+        ast.GtE: "lớn hơn hoặc bằng",
+        ast.LtE: "nhỏ hơn hoặc bằng",
+        ast.Eq: "so sánh bằng",
+    }
+    comp_nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Compare) and n.ops]
+    if comp_nodes:
+        target_comp = comp_nodes[0]
+        if error_line is not None:
+            comp_nodes.sort(key=lambda c: abs(getattr(c, "lineno", 0) - error_line))
+            target_comp = comp_nodes[0]
+        op_desc = op_labels.get(type(target_comp.ops[0]), "so sánh")
+        left_var = target_comp.left.id if isinstance(target_comp.left, ast.Name) else "biểu thức vế trái"
+        cues.append(
+            f"Tại điều kiện {op_desc} của `{left_var}` (dòng {target_comp.lineno}), "
+            "em hãy thử thay giá trị chạm đúng mốc biên của đề bài để kiểm tra dấu bằng có cần thiết hay không."
+        )
+
+    # 6. Nếu bài làm chưa rơi vào 5 mẫu trên nhưng có biến gán mức đỉnh, neo theo tên biến của học sinh
+    if not cues:
+        user_vars = [
+            stmt.targets[0].id
+            for stmt in tree.body
+            if isinstance(stmt, ast.Assign)
+            and len(stmt.targets) == 1
+            and isinstance(stmt.targets[0], ast.Name)
+        ]
+        if user_vars:
+            cues.append(
+                f"Em hãy theo dõi giá trị của biến `{user_vars[0]}` qua từng bước thực hiện để xem thời điểm kết quả bắt đầu lệch khỏi yêu cầu đề bài."
+            )
+
+    return cues[:2]
+
+
 class DeterministicTemplateAdapter(InferenceAdapter):
     """
     Bộ sinh gợi ý Socratic tất định 0-VRAM (`deterministic_offline`), độ trễ < 50 ms,
@@ -353,7 +488,24 @@ class DeterministicTemplateAdapter(InferenceAdapter):
             public_item.bai_hoc, keywords=keywords, max_chars=420
         )
 
-    def _format_sgk_anchor(self, cue: Mapping[str, Any]) -> str:
+    def _format_sgk_anchor(
+        self,
+        cue: Mapping[str, Any],
+        public_item: Optional[PublicItemDTO] = None,
+    ) -> str:
+        def _mentions_any_public_mcq_choice(text: str) -> bool:
+            if public_item is None or public_item.loai_cau_hoi != "MCQ" or not public_item.choices:
+                return False
+            stem_low = str(public_item.stem or "").lower()
+            txt_low = str(text or "").lower()
+            for opt_val in public_item.choices.values():
+                cand = str(opt_val or "").strip().lower()
+                if not cand or cand in stem_low:
+                    continue
+                if re.search(rf"(?<![0-9a-zA-ZÀ-ỹ_]){re.escape(cand)}(?![0-9a-zA-ZÀ-ỹ_])", txt_low):
+                    return True
+            return False
+
         terms = cue.get("glossary_terms") or []
         citation = str(cue.get("citation") or "").strip()
         if terms:
@@ -363,9 +515,14 @@ class DeterministicTemplateAdapter(InferenceAdapter):
             page = first.get("trang", "")
             page_txt = f" (SGK {first.get('bai_hoc', '')}, trang {page})" if page else ""
             if term_name and term_def:
+                if _mentions_any_public_mcq_choice(term_def):
+                    return (
+                        f"Kiến thức trọng tâm{page_txt} — **{term_name}**: "
+                        "Em hãy nhớ lại định nghĩa và quy tắc kết quả của mục này trong SGK để tự đối chiếu với 4 phương án."
+                    )
                 return f"Kiến thức trọng tâm{page_txt} — **{term_name}**: {term_def}"
         excerpt = str(cue.get("sgk_excerpt") or "").strip()
-        if excerpt:
+        if excerpt and not _mentions_any_public_mcq_choice(excerpt):
             ref = f" ({citation})" if citation else ""
             return f"Gợi nhớ SGK{ref}: {excerpt}"
         return f"Hãy xem lại kiến thức cốt lõi trong {citation or 'SGK Tin học 10 KNTT'}."
@@ -405,6 +562,7 @@ class DeterministicTemplateAdapter(InferenceAdapter):
         diagnosis: Optional[DeterministicErrorDiagnosisPacket],
         tier: int,
         cue: Mapping[str, Any],
+        student_submission: Any = "",
     ) -> str:
         sgk_anchor = self._format_sgk_anchor(cue)
         status = diagnosis.status if diagnosis else "WRONG_ANSWER"
@@ -413,6 +571,13 @@ class DeterministicTemplateAdapter(InferenceAdapter):
         err_msg = (diagnosis.sanitized_error_msg or "").strip() if diagnosis else ""
         violations = diagnosis.ast_rubric_violations if diagnosis else ()
         line_phrase = f" tại dòng {err_line}" if err_line else ""
+        raw_student_code = (
+            str(student_submission.get("code") or student_submission.get("student_code") or "")
+            if isinstance(student_submission, Mapping)
+            else str(student_submission or "")
+        )
+        student_code, _ = PayloadRedactor().redact_text(raw_student_code)
+        ast_cues = _extract_ast_pedagogical_cues(student_code, err_line, public_item)
 
         if tier <= 1:
             parts = [
@@ -513,6 +678,9 @@ class DeterministicTemplateAdapter(InferenceAdapter):
                     "Câu hỏi gợi mở: Nếu em tự chạy tay từng bước với một bộ dữ liệu nhỏ và theo dõi biến trung gian, "
                     "giá trị bắt đầu lệch khỏi mong đợi ở bước nào?"
                 )
+            if ast_cues:
+                for cue_line in ast_cues:
+                    parts.insert(-1, f"Quan sát trên mã bài làm của em: {cue_line}")
             return "\n".join(parts)
 
         # Tầng 2: Khung dàn ý 3 bước phi-thực-thi (chỗ trống `___`, 0 đoạn code chạy sẵn)
@@ -527,6 +695,8 @@ class DeterministicTemplateAdapter(InferenceAdapter):
             parts.append(
                 f"- **Lưu ý yêu cầu bắt buộc**: {'; '.join(violations[:2])}."
             )
+        for cue_line in ast_cues:
+            parts.append(f"- **Quan sát trên mã bài làm của em**: {cue_line}")
 
         mode = public_item.grading_mode
         if mode == "function_call" and public_item.entry_function:
@@ -581,7 +751,7 @@ class DeterministicTemplateAdapter(InferenceAdapter):
         tier: int,
         cue: Mapping[str, Any],
     ) -> str:
-        sgk_anchor = self._format_sgk_anchor(cue)
+        sgk_anchor = self._format_sgk_anchor(cue, public_item=public_item)
         if tier <= 1:
             return "\n".join(
                 [
@@ -686,7 +856,13 @@ class DeterministicTemplateAdapter(InferenceAdapter):
                 public_item, str(conceptual_question).strip(), cue
             )
         elif public_item.loai_cau_hoi == "ESSAY_CODE":
-            text = self._build_essay_code_hint(public_item, diagnosis, int(tier), cue)
+            text = self._build_essay_code_hint(
+                public_item,
+                diagnosis,
+                int(tier),
+                cue,
+                student_submission=student_submission,
+            )
         elif public_item.loai_cau_hoi == "MCQ":
             text = self._build_mcq_hint(public_item, int(tier), cue)
         elif public_item.loai_cau_hoi == "TRUE_FALSE":
@@ -721,7 +897,7 @@ class OllamaLocalAdapter(InferenceAdapter):
         config: StudentModuleConfig,
         vram_coordinator: Optional[VRAMCoordinator] = None,
         fallback_adapter: Optional[DeterministicTemplateAdapter] = None,
-        request_timeout_sec: float = 30.0,
+        request_timeout_sec: Optional[float] = None,
     ) -> None:
         self.config = config
         self.vram_coordinator = vram_coordinator or VRAMCoordinator(
@@ -729,7 +905,12 @@ class OllamaLocalAdapter(InferenceAdapter):
             acquire_timeout_sec=config.vram_acquire_timeout_sec,
         )
         self.fallback_adapter = fallback_adapter or DeterministicTemplateAdapter()
-        self.request_timeout_sec = max(1.0, float(request_timeout_sec))
+        resolved_timeout = (
+            config.ollama_request_timeout_sec
+            if request_timeout_sec is None
+            else request_timeout_sec
+        )
+        self.request_timeout_sec = max(1.0, float(resolved_timeout))
 
     @property
     def provider_name(self) -> str:
@@ -1052,7 +1233,31 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
             {"role": "user", "content": _truncate_to_tokens(user_prompt, 680)},
         ]
 
-        # Ghi nhật ký kiểm toán SHA-256 (0 PII) trước khi gửi mạng
+        base_clean = str(self.config.api_base_url or "").strip().rstrip("/")
+        model_clean = str(self.config.api_model or "").strip()
+        key_clean = str(self.config.api_key or "").strip()
+        is_local_endpoint = any(
+            host in base_clean.lower() for host in ("localhost", "127.0.0.1")
+        )
+
+        # Kiểm tra cấu hình hợp lệ TRƯỚC khi ghi nhật ký audit (chống ghi log giả khi fallback sớm — INF-02)
+        if not base_clean or not model_clean or (not is_local_endpoint and not key_clean):
+            logger.warning(
+                "Thiếu cấu hình INFERENCE_BASE_URL / INFERENCE_MODEL / INFERENCE_API_KEY, "
+                "hạ cấp sang DeterministicTemplateAdapter (không ghi audit giả)."
+            )
+            return self._fallback(
+                public_item,
+                diagnosis,
+                student_submission,
+                tier,
+                sgk_cue,
+                history,
+                conceptual_question,
+                redaction_count=redaction_count,
+            )
+
+        # Ghi nhật ký kiểm toán SHA-256 (0 PII) ngay trước khi thực sự gửi mạng
         self.redactor.log_audit(
             payload=redacted_payload,
             redaction_count=redaction_count,
@@ -1060,51 +1265,99 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
             vault_verified_practice=True,
         )
 
-        if not self.config.api_base_url or not self.config.api_model:
-            logger.warning(
-                "Thiếu INFERENCE_BASE_URL hoặc INFERENCE_MODEL, hạ cấp sang DeterministicTemplateAdapter."
-            )
-            return self._fallback(
-                public_item,
-                diagnosis,
-                student_submission,
-                tier,
-                sgk_cue,
-                history,
-                conceptual_question,
-                redaction_count=redaction_count,
-            )
-
-        base = self.config.api_base_url.rstrip("/")
-        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        url = (
+            base_clean
+            if base_clean.endswith("/chat/completions")
+            else f"{base_clean}/chat/completions"
+        )
         max_tokens = (
             self.config.tier1_num_predict
             if int(tier) <= 1
             else self.config.tier2_num_predict
         )
         body = {
-            "model": self.config.api_model,
+            "model": model_clean,
             "messages": messages,
             "max_tokens": int(max_tokens),
-            "temperature": float(self.config.ollama_temperature),
+            "temperature": float(self.config.api_temperature),
             "top_p": 0.85,
         }
         headers = {"Content-Type": "application/json"}
-        if self.config.api_key:
-            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        if key_clean:
+            headers["Authorization"] = f"Bearer {key_clean}"
 
         start = time.monotonic()
-        try:
-            resp = requests.post(
-                url,
-                headers=headers,
-                json=body,
-                timeout=self.config.api_timeout_sec,
-            )
-            if resp.status_code != 200:
+        backoff_delays = (0.15, 0.35)
+        for attempt_idx in range(len(backoff_delays) + 1):
+            try:
+                resp = requests.post(
+                    url,
+                    headers=headers,
+                    json=body,
+                    timeout=self.config.api_timeout_sec,
+                )
+                if resp.status_code in (429, 502, 503, 504) and attempt_idx < len(
+                    backoff_delays
+                ):
+                    time.sleep(backoff_delays[attempt_idx])
+                    continue
+                if resp.status_code != 200:
+                    logger.warning(
+                        "Redacted API trả HTTP %s, tự động hạ cấp sang DeterministicTemplateAdapter.",
+                        resp.status_code,
+                    )
+                    return self._fallback(
+                        public_item,
+                        diagnosis,
+                        student_submission,
+                        tier,
+                        sgk_cue,
+                        history,
+                        conceptual_question,
+                        redaction_count=redaction_count,
+                    )
+                data = resp.json()
+                choices = data.get("choices") or []
+                content = ""
+                if choices and isinstance(choices[0], Mapping):
+                    msg_obj = choices[0].get("message") or {}
+                    content = str(msg_obj.get("content") or "").strip()
+                if not content:
+                    return self._fallback(
+                        public_item,
+                        diagnosis,
+                        student_submission,
+                        tier,
+                        sgk_cue,
+                        history,
+                        conceptual_question,
+                        redaction_count=redaction_count,
+                    )
+                usage = data.get("usage") or {}
+                latency_ms = round((time.monotonic() - start) * 1000.0, 3)
+                return InferenceResponse(
+                    text=content,
+                    inference_provider=self.provider_name,
+                    latency_ms=latency_ms,
+                    prompt_tokens=int(
+                        usage.get("prompt_tokens")
+                        or sum(estimate_tokens(m["content"]) for m in messages)
+                    ),
+                    completion_tokens=int(
+                        usage.get("completion_tokens") or estimate_tokens(content)
+                    ),
+                    vram_wait_ms=0.0,
+                    redaction_count=redaction_count,
+                    fallback_used=False,
+                )
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                if attempt_idx < len(backoff_delays):
+                    time.sleep(backoff_delays[attempt_idx])
+                    continue
                 logger.warning(
-                    "Redacted API trả HTTP %s, tự động hạ cấp sang DeterministicTemplateAdapter.",
-                    resp.status_code,
+                    "Lỗi kết nối OpenAI-compatible API sau %d lần thử (%s), hạ cấp sang DeterministicTemplateAdapter.",
+                    attempt_idx + 1,
+                    exc,
                 )
                 return self._fallback(
                     public_item,
@@ -1116,13 +1369,11 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
                     conceptual_question,
                     redaction_count=redaction_count,
                 )
-            data = resp.json()
-            choices = data.get("choices") or []
-            content = ""
-            if choices and isinstance(choices[0], Mapping):
-                msg_obj = choices[0].get("message") or {}
-                content = str(msg_obj.get("content") or "").strip()
-            if not content:
+            except Exception as exc:
+                logger.warning(
+                    "Lỗi gọi OpenAI-compatible API (%s), hạ cấp sang DeterministicTemplateAdapter.",
+                    exc,
+                )
                 return self._fallback(
                     public_item,
                     diagnosis,
@@ -1133,38 +1384,17 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
                     conceptual_question,
                     redaction_count=redaction_count,
                 )
-            usage = data.get("usage") or {}
-            latency_ms = round((time.monotonic() - start) * 1000.0, 3)
-            return InferenceResponse(
-                text=content,
-                inference_provider=self.provider_name,
-                latency_ms=latency_ms,
-                prompt_tokens=int(
-                    usage.get("prompt_tokens")
-                    or sum(estimate_tokens(m["content"]) for m in messages)
-                ),
-                completion_tokens=int(
-                    usage.get("completion_tokens") or estimate_tokens(content)
-                ),
-                vram_wait_ms=0.0,
-                redaction_count=redaction_count,
-                fallback_used=False,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Lỗi gọi OpenAI-compatible API (%s), hạ cấp sang DeterministicTemplateAdapter.",
-                exc,
-            )
-            return self._fallback(
-                public_item,
-                diagnosis,
-                student_submission,
-                tier,
-                sgk_cue,
-                history,
-                conceptual_question,
-                redaction_count=redaction_count,
-            )
+
+        return self._fallback(
+            public_item,
+            diagnosis,
+            student_submission,
+            tier,
+            sgk_cue,
+            history,
+            conceptual_question,
+            redaction_count=redaction_count,
+        )
 
 
 def create_inference_adapter(

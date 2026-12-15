@@ -25,7 +25,11 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from student_module.config import StudentModuleConfig
 from student_module.data_access.question_vault import QuestionVault
 from student_module.data_access.sgk_store import SGKStore
-from student_module.data_access.storage import TelemetryStorage
+from student_module.data_access.storage import (
+    RateLimitExceededError,
+    SlidingWindowRateLimiter,
+    TelemetryStorage,
+)
 from student_module.inference.adapter import (
     DeterministicTemplateAdapter,
     InferenceAdapter,
@@ -45,6 +49,7 @@ from student_module.schemas.models import (
 from student_module.tutoring.leak_filter import LeakCheckResult, ThreeLayerLeakFilter
 from student_module.tutoring.state_machine import (
     S6_TIER3_VERIFIED_REVEAL,
+    S_SOLVED_INDEPENDENT,
     TERMINAL_STATES,
     SocraticStateMachine,
     StateTransitionError,
@@ -81,6 +86,8 @@ class TutorService:
         leak_filter: Optional[ThreeLayerLeakFilter] = None,
         state_machine: Optional[SocraticStateMachine] = None,
         vram_coordinator: Optional[VRAMCoordinator] = None,
+        rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+        enforce_rate_limit: bool = True,
     ) -> None:
         self.config = config
         self.vault = vault
@@ -96,7 +103,26 @@ class TutorService:
         )
         self.leak_filter = leak_filter or ThreeLayerLeakFilter()
         self.state_machine = state_machine or SocraticStateMachine()
-        self._last_attempt_ids: dict[str, str] = {}
+        self.enforce_rate_limit = bool(enforce_rate_limit)
+        self.rate_limiter = rate_limiter or SlidingWindowRateLimiter(
+            max_per_min=config.rate_limit_per_min,
+            storage=storage,
+        )
+
+    def _check_backend_rate_limit(self, student_pseudonym_id: str) -> None:
+        if self.enforce_rate_limit and self.rate_limiter is not None:
+            self.rate_limiter.enforce(
+                student_pseudonym_id,
+                max_per_min=self.config.rate_limit_per_min,
+            )
+
+    @staticmethod
+    def _assert_not_exam_mode(session: HintSessionState) -> None:
+        mode = str(getattr(session, "assessment_mode", "PRACTICE") or "PRACTICE").upper()
+        if mode in ("PRE_TEST", "POST_TEST"):
+            raise PermissionError(
+                "Chế độ Kiểm tra Pre/Post-test khóa toàn bộ gợi ý Socratic và đáp án chuẩn."
+            )
 
     def _resolve_grader(self) -> Optional[Any]:
         if self.grader is not None:
@@ -208,14 +234,42 @@ class TutorService:
     def start_session(
         self, student_pseudonym_id: str, content_uid: str
     ) -> HintSessionState:
-        """Khởi tạo phiên học tập Socratic mới tại `S0_UNATTEMPTED` (chỉ từ Vault B)."""
+        """Khởi tạo phiên học tập Socratic mới tại `S0_UNATTEMPTED` (chỉ từ Vault B) và lưu bền vào SQLite."""
         canonical = self._require_practice_canonical(content_uid)
-        pid = self.storage.ensure_student(student_pseudonym_id)
-        return HintSessionState(
-            session_id=f"SES_{uuid.uuid4().hex[:12]}",
-            student_pseudonym_id=pid,
-            content_uid=canonical.public.content_uid,
-        )
+        with self.storage.connection_scope():
+            pid = self.storage.ensure_student(student_pseudonym_id)
+            session = HintSessionState(
+                session_id=f"SES_{uuid.uuid4().hex[:12]}",
+                student_pseudonym_id=pid,
+                content_uid=canonical.public.content_uid,
+                assessment_mode="PRACTICE",
+            )
+            self.storage.save_session_state(session)
+        return session
+
+    def start_or_resume_session(
+        self, student_pseudonym_id: str, content_uid: str
+    ) -> HintSessionState:
+        """
+        Khôi phục phiên Socratic đang dở từ SQLite `sessions` sau khi bấm F5 / tải lại trang (`STOR-02`),
+        hoặc khởi tạo phiên mới nếu học sinh chưa từng mở câu hỏi này.
+        """
+        canonical = self._require_practice_canonical(content_uid)
+        with self.storage.connection_scope():
+            pid = self.storage.ensure_student(student_pseudonym_id)
+            existing = self.storage.load_session_state(
+                pid, canonical.public.content_uid, assessment_mode="PRACTICE"
+            )
+            if existing is not None:
+                return existing
+            session = HintSessionState(
+                session_id=f"SES_{uuid.uuid4().hex[:12]}",
+                student_pseudonym_id=pid,
+                content_uid=canonical.public.content_uid,
+                assessment_mode="PRACTICE",
+            )
+            self.storage.save_session_state(session)
+            return session
 
     def submit_attempt(
         self,
@@ -224,12 +278,13 @@ class TutorService:
         dwell_sec: float = 0.0,
     ) -> tuple[HintSessionState, DeterministicErrorDiagnosisPacket, str]:
         """
-        Xử lý 1 lần nộp bài của học sinh:
-        1. Kiểm tra Cổng `Attempt-Gating` + `AST Edit-Delta`.
-        2. Chấm bài qua `AutoGrader` -> `DeterministicErrorDiagnosisPacket`.
-        3. Cập nhật trạng thái `S0–S6`, tính điểm thành thạo điều chỉnh gợi ý.
-        4. Ghi `AttemptRecord` 25 cột vào `TelemetryStorage` và cập nhật `MasterySnapshot`.
+        Xử lý 1 lần nộp bài thực của học sinh:
+        1. Kiểm tra Rate-Limit Backend (`SB-05`) & Cổng `Attempt-Gating` + `AST Edit-Delta`.
+        2. Chấm bài qua `AutoGrader` -> `DeterministicErrorDiagnosisPacket` (0 lượt gọi LLM -> `grader_only`).
+        3. Cập nhật trạng thái `S0–S6` và lưu bền `HintSessionState` vào bảng `sessions` (`STOR-02`).
+        4. Ghi `AttemptRecord` vào `TelemetryStorage` và cập nhật batch `MasterySnapshot` (`STOR-01`).
         """
+        self._check_backend_rate_limit(session.student_pseudonym_id)
         canonical = self._require_practice_canonical(session.content_uid)
         public_item = canonical.public
         secret = canonical.secret
@@ -241,8 +296,13 @@ class TutorService:
             secret=secret,
         )
         if not pre_gate.allowed:
+            rejected_status = (
+                "NON_CODE_REJECTED"
+                if pre_gate.reason_code == "NON_CODE_TEXT_REJECTED"
+                else "GATE_REJECTED"
+            )
             rejected_diag = DeterministicErrorDiagnosisPacket(
-                status="GATE_REJECTED",
+                status=rejected_status,
                 raw_score=0.0,
                 sanitized_error_msg=pre_gate.encouraging_message,
             )
@@ -264,6 +324,7 @@ class TutorService:
         hdi = round(tier / 3.0, 4)
 
         attempt_id = f"ATT_{uuid.uuid4().hex[:12]}"
+        session.last_attempt_id = attempt_id
         record = AttemptRecord(
             attempt_id=attempt_id,
             student_pseudonym_id=session.student_pseudonym_id,
@@ -288,13 +349,22 @@ class TutorService:
             latency_ms=diagnosis.execution_time_ms,
             vram_lock_wait_ms=0.0,
             leak_filter_triggered=0,
-            inference_provider=self.adapter.provider_name,
+            inference_provider="grader_only",
+            session_id=session.session_id,
+            assessment_mode=session.assessment_mode,
+            assignment_id=session.assignment_id,
+            exam_code=session.exam_code,
         )
-        self.storage.record_attempt(record)
-        self._last_attempt_ids[session.session_id] = attempt_id
-        self.mastery_engine.recompute_student_mastery(
-            session.student_pseudonym_id, persist=True
-        )
+        with self.storage.connection_scope():
+            self.storage.record_attempt(record)
+            if session.state == S_SOLVED_INDEPENDENT:
+                self.storage.mark_transfer_completed_for_variant(
+                    session.student_pseudonym_id, public_item.content_uid
+                )
+            self.storage.save_session_state(session)
+            self.mastery_engine.recompute_student_mastery(
+                session.student_pseudonym_id, persist=True
+            )
 
         if session.state in TERMINAL_STATES and session.state != S6_TIER3_VERIFIED_REVEAL:
             feedback = self._format_solved_feedback(canonical, tier, adj_mastery)
@@ -535,31 +605,48 @@ class TutorService:
 
         return resp, leak_triggered, ";".join(dict.fromkeys(leak_reasons)), fallback_used
 
+    def _resolve_linked_attempt_id(self, session: HintSessionState) -> str:
+        if session.last_attempt_id:
+            return session.last_attempt_id
+        recent = self.storage.get_student_attempts(
+            session.student_pseudonym_id, limit=10
+        )
+        for rec in recent:
+            if rec.content_uid == session.content_uid:
+                session.last_attempt_id = rec.attempt_id
+                return rec.attempt_id
+        return ""
+
     def _record_hint_event_if_linked(
         self,
         session: HintSessionState,
         tier: int,
-        prompt_tokens: int,
-        completion_tokens: int,
+        resp: InferenceResponse,
+        leak_triggered: bool,
         leak_reason: str,
         fallback_used: bool,
     ) -> None:
-        attempt_id = self._last_attempt_ids.get(session.session_id)
-        if not attempt_id:
-            recent = self.storage.get_student_attempts(session.student_pseudonym_id, limit=5)
-            for rec in recent:
-                if rec.content_uid == session.content_uid:
-                    attempt_id = rec.attempt_id
-                    self._last_attempt_ids[session.session_id] = attempt_id
-                    break
+        attempt_id = self._resolve_linked_attempt_id(session)
         if attempt_id:
             self.storage.record_hint_event(
                 attempt_id=attempt_id,
+                session_id=session.session_id,
                 tier=tier,
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
+                prompt_tokens=resp.prompt_tokens,
+                completion_tokens=resp.completion_tokens,
                 leak_reason=leak_reason,
                 fallback_used=1 if fallback_used else 0,
+                inference_provider=resp.inference_provider,
+                vram_wait_ms=resp.vram_wait_ms,
+                leak_filter_triggered=1 if leak_triggered else 0,
+                redaction_count=resp.redaction_count,
+            )
+            self.storage.update_attempt_inference_telemetry(
+                attempt_id=attempt_id,
+                inference_provider=resp.inference_provider,
+                vram_wait_ms=resp.vram_wait_ms,
+                leak_filter_triggered=1 if leak_triggered else 0,
+                tier_unlocked=session.highest_tier_unlocked,
             )
 
     def request_hint(
@@ -567,10 +654,14 @@ class TutorService:
     ) -> tuple[HintSessionState, HintMessage]:
         """
         Yêu cầu mở khóa gợi ý Tầng 1, Tầng 2 hoặc Tầng 3 (`S6`).
-        - Kiểm tra nghiêm ngặt Cổng `Attempt-Gating` qua `SocraticStateMachine`.
-        - Tầng 1–2: qua đủ 3 lớp chống rò lời giải.
-        - Tầng 3 (`S6`): mở trực tiếp `SecretEnvelope` với 0 lượt gọi LLM và ghi `lambda(3) = 0.00`.
+        - Khóa cứng 100% nếu đang ở chế độ thi `PRE_TEST`/`POST_TEST` (`AI-04`).
+        - Kiểm tra Rate-Limit Backend (`SB-05`) & Cổng `Attempt-Gating`.
+        - Tầng 1–2: qua đủ 3 lớp chống rò lời giải, ghi đúng `inference_provider` thực tế (`ARCH-03`).
+        - Tầng 3 (`S6`): mở trực tiếp `SecretEnvelope` với 0 lượt gọi LLM, KHÔNG tạo bản ghi
+          `attempts` khống (`NCKH-08`), cập nhật `tier3_revealed = True` & `transfer_required = True` (`SOC-02`).
         """
+        self._assert_not_exam_mode(session)
+        self._check_backend_rate_limit(session.student_pseudonym_id)
         canonical = self._require_practice_canonical(session.content_uid)
         ok, msg = self.state_machine.can_request_hint(session, target_tier)
         if not ok:
@@ -579,51 +670,14 @@ class TutorService:
         tier = int(target_tier)
         if tier == 3:
             self.state_machine.unlock_hint_tier(session, 3)
+            session.tier3_revealed = True
+            session.transfer_required = True
+            session.transfer_completed = False
+            transfer_item = self.get_transfer_variant(session)
+            if transfer_item is not None:
+                session.transfer_variant_uid = transfer_item.content_uid
+
             reveal_text = self._format_tier3_verified_reveal(canonical)
-            pub = canonical.public
-
-            # Ghi nhận lượt mở Tầng 3 với lambda(3) = 0.00 và HDI = 1.00
-            attempt_id = f"ATT_{uuid.uuid4().hex[:12]}"
-            t3_record = AttemptRecord(
-                attempt_id=attempt_id,
-                student_pseudonym_id=session.student_pseudonym_id,
-                content_uid=pub.content_uid,
-                item_id=pub.item_id,
-                blueprint_id=pub.blueprint_id,
-                bai_hoc=pub.bai_hoc,
-                chi_bao_NLc_json=list(pub.chi_bao_NLc),
-                muc_do=pub.muc_do,
-                loai_cau_hoi=pub.loai_cau_hoi,
-                attempt_seq=session.attempt_count + 1,
-                ast_delta=0,
-                tier_unlocked=3,
-                sandbox_status="TIER3_REVEAL",
-                error_type="",
-                error_line=None,
-                raw_score=0.0,
-                hint_adjusted_mastery=0.0,
-                hdi=1.0,
-                gaming_suspected=0,
-                dwell_sec=0.0,
-                latency_ms=0.0,
-                vram_lock_wait_ms=0.0,
-                leak_filter_triggered=0,
-                inference_provider="deterministic_offline",
-            )
-            self.storage.record_attempt(t3_record)
-            self._last_attempt_ids[session.session_id] = attempt_id
-            self.storage.record_hint_event(
-                attempt_id=attempt_id,
-                tier=3,
-                prompt_tokens=0,
-                completion_tokens=0,
-                leak_reason="",
-                fallback_used=0,
-            )
-            self.mastery_engine.recompute_student_mastery(
-                session.student_pseudonym_id, persist=True
-            )
-
             hint_msg = HintMessage(
                 role="tutor",
                 tier=3,
@@ -633,6 +687,33 @@ class TutorService:
                 fallback_used=False,
             )
             session.messages.append(hint_msg)
+
+            with self.storage.connection_scope():
+                attempt_id = self._resolve_linked_attempt_id(session)
+                if attempt_id:
+                    self.storage.update_attempt_inference_telemetry(
+                        attempt_id=attempt_id,
+                        tier_unlocked=3,
+                        hint_adjusted_mastery=0.0,
+                        hdi=1.0,
+                    )
+                    self.storage.record_hint_event(
+                        attempt_id=attempt_id,
+                        session_id=session.session_id,
+                        tier=3,
+                        prompt_tokens=0,
+                        completion_tokens=0,
+                        leak_reason="",
+                        fallback_used=0,
+                        inference_provider="deterministic_offline",
+                        vram_wait_ms=0.0,
+                        leak_filter_triggered=0,
+                        redaction_count=0,
+                    )
+                self.storage.save_session_state(session)
+                self.mastery_engine.recompute_student_mastery(
+                    session.student_pseudonym_id, persist=True
+                )
             return session, hint_msg
 
         # Tầng 1 hoặc Tầng 2
@@ -642,14 +723,6 @@ class TutorService:
             tier=tier,
         )
         self.state_machine.unlock_hint_tier(session, tier)
-        self._record_hint_event_if_linked(
-            session=session,
-            tier=tier,
-            prompt_tokens=resp.prompt_tokens,
-            completion_tokens=resp.completion_tokens,
-            leak_reason=leak_reason,
-            fallback_used=fallback_used,
-        )
         hint_msg = HintMessage(
             role="tutor",
             tier=tier,
@@ -659,6 +732,17 @@ class TutorService:
             fallback_used=fallback_used,
         )
         session.messages.append(hint_msg)
+
+        with self.storage.connection_scope():
+            self._record_hint_event_if_linked(
+                session=session,
+                tier=tier,
+                resp=resp,
+                leak_triggered=leak_triggered,
+                leak_reason=leak_reason,
+                fallback_used=fallback_used,
+            )
+            self.storage.save_session_state(session)
         return session, hint_msg
 
     def ask_conceptual_question(
@@ -668,6 +752,8 @@ class TutorService:
         Cho phép học sinh hỏi tối đa 2 câu làm rõ khái niệm SGK trong trạng thái `S4_TIER2_SHOWN`,
         được bảo vệ bởi Bộ lọc 3 lớp và KHÔNG bỏ qua cổng `attempt_2`.
         """
+        self._assert_not_exam_mode(session)
+        self._check_backend_rate_limit(session.student_pseudonym_id)
         canonical = self._require_practice_canonical(session.content_uid)
         ok, msg = self.state_machine.can_ask_conceptual_question(session)
         if not ok:
@@ -687,14 +773,6 @@ class TutorService:
             conceptual_question=cleaned_q,
         )
         self.state_machine.record_conceptual_question_used(session)
-        self._record_hint_event_if_linked(
-            session=session,
-            tier=2,
-            prompt_tokens=resp.prompt_tokens,
-            completion_tokens=resp.completion_tokens,
-            leak_reason=leak_reason,
-            fallback_used=fallback_used,
-        )
         hint_msg = HintMessage(
             role="tutor",
             tier=2,
@@ -704,6 +782,17 @@ class TutorService:
             fallback_used=fallback_used,
         )
         session.messages.append(hint_msg)
+
+        with self.storage.connection_scope():
+            self._record_hint_event_if_linked(
+                session=session,
+                tier=2,
+                resp=resp,
+                leak_triggered=leak_triggered,
+                leak_reason=leak_reason,
+                fallback_used=fallback_used,
+            )
+            self.storage.save_session_state(session)
         return session, hint_msg
 
     def get_transfer_variant(
@@ -735,10 +824,11 @@ class TutorService:
         Chỉ mở khóa `SecretEnvelope` ở phía server khi phiên đã đạt trạng thái kết thúc
         (`S_SOLVED_*` hoặc `S6_TIER3_VERIFIED_REVEAL`); trả về `None` ở mọi trạng thái S0–S5.
         """
+        self._assert_not_exam_mode(session)
         if session.state not in TERMINAL_STATES:
             return None
         canonical = self._require_practice_canonical(session.content_uid)
         return canonical.secret.to_dict()
 
 
-__all__ = ["TutorService"]
+__all__ = ["RateLimitExceededError", "TutorService"]

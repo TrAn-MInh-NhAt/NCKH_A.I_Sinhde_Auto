@@ -1,24 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-AdaptiveRecommender (`adaptive/recommender.py` — Mục 5.4-D4):
-Bộ trộn bài ôn tập thích ứng `<60%` theo Đồ thị Tiên quyết Chủ đề F, ZPD và công thức `60/20/20`:
-- Đồ thị Tiên quyết 5 cụm: `16–18 -> 19–21 -> 22–25 -> 26–28 -> 29–32`.
-- Gói Chẩn đoán Khởi đầu (`6–8` câu) phủ đủ 6 chỉ báo `NLc` và 4 cụm bài (`16–18`, `19–21`, `22–25`, `26–32`).
-- Bộ trộn `60/20/20`:
-  1. `60%` `GAP_REMEDIATION` (`< 60%`): xếp hạng ưu tiên theo
-     `Priority(k) = (0.60 - M(k)) + 0.15 * I(Tier3_recent) + 0.10 * prereq_boost`,
-     áp dụng ZPD (`NB/TH` cho `CRITICAL_GAP`, `TH/VD` cho `WEAK`).
-  2. `20%` `DIAGNOSTIC` (`UNASSESSED` / `LOW_CONFIDENCE`).
-  3. `20%` `CONSOLIDATION` (`DEVELOPING` / `MASTERED` ôn giãn cách).
-- Cấm lặp lại `item_id` trong 10 lượt gần nhất; ưu tiên biến thể đẳng cấu cho các blueprint vừa sai.
+AdaptiveRecommender & PrerequisiteDAG (`adaptive/recommender.py` — AI-03):
+Bộ lập kế hoạch ôn tập thích ứng `<60%` theo Đồ thị Có hướng Không Chu trình
+(`PrerequisiteDAG`) chuẩn giáo trình SGK Tin học 10 KNTT Chủ đề F (`Bài 16..32`),
+kết hợp DAG Năng lực `NLc` (`CC1 -> CC2 -> CS2`, `CC4 -> CS1 -> CS3`), ZPD và tỷ lệ `60/20/20`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from collections import deque
+from typing import Any, Mapping, Optional, Sequence
 
 from student_module.adaptive.mastery_engine import MASTERY_GAP_THRESHOLD, MasteryEngine
-from student_module.config import VALID_NLC_CODES
+from student_module.config import VALID_LESSONS, VALID_NLC_CODES
 from student_module.data_access.question_vault import QuestionVault
 from student_module.data_access.storage import TelemetryStorage
 from student_module.schemas.models import (
@@ -27,17 +21,61 @@ from student_module.schemas.models import (
     RecommendationItem,
     RecommendationPlan,
 )
+from student_module.schemas.normalizer import normalize_lesson
 
-# Đồ thị Tiên quyết Chủ đề F gồm 5 cụm tuần tự
-PREREQ_CLUSTERS: tuple[tuple[str, ...], ...] = (
-    ("Bài 16", "Bài 17", "Bài 18"),
-    ("Bài 19", "Bài 20", "Bài 21"),
-    ("Bài 22", "Bài 23", "Bài 24", "Bài 25"),
-    ("Bài 26", "Bài 27", "Bài 28"),
-    ("Bài 29", "Bài 30", "Bài 31", "Bài 32"),
-)
+LESSON_SHORT_TITLES: dict[str, str] = {
+    "Bài 16": "Ngôn ngữ lập trình bậc cao và Python",
+    "Bài 17": "Biến và lệnh gán",
+    "Bài 18": "Các lệnh vào ra đơn giản",
+    "Bài 19": "Câu lệnh rẽ nhánh if",
+    "Bài 20": "Câu lệnh lặp for",
+    "Bài 21": "Câu lệnh lặp while",
+    "Bài 22": "Kiểu dữ liệu danh sách",
+    "Bài 23": "Một số lệnh làm việc với dữ liệu danh sách",
+    "Bài 24": "Xâu kí tự",
+    "Bài 25": "Một số lệnh làm việc với xâu kí tự",
+    "Bài 26": "Hàm trong Python",
+    "Bài 27": "Tham số của hàm",
+    "Bài 28": "Phạm vi của biến",
+    "Bài 29": "Nhận biết lỗi chương trình",
+    "Bài 30": "Kiểm thử và gỡ lỗi chương trình",
+    "Bài 31": "Thực hành viết chương trình đơn giản",
+    "Bài 32": "Ôn tập lập trình Python",
+}
 
-# 4 cụm bài chẩn đoán khởi đầu theo đặc tả Mục 5.4-D3
+# Đồ thị Tiên quyết thực tế theo giáo trình SGK Tin học 10 KNTT Chủ đề F (AI-03):
+# Ánh xạ từng bài học -> danh sách các bài tiên quyết trực tiếp của bài đó.
+TOPIC_F_DIRECT_PREREQUISITES: dict[str, tuple[str, ...]] = {
+    "Bài 16": (),
+    "Bài 17": ("Bài 16",),
+    "Bài 18": ("Bài 17",),
+    "Bài 19": ("Bài 18",),
+    "Bài 20": ("Bài 19",),
+    "Bài 21": ("Bài 20",),
+    "Bài 22": ("Bài 18", "Bài 20"),
+    "Bài 23": ("Bài 22",),
+    "Bài 24": ("Bài 18",),
+    "Bài 25": ("Bài 24",),
+    "Bài 26": ("Bài 19", "Bài 21", "Bài 22", "Bài 24"),
+    "Bài 27": ("Bài 26",),
+    "Bài 28": ("Bài 27",),
+    "Bài 29": ("Bài 20", "Bài 26"),
+    "Bài 30": ("Bài 29",),
+    "Bài 31": ("Bài 23", "Bài 25", "Bài 28", "Bài 30"),
+    "Bài 32": ("Bài 31",),
+}
+
+# Đồ thị Tiên quyết chỉ báo Năng lực Tin học NLc: CC1 -> CC2 -> CS2, CC4 -> CS1 -> CS3
+NLC_PREREQUISITES: dict[str, tuple[str, ...]] = {
+    "CC1": (),
+    "CC2": ("CC1",),
+    "CS2": ("CC2",),
+    "CC4": (),
+    "CS1": ("CC4",),
+    "CS3": ("CS1",),
+}
+
+# 4 nhóm chẩn đoán khởi đầu phủ toàn bộ Chủ đề F
 DIAGNOSTIC_CLUSTERS: tuple[tuple[str, ...], ...] = (
     ("Bài 16", "Bài 17", "Bài 18"),
     ("Bài 19", "Bài 20", "Bài 21"),
@@ -45,22 +83,128 @@ DIAGNOSTIC_CLUSTERS: tuple[tuple[str, ...], ...] = (
     ("Bài 26", "Bài 27", "Bài 28", "Bài 29", "Bài 30", "Bài 31", "Bài 32"),
 )
 
-LESSON_TO_CLUSTER_IDX: dict[str, int] = {
-    lesson: idx
-    for idx, cluster in enumerate(PREREQ_CLUSTERS)
-    for lesson in cluster
-}
 
-LESSON_PREREQUISITES: dict[str, tuple[str, ...]] = {
-    lesson: (PREREQ_CLUSTERS[idx - 1] if idx > 0 else ())
-    for idx, cluster in enumerate(PREREQ_CLUSTERS)
-    for lesson in cluster
-}
+class PrerequisiteDAG:
+    """
+    Đồ thị Có hướng Không Chu trình (DAG) biểu diễn quan hệ tiên quyết thực sự
+    giữa các bài học (`Bài 16..32`) hoặc giữa các chỉ báo năng lực (`CC1..CS3`).
+    """
+
+    def __init__(self, prereq_map: Mapping[str, Sequence[str]]) -> None:
+        self._prereqs: dict[str, tuple[str, ...]] = {
+            str(node): tuple(dict.fromkeys(str(p) for p in parents))
+            for node, parents in prereq_map.items()
+        }
+        self._children: dict[str, list[str]] = {k: [] for k in self._prereqs}
+        for node, parents in self._prereqs.items():
+            for p in parents:
+                if p not in self._prereqs:
+                    raise ValueError(f"Đỉnh tiên quyết '{p}' của '{node}' không tồn tại trong DAG.")
+                self._children[p].append(node)
+
+        self._topo_order: tuple[str, ...] = self._compute_topological_order()
+        self._topo_rank: dict[str, int] = {
+            node: idx for idx, node in enumerate(self._topo_order)
+        }
+
+    def _compute_topological_order(self) -> tuple[str, ...]:
+        in_deg = {node: len(parents) for node, parents in self._prereqs.items()}
+        queue = deque(sorted([n for n, d in in_deg.items() if d == 0]))
+        order: list[str] = []
+        while queue:
+            cur = queue.popleft()
+            order.append(cur)
+            for child in sorted(self._children.get(cur, ())):
+                in_deg[child] -= 1
+                if in_deg[child] == 0:
+                    queue.append(child)
+        if len(order) != len(self._prereqs):
+            raise ValueError("Phát hiện chu trình trong PrerequisiteDAG!")
+        return tuple(order)
+
+    @property
+    def topological_order(self) -> tuple[str, ...]:
+        return self._topo_order
+
+    def topological_rank(self, node: str) -> int:
+        return self._topo_rank.get(str(node), len(self._topo_order))
+
+    def direct_prerequisites(self, node: str) -> tuple[str, ...]:
+        return self._prereqs.get(str(node), ())
+
+    def direct_dependents(self, node: str) -> tuple[str, ...]:
+        return tuple(self._children.get(str(node), ()))
+
+    def all_ancestors(self, node: str) -> tuple[str, ...]:
+        """Duyệt BFS ngược trả về toàn bộ đỉnh tiên quyết trực tiếp & bắc cầu (theo thứ tự topo gốc trước)."""
+        start = str(node)
+        visited: set[str] = set()
+        queue = deque(self.direct_prerequisites(start))
+        while queue:
+            cur = queue.popleft()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            for parent in self.direct_prerequisites(cur):
+                if parent not in visited:
+                    queue.append(parent)
+        return tuple(sorted(visited, key=self.topological_rank))
+
+    def all_descendants(self, node: str) -> tuple[str, ...]:
+        """Duyệt BFS xuôi trả về toàn bộ đỉnh hậu duệ phụ thuộc vào `node`."""
+        start = str(node)
+        visited: set[str] = set()
+        queue = deque(self.direct_dependents(start))
+        while queue:
+            cur = queue.popleft()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            for child in self.direct_dependents(cur):
+                if child not in visited:
+                    queue.append(child)
+        return tuple(sorted(visited, key=self.topological_rank))
+
+    def find_unmastered_prerequisites(
+        self,
+        target_node: str,
+        snapshots_by_key: Mapping[str, MasterySnapshot],
+        *,
+        gate_threshold: float = MASTERY_GAP_THRESHOLD,
+        include_low_confidence: bool = True,
+    ) -> list[str]:
+        """
+        Duyệt ngược từ `target_node` tìm các đỉnh tiên quyết chưa đạt ngưỡng
+        Prerequisite Mastery Gate (`M < gate_threshold`), sắp xếp từ bài gốc nền tảng nhất trước.
+        """
+        blocking: list[str] = []
+        for anc in self.all_ancestors(target_node):
+            snap = snapshots_by_key.get(anc)
+            if snap is None:
+                continue
+            if snap.band in ("CRITICAL_GAP", "WEAK"):
+                blocking.append(anc)
+            elif (
+                include_low_confidence
+                and snap.band == "LOW_CONFIDENCE"
+                and snap.mastery_score < gate_threshold
+            ):
+                blocking.append(anc)
+        return blocking
 
 
-def get_lesson_cluster_index(bai_hoc: str) -> int:
-    """Trả về chỉ số cụm tiên quyết (0..4) của bài học trong Chủ đề F."""
-    return LESSON_TO_CLUSTER_IDX.get(str(bai_hoc), 4)
+LESSON_DAG = PrerequisiteDAG(TOPIC_F_DIRECT_PREREQUISITES)
+NLC_DAG = PrerequisiteDAG(NLC_PREREQUISITES)
+
+
+def format_pedagogical_prereq_reason(prereq_lesson: str, dependent_lessons: Sequence[str]) -> str:
+    p_title = LESSON_SHORT_TITLES.get(prereq_lesson, prereq_lesson)
+    if not dependent_lessons:
+        return f"Củng cố lỗ hổng tại {prereq_lesson} ({p_title})."
+    dep = dependent_lessons[0]
+    d_title = LESSON_SHORT_TITLES.get(dep, dep)
+    extra = f" (+{len(dependent_lessons) - 1} bài sau)" if len(dependent_lessons) > 1 else ""
+    return f"Cần củng cố {prereq_lesson} ({p_title}) trước khi học {dep} ({d_title}){extra}."
 
 
 def compute_gap_priority(
@@ -69,12 +213,12 @@ def compute_gap_priority(
     prereq_boost: float,
 ) -> float:
     """
-    Công thức xếp hạng ưu tiên lỗ hổng Mục 5.4-D4:
-    `Priority(k) = (0.60 - M(k)) + 0.15 * I(Tier3_recent) + 0.10 * prereq_boost`.
+    Công thức xếp hạng ưu tiên lỗ hổng kết hợp PrerequisiteDAG:
+    `Priority(k) = (0.60 - M(k)) + 0.15 * I(Tier3_recent) + 0.20 * prereq_boost`.
     """
     base_gap = max(0.0, MASTERY_GAP_THRESHOLD - float(mastery_score))
     t3_term = 0.15 if tier3_recent else 0.0
-    prereq_term = 0.10 * max(0.0, min(1.0, float(prereq_boost)))
+    prereq_term = 0.20 * max(0.0, min(1.5, float(prereq_boost)))
     return round(base_gap + t3_term + prereq_term, 6)
 
 
@@ -90,30 +234,42 @@ def zpd_difficulty_order(band: str) -> tuple[str, ...]:
 
 
 class AdaptiveRecommender:
-    """Bộ lập kế hoạch ôn tập thích ứng `<60%` theo tỷ lệ `60/20/20` và đồ thị tiên quyết."""
+    """Bộ lập kế hoạch ôn tập thích ứng `<60%` theo tỷ lệ `60/20/20` và `PrerequisiteDAG`."""
 
     def __init__(
         self,
         vault: QuestionVault,
         mastery_engine: MasteryEngine,
         storage: TelemetryStorage,
+        *,
+        lesson_dag: PrerequisiteDAG = LESSON_DAG,
+        nlc_dag: PrerequisiteDAG = NLC_DAG,
     ) -> None:
         self.vault = vault
         self.mastery_engine = mastery_engine
         self.storage = storage
+        self.lesson_dag = lesson_dag
+        self.nlc_dag = nlc_dag
 
     def _get_recent_missed_blueprints_by_lesson(
         self, student_pseudonym_id: str, limit: int = 30
     ) -> dict[str, list[str]]:
         attempts = self.storage.get_student_attempts(
-            student_pseudonym_id, limit=limit, ascending=False
+            student_pseudonym_id,
+            limit=limit,
+            ascending=False,
+            assessment_mode="PRACTICE",
         )
         missed: dict[str, list[str]] = {}
         for rec in attempts:
             if rec.blueprint_id and (
                 rec.raw_score < 1.0 - 1e-9 or int(rec.tier_unlocked) >= 2
             ):
-                bucket = missed.setdefault(rec.bai_hoc, [])
+                try:
+                    lesson = normalize_lesson(rec.bai_hoc)
+                except ValueError:
+                    lesson = rec.bai_hoc
+                bucket = missed.setdefault(lesson, [])
                 if rec.blueprint_id not in bucket:
                     bucket.append(rec.blueprint_id)
         return missed
@@ -124,10 +280,12 @@ class AdaptiveRecommender:
         lesson_snapshots: Optional[Sequence[MasterySnapshot]] = None,
     ) -> list[dict[str, Any]]:
         """
-        Xếp hạng toàn bộ bài học có lỗ hổng (`CRITICAL_GAP` / `WEAK`, `M < 0.60`) theo:
-        `Priority(k) = (0.60 - M(k)) + 0.15 * I(Tier3_recent) + 0.10 * prereq_boost`.
-        Nếu học sinh yếu đồng thời cả bài nền tảng và bài nâng cao ở cụm sau,
-        bài nền tảng nhận `prereq_boost = 1.0`.
+        Xếp hạng các bài học cần bù lỗ hổng bằng duyệt ngược BFS trên `PrerequisiteDAG`:
+        - Nếu một bài hậu duệ đang yếu (`M < 0.60`), toàn bộ các bài tiên quyết trực tiếp/bắc cầu
+          đang chưa đạt chuẩn (`M < 0.60`, kể cả `LOW_CONFIDENCE`) được kích hoạt **Prerequisite Mastery Gate**
+          và nhận `prereq_boost` tỷ lệ theo số bài hậu duệ bị chặn.
+        - Đảm bảo bài gốc tiên quyết (vd `Bài 20` Vòng lặp `for`) luôn được ưu tiên dạy trước
+          bài phụ thuộc (`Bài 22` Danh sách).
         """
         snaps = (
             list(lesson_snapshots)
@@ -136,49 +294,93 @@ class AdaptiveRecommender:
                 student_pseudonym_id, persist=True
             )["lesson"]
         )
-        weak_snaps = [s for s in snaps if s.band in ("CRITICAL_GAP", "WEAK")]
-        if not weak_snaps:
+        snap_by_lesson = {s.axis_key: s for s in snaps}
+
+        # Tập bài yếu trực tiếp
+        candidate_lessons: set[str] = {
+            s.axis_key for s in snaps if s.band in ("CRITICAL_GAP", "WEAK")
+        }
+        # Duyệt ngược DAG từ mỗi bài yếu để kéo cả tiên quyết yếu (kể cả LOW_CONFIDENCE < 0.60) vào cổng bù lỗ hổng
+        blocked_dependents_map: dict[str, list[str]] = {}
+        for weak_lesson in sorted(candidate_lessons, key=self.lesson_dag.topological_rank):
+            unmastered_ancs = self.lesson_dag.find_unmastered_prerequisites(
+                weak_lesson,
+                snap_by_lesson,
+                gate_threshold=MASTERY_GAP_THRESHOLD,
+                include_low_confidence=True,
+            )
+            for anc in unmastered_ancs:
+                candidate_lessons.add(anc)
+                deps = blocked_dependents_map.setdefault(anc, [])
+                if weak_lesson not in deps:
+                    deps.append(weak_lesson)
+
+        if not candidate_lessons:
             return []
 
-        weak_clusters = {get_lesson_cluster_index(s.axis_key) for s in weak_snaps}
-        max_weak_cluster = max(weak_clusters)
-
         ranked: list[dict[str, Any]] = []
-        for snap in weak_snaps:
-            c_idx = get_lesson_cluster_index(snap.axis_key)
-            # Có bài nâng cao ở cụm sau cũng đang yếu -> kích hoạt prereq_boost = 1.0
-            prereq_boost = 1.0 if c_idx < max_weak_cluster else 0.0
+        for lesson in candidate_lessons:
+            snap = snap_by_lesson[lesson]
+            blocked_deps = blocked_dependents_map.get(lesson, [])
+            # Tiên quyết chặn càng nhiều bài hậu duệ thì prereq_boost càng cao (0.65 cho 1 bài, tối đa 1.5)
+            prereq_boost = (
+                min(1.5, 0.65 + 0.35 * (len(blocked_deps) - 1))
+                if blocked_deps
+                else 0.0
+            )
             t3_recent = self.mastery_engine.has_recent_tier3(
-                student_pseudonym_id, "lesson", snap.axis_key
+                student_pseudonym_id, "lesson", lesson
             )
             priority = compute_gap_priority(
                 mastery_score=snap.mastery_score,
                 tier3_recent=t3_recent,
                 prereq_boost=prereq_boost,
             )
+            topo_idx = self.lesson_dag.topological_rank(lesson)
             ranked.append(
                 {
                     "snapshot": snap,
-                    "bai_hoc": snap.axis_key,
+                    "bai_hoc": lesson,
                     "band": snap.band,
                     "mastery_score": snap.mastery_score,
-                    "cluster_index": c_idx,
+                    "topo_rank": topo_idx,
+                    "blocked_dependents": tuple(blocked_deps),
                     "tier3_recent": t3_recent,
-                    "prereq_boost": prereq_boost,
+                    "prereq_boost": round(prereq_boost, 4),
                     "priority_score": priority,
+                    "pedagogical_reason": format_pedagogical_prereq_reason(
+                        lesson, blocked_deps
+                    ),
                 }
             )
 
-        # Sắp xếp ưu tiên điểm cao nhất; nếu bằng nhau thì ưu tiên cụm nền tảng trước
         ranked.sort(
             key=lambda row: (
                 -row["priority_score"],
-                row["cluster_index"],
+                row["topo_rank"],
                 row["mastery_score"],
                 row["bai_hoc"],
             )
         )
         return ranked
+
+    def _prioritized_weak_nlc_set(
+        self, nlc_snapshots: Sequence[MasterySnapshot]
+    ) -> tuple[tuple[str, ...], set[str]]:
+        snap_map = {s.axis_key: s for s in nlc_snapshots}
+        weak_codes: list[str] = [
+            s.axis_key for s in nlc_snapshots if s.band in ("CRITICAL_GAP", "WEAK")
+        ]
+        prioritized: list[str] = []
+        for code in sorted(weak_codes, key=self.nlc_dag.topological_rank):
+            for anc in self.nlc_dag.find_unmastered_prerequisites(
+                code, snap_map, gate_threshold=MASTERY_GAP_THRESHOLD
+            ):
+                if anc not in prioritized:
+                    prioritized.append(anc)
+            if code not in prioritized:
+                prioritized.append(code)
+        return tuple(prioritized), set(prioritized)
 
     def _pick_item_from_candidates(
         self,
@@ -221,12 +423,10 @@ class AdaptiveRecommender:
         excluded_item_ids: set[str],
         prefer_isomorphic: bool = False,
     ) -> tuple[Optional[PublicItemDTO], bool]:
-        """Chọn 1 câu phù hợp ZPD cho `bai_hoc`, ưu tiên biến thể đẳng cấu nếu học sinh vừa sai blueprint."""
         pref_diffs = zpd_difficulty_order(band)
         all_excl_uids = excluded_uids | picked_uids
         all_excl_ids = excluded_item_ids | picked_item_ids
 
-        # Ưu tiên biến thể đẳng cấu cho các blueprint vừa làm sai
         if prefer_isomorphic and missed_blueprints:
             for bp in missed_blueprints:
                 for diff in pref_diffs:
@@ -265,7 +465,7 @@ class AdaptiveRecommender:
     ) -> RecommendationPlan:
         """
         Gói Chẩn đoán Khởi đầu (6–8 câu) dành cho học sinh mới (`UNASSESSED`),
-        phủ tối đa cả 6 chỉ báo `NLc` (`CC1–CS3`) và cả 4 cụm bài (`16–18`, `19–21`, `22–25`, `26–32`).
+        phủ tối đa cả 6 chỉ báo `NLc` (`CC1–CS3`) và 4 nhóm bài theo thứ tự topo của `PrerequisiteDAG`.
         """
         target = max(1, int(total_items))
         recent_item_ids = set(
@@ -279,7 +479,6 @@ class AdaptiveRecommender:
             exclude_uids=recent_uids,
             exclude_item_ids=recent_item_ids,
         )
-        # Nếu kho quá nhỏ sau khi loại recent_uids, vẫn giữ cấm lặp item_id
         if len(pool) < target:
             pool = self.vault.get_public_items(exclude_item_ids=recent_item_ids)
 
@@ -317,8 +516,14 @@ class AdaptiveRecommender:
                 new_cluster = 1 if c_idx not in covered_clusters else 0
                 new_type = 1 if item.loai_cau_hoi not in covered_types else 0
                 new_lesson = 1 if item.bai_hoc not in covered_lessons else 0
-                # Ưu tiên phủ cụm mới và chỉ báo NLc mới trước
-                return (-(new_cluster * 3 + new_nlc * 2), -new_type, -new_lesson, c_idx, item.content_uid)
+                topo = self.lesson_dag.topological_rank(item.bai_hoc)
+                return (
+                    -(new_cluster * 3 + new_nlc * 2),
+                    -new_type,
+                    -new_lesson,
+                    topo,
+                    item.content_uid,
+                )
 
             remaining.sort(key=_coverage_gain)
             best = remaining[0]
@@ -337,8 +542,8 @@ class AdaptiveRecommender:
                     target_axis=best.bai_hoc,
                     priority_score=1.0,
                     reason=(
-                        f"Chẩn đoán khởi đầu cụm bài {DIAGNOSTIC_CLUSTERS[c_idx][0]}–"
-                        f"{DIAGNOSTIC_CLUSTERS[c_idx][-1]} ({', '.join(best.chi_bao_NLc) or 'NLc'})."
+                        f"Chẩn đoán khởi đầu {best.bai_hoc} ({LESSON_SHORT_TITLES.get(best.bai_hoc, '')}; "
+                        f"NLc: {', '.join(best.chi_bao_NLc) or 'N/A'})."
                     ),
                 )
             )
@@ -361,14 +566,7 @@ class AdaptiveRecommender:
         use_starter_pack_if_cold: bool = True,
     ) -> RecommendationPlan:
         """
-        Xây dựng bộ luyện tập cá nhân hóa `60/20/20`:
-        - Nếu học sinh mới hoàn toàn (`0` bài đã đánh giá & `0` bài `LOW_CONFIDENCE`),
-          tự động kích hoạt Gói Chẩn đoán Khởi đầu (6–8 câu phủ 6 NLc + 4 cụm bài).
-        - Ngược lại, trộn đúng tỷ lệ:
-          * `60%` `GAP_REMEDIATION` (`M < 0.60`, xếp hạng theo Priority + prereq_boost + ZPD).
-          * `20%` `DIAGNOSTIC` (`UNASSESSED` / `LOW_CONFIDENCE`).
-          * `20%` `CONSOLIDATION` (`DEVELOPING` / `MASTERED` ôn giãn cách).
-        - Tuyệt đối không lặp `item_id` trong 10 lượt gần nhất.
+        Xây dựng bộ luyện tập cá nhân hóa `60/20/20` dẫn hướng bởi `PrerequisiteDAG` & ZPD.
         """
         target = max(1, int(total_items))
         computed = self.mastery_engine.recompute_student_mastery(
@@ -398,32 +596,44 @@ class AdaptiveRecommender:
             student_pseudonym_id, lesson_snapshots=lesson_snaps
         )
         weak_lesson_names = tuple(row["bai_hoc"] for row in ranked_weak)
-        weak_nlc_snaps = [s for s in nlc_snaps if s.band in ("CRITICAL_GAP", "WEAK")]
-        weak_nlc_codes = tuple(s.axis_key for s in weak_nlc_snaps)
-        weak_nlc_set = set(weak_nlc_codes)
+        weak_nlc_codes, weak_nlc_set = self._prioritized_weak_nlc_set(nlc_snaps)
+
+        # Với DIAGNOSTIC: ưu tiên kiểm tra các bài tiên quyết chưa được đánh giá của các bài đang yếu!
+        unassessed_prereqs_of_weak: set[str] = set()
+        for w_lesson in weak_lesson_names:
+            for anc in self.lesson_dag.all_ancestors(w_lesson):
+                unassessed_prereqs_of_weak.add(anc)
 
         diag_snaps = [
-            s for s in lesson_snaps if s.band in ("UNASSESSED", "LOW_CONFIDENCE")
+            s
+            for s in lesson_snaps
+            if s.band in ("UNASSESSED", "LOW_CONFIDENCE")
+            and s.axis_key not in weak_lesson_names
         ]
-        # Trong nhóm chẩn đoán, ưu tiên xác nhận các bài LOW_CONFIDENCE có điểm < 0.60 trước
         diag_snaps.sort(
             key=lambda s: (
-                0 if (s.band == "LOW_CONFIDENCE" and s.mastery_score < MASTERY_GAP_THRESHOLD) else (1 if s.band == "LOW_CONFIDENCE" else 2),
-                get_lesson_cluster_index(s.axis_key),
+                0 if s.axis_key in unassessed_prereqs_of_weak else 1,
+                0
+                if (
+                    s.band == "LOW_CONFIDENCE"
+                    and s.mastery_score < MASTERY_GAP_THRESHOLD
+                )
+                else (1 if s.band == "LOW_CONFIDENCE" else 2),
+                self.lesson_dag.topological_rank(s.axis_key),
                 s.axis_key,
             )
         )
         diag_nlc_set = {
-            s.axis_key for s in nlc_snaps if s.band in ("UNASSESSED", "LOW_CONFIDENCE")
+            s.axis_key
+            for s in nlc_snaps
+            if s.band in ("UNASSESSED", "LOW_CONFIDENCE")
         }
 
         cons_snaps = [
             s for s in lesson_snaps if s.band in ("DEVELOPING", "MASTERED")
         ]
-        # Ôn giãn cách: bài cập nhật cũ nhất (lâu chưa ôn nhất) đưa lên trước
         cons_snaps.sort(key=lambda s: (s.updated_at or "", s.mastery_score, s.axis_key))
 
-        # Tính hạn mức 60 / 20 / 20
         gap_quota = round(target * 0.60)
         diag_quota = round(target * 0.20)
         cons_quota = max(0, target - gap_quota - diag_quota)
@@ -432,12 +642,9 @@ class AdaptiveRecommender:
         picked_uids: set[str] = set()
         picked_item_ids: set[str] = set()
 
-        # --------------------------------------------------------------
-        # 1. 60% SUẤT BÙ LỖ HỔNG (GAP_REMEDIATION)
-        # --------------------------------------------------------------
+        # 1. 60% GAP_REMEDIATION (dẫn hướng bởi PrerequisiteDAG)
         gap_picked = 0
         if ranked_weak:
-            # Xoay vòng qua các bài yếu theo đúng thứ tự Priority (bài ưu tiên cao nhất có thể nhận nhiều suất nếu đủ câu)
             max_rounds = gap_quota + 2
             for _round in range(max_rounds):
                 if gap_picked >= gap_quota:
@@ -448,7 +655,7 @@ class AdaptiveRecommender:
                         break
                     lesson = row["bai_hoc"]
                     band = row["band"]
-                    chosen, is_iso = self._select_for_lesson(
+                    item, is_iso = self._select_for_lesson(
                         bai_hoc=lesson,
                         band=band,
                         preferred_nlc=weak_nlc_set,
@@ -459,26 +666,22 @@ class AdaptiveRecommender:
                         excluded_item_ids=recent_item_ids,
                         prefer_isomorphic=True,
                     )
-                    if chosen is None:
+                    if item is None:
                         continue
-                    picked_uids.add(chosen.content_uid)
-                    picked_item_ids.add(chosen.item_id)
-                    reason_parts = [
-                        f"Bù lỗ hổng {lesson} ({band}, M={row['mastery_score']:.0%})"
-                    ]
-                    if row["prereq_boost"] > 0:
-                        reason_parts.append("ưu tiên bài nền tảng tiên quyết")
-                    if row["tier3_recent"]:
-                        reason_parts.append("vừa mở Tầng 3 gần đây")
-                    if is_iso:
-                        reason_parts.append("biến thể đẳng cấu chống học vẹt")
+                    picked_uids.add(item.content_uid)
+                    picked_item_ids.add(item.item_id)
+                    iso_tag = " [Biến thể đẳng cấu]" if is_iso else ""
                     picked.append(
                         RecommendationItem(
-                            public_item=chosen,
+                            public_item=item,
                             slot_type="GAP_REMEDIATION",
                             target_axis=lesson,
                             priority_score=row["priority_score"],
-                            reason="; ".join(reason_parts) + ".",
+                            reason=(
+                                f"{row['pedagogical_reason']} "
+                                f"(M={row['mastery_score']:.0%}, ZPD={item.muc_do}){iso_tag}"
+                            ),
+                            is_isomorphic_variant=is_iso,
                         )
                     )
                     gap_picked += 1
@@ -486,129 +689,21 @@ class AdaptiveRecommender:
                 if not added_in_round:
                     break
 
-        # Nếu vẫn còn suất bù lỗ hổng nhưng hết câu theo bài yếu, thử tìm theo chỉ báo NLc yếu
-        if gap_picked < gap_quota and weak_nlc_snaps:
-            weak_nlc_snaps.sort(key=lambda s: (s.mastery_score, s.axis_key))
-            for nlc_snap in weak_nlc_snaps:
-                if gap_picked >= gap_quota:
-                    break
-                cands = self.vault.get_public_items(
-                    chi_bao_nlc=nlc_snap.axis_key,
-                    exclude_uids=recent_uids | picked_uids,
-                    exclude_item_ids=recent_item_ids | picked_item_ids,
-                )
-                chosen = self._pick_item_from_candidates(
-                    candidates=cands,
-                    preferred_nlc=weak_nlc_set,
-                    preferred_diffs=zpd_difficulty_order(nlc_snap.band),
-                    picked_uids=picked_uids,
-                    picked_item_ids=picked_item_ids,
-                    excluded_item_ids=recent_item_ids,
-                )
-                if chosen is None:
-                    continue
-                picked_uids.add(chosen.content_uid)
-                picked_item_ids.add(chosen.item_id)
-                prio = compute_gap_priority(nlc_snap.mastery_score, False, 0.0)
-                picked.append(
-                    RecommendationItem(
-                        public_item=chosen,
-                        slot_type="GAP_REMEDIATION",
-                        target_axis=nlc_snap.axis_key,
-                        priority_score=prio,
-                        reason=f"Bù lỗ hổng chỉ báo năng lực {nlc_snap.axis_key} (M={nlc_snap.mastery_score:.0%}).",
-                    )
-                )
-                gap_picked += 1
-
-        # --------------------------------------------------------------
-        # 2. 20% SUẤT CHẨN ĐOÁN (DIAGNOSTIC)
-        # --------------------------------------------------------------
+        # 2. 20% DIAGNOSTIC
+        diag_target_total = diag_quota + max(0, gap_quota - gap_picked)
         diag_picked = 0
-        for snap in diag_snaps:
-            if diag_picked >= diag_quota:
-                break
-            chosen, _ = self._select_for_lesson(
-                bai_hoc=snap.axis_key,
-                band=snap.band,
-                preferred_nlc=diag_nlc_set,
-                missed_blueprints=(),
-                picked_uids=picked_uids,
-                picked_item_ids=picked_item_ids,
-                excluded_uids=recent_uids,
-                excluded_item_ids=recent_item_ids,
-                prefer_isomorphic=False,
-            )
-            if chosen is None:
-                continue
-            picked_uids.add(chosen.content_uid)
-            picked_item_ids.add(chosen.item_id)
-            label = (
-                "Xác nhận năng lực (cần thêm 1 câu đủ Cold-Start Guard)"
-                if snap.band == "LOW_CONFIDENCE"
-                else "Chẩn đoán bài học chưa đánh giá"
-            )
-            picked.append(
-                RecommendationItem(
-                    public_item=chosen,
-                    slot_type="DIAGNOSTIC",
-                    target_axis=snap.axis_key,
-                    priority_score=0.5,
-                    reason=f"{label}: {snap.axis_key}.",
-                )
-            )
-            diag_picked += 1
-
-        # --------------------------------------------------------------
-        # 3. 20% SUẤT CỦNG CỐ & ÔN GIÃN CÁCH (CONSOLIDATION)
-        # --------------------------------------------------------------
-        cons_picked = 0
-        for snap in cons_snaps:
-            if cons_picked >= cons_quota:
-                break
-            chosen, _ = self._select_for_lesson(
-                bai_hoc=snap.axis_key,
-                band=snap.band,
-                preferred_nlc=set(),
-                missed_blueprints=(),
-                picked_uids=picked_uids,
-                picked_item_ids=picked_item_ids,
-                excluded_uids=recent_uids,
-                excluded_item_ids=recent_item_ids,
-                prefer_isomorphic=False,
-            )
-            if chosen is None:
-                continue
-            picked_uids.add(chosen.content_uid)
-            picked_item_ids.add(chosen.item_id)
-            picked.append(
-                RecommendationItem(
-                    public_item=chosen,
-                    slot_type="CONSOLIDATION",
-                    target_axis=snap.axis_key,
-                    priority_score=0.2,
-                    reason=f"Ôn tập giãn cách củng cố {snap.axis_key} ({snap.band}, M={snap.mastery_score:.0%}).",
-                )
-            )
-            cons_picked += 1
-
-        # --------------------------------------------------------------
-        # 4. LẤP ĐẦY SUẤT CÒN THIẾU (VẪN TUÂN THỦ TUYỆT ĐỐI CẤM LẶP 10 ITEM GẦN NHẤT)
-        # --------------------------------------------------------------
-        if len(picked) < target:
-            # Ưu tiên bổ sung từ Diagnostic rồi Consolidation rồi bất kỳ câu hợp lệ nào trong Vault B
-            fallback_buckets = [
-                ("DIAGNOSTIC", diag_snaps),
-                ("CONSOLIDATION", cons_snaps),
-            ]
-            for slot_name, bucket_snaps in fallback_buckets:
-                for snap in bucket_snaps:
-                    if len(picked) >= target:
+        if diag_snaps and diag_target_total > 0:
+            for _round in range(diag_target_total + 1):
+                if diag_picked >= diag_target_total:
+                    break
+                added_in_round = False
+                for snap in diag_snaps:
+                    if diag_picked >= diag_target_total:
                         break
-                    chosen, _ = self._select_for_lesson(
+                    item, _ = self._select_for_lesson(
                         bai_hoc=snap.axis_key,
                         band=snap.band,
-                        preferred_nlc=diag_nlc_set if slot_name == "DIAGNOSTIC" else set(),
+                        preferred_nlc=diag_nlc_set or weak_nlc_set,
                         missed_blueprints=(),
                         picked_uids=picked_uids,
                         picked_item_ids=picked_item_ids,
@@ -616,75 +711,139 @@ class AdaptiveRecommender:
                         excluded_item_ids=recent_item_ids,
                         prefer_isomorphic=False,
                     )
-                    if chosen is None:
+                    if item is None:
                         continue
-                    picked_uids.add(chosen.content_uid)
-                    picked_item_ids.add(chosen.item_id)
+                    picked_uids.add(item.content_uid)
+                    picked_item_ids.add(item.item_id)
+                    prereq_note = (
+                        " (kiểm tra nền tảng tiên quyết)"
+                        if snap.axis_key in unassessed_prereqs_of_weak
+                        else ""
+                    )
                     picked.append(
                         RecommendationItem(
-                            public_item=chosen,
-                            slot_type=slot_name,
+                            public_item=item,
+                            slot_type="DIAGNOSTIC",
                             target_axis=snap.axis_key,
-                            priority_score=0.3 if slot_name == "DIAGNOSTIC" else 0.15,
-                            reason=f"Bổ sung {slot_name.lower()} cho {snap.axis_key}.",
+                            priority_score=0.5,
+                            reason=f"Thăm dò chẩn đoán {snap.axis_key}{prereq_note} ({snap.band}).",
                         )
                     )
+                    diag_picked += 1
+                    added_in_round = True
+                if not added_in_round:
+                    break
 
+        # 3. 20% CONSOLIDATION (ôn giãn cách bài lâu chưa ôn nhất)
+        cons_target_total = target - len(picked)
+        cons_picked = 0
+        if cons_snaps and cons_target_total > 0:
+            for _round in range(cons_target_total + 1):
+                if cons_picked >= cons_target_total:
+                    break
+                added_in_round = False
+                for snap in cons_snaps:
+                    if cons_picked >= cons_target_total:
+                        break
+                    item, _ = self._select_for_lesson(
+                        bai_hoc=snap.axis_key,
+                        band=snap.band,
+                        preferred_nlc=weak_nlc_set,
+                        missed_blueprints=(),
+                        picked_uids=picked_uids,
+                        picked_item_ids=picked_item_ids,
+                        excluded_uids=recent_uids,
+                        excluded_item_ids=recent_item_ids,
+                        prefer_isomorphic=False,
+                    )
+                    if item is None:
+                        continue
+                    picked_uids.add(item.content_uid)
+                    picked_item_ids.add(item.item_id)
+                    picked.append(
+                        RecommendationItem(
+                            public_item=item,
+                            slot_type="CONSOLIDATION",
+                            target_axis=snap.axis_key,
+                            priority_score=round(1.0 - snap.mastery_score, 4),
+                            reason=(
+                                f"Ôn củng cố giãn cách {snap.axis_key} "
+                                f"(M={snap.mastery_score:.0%}, {snap.band})."
+                            ),
+                        )
+                    )
+                    cons_picked += 1
+                    added_in_round = True
+                if not added_in_round:
+                    break
+
+        # Lấp đầy phần dư nếu một nhóm cạn kho mà các nhóm khác vẫn còn câu không trùng recent_item_ids
         if len(picked) < target:
-            remaining_pool = self.vault.get_public_items(
+            fallback_pool = self.vault.get_public_items(
                 exclude_uids=recent_uids | picked_uids,
                 exclude_item_ids=recent_item_ids | picked_item_ids,
             )
-            for cand in remaining_pool:
+            if not fallback_pool:
+                fallback_pool = self.vault.get_public_items(
+                    exclude_uids=picked_uids,
+                    exclude_item_ids=recent_item_ids | picked_item_ids,
+                )
+            for fb_item in fallback_pool:
                 if len(picked) >= target:
                     break
-                picked_uids.add(cand.content_uid)
-                picked_item_ids.add(cand.item_id)
+                if (
+                    fb_item.content_uid in picked_uids
+                    or fb_item.item_id in picked_item_ids
+                    or fb_item.item_id in recent_item_ids
+                ):
+                    continue
+                picked_uids.add(fb_item.content_uid)
+                picked_item_ids.add(fb_item.item_id)
+                slot = (
+                    "GAP_REMEDIATION"
+                    if fb_item.bai_hoc in weak_lesson_names
+                    else (
+                        "CONSOLIDATION"
+                        if any(s.axis_key == fb_item.bai_hoc for s in cons_snaps)
+                        else "DIAGNOSTIC"
+                    )
+                )
                 picked.append(
                     RecommendationItem(
-                        public_item=cand,
-                        slot_type="DIAGNOSTIC",
-                        target_axis=cand.bai_hoc,
-                        priority_score=0.1,
-                        reason=f"Bổ sung luyện tập tổng hợp ({cand.bai_hoc}).",
+                        public_item=fb_item,
+                        slot_type=slot,
+                        target_axis=fb_item.bai_hoc,
+                        priority_score=0.3,
+                        reason=f"Bổ sung hoàn chỉnh bộ bài theo lộ trình {fb_item.bai_hoc}.",
                     )
                 )
 
-        n_total = len(picked)
-        if n_total > 0:
-            gap_ratio = round(
-                sum(1 for it in picked if it.slot_type == "GAP_REMEDIATION") / n_total,
-                4,
-            )
-            diag_ratio = round(
-                sum(1 for it in picked if it.slot_type == "DIAGNOSTIC") / n_total,
-                4,
-            )
-            cons_ratio = round(
-                sum(1 for it in picked if it.slot_type == "CONSOLIDATION") / n_total,
-                4,
-            )
-        else:
-            gap_ratio = diag_ratio = cons_ratio = 0.0
+        n = len(picked)
+        actual_gap = sum(1 for x in picked if x.slot_type == "GAP_REMEDIATION")
+        actual_diag = sum(1 for x in picked if x.slot_type == "DIAGNOSTIC")
+        actual_cons = sum(1 for x in picked if x.slot_type == "CONSOLIDATION")
 
         return RecommendationPlan(
             student_pseudonym_id=student_pseudonym_id,
             items=tuple(picked),
             weak_lessons=weak_lesson_names,
             weak_nlc=weak_nlc_codes,
-            gap_ratio=gap_ratio,
-            diagnostic_ratio=diag_ratio,
-            consolidation_ratio=cons_ratio,
+            gap_ratio=round(actual_gap / n, 4) if n else 0.0,
+            diagnostic_ratio=round(actual_diag / n, 4) if n else 0.0,
+            consolidation_ratio=round(actual_cons / n, 4) if n else 0.0,
         )
 
 
 __all__ = [
-    "PREREQ_CLUSTERS",
-    "DIAGNOSTIC_CLUSTERS",
-    "LESSON_TO_CLUSTER_IDX",
-    "LESSON_PREREQUISITES",
-    "get_lesson_cluster_index",
-    "compute_gap_priority",
-    "zpd_difficulty_order",
     "AdaptiveRecommender",
+    "DIAGNOSTIC_CLUSTERS",
+    "LESSON_DAG",
+    "LESSON_SHORT_TITLES",
+    "NLC_DAG",
+    "NLC_PREREQUISITES",
+    "PrerequisiteDAG",
+    "TOPIC_F_DIRECT_PREREQUISITES",
+    "compute_gap_priority",
+    "format_pedagogical_prereq_reason",
+    "zpd_difficulty_order",
 ]

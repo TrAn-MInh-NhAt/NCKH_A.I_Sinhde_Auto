@@ -1,0 +1,6 @@
+# Thư viện gọn nhẹ cho triển khai độc lập Module Học sinh (0-VRAM / Cloud CPU-only)
+# Không kéo theo PyPDF / LangChain / ChromaDB / FastAPI của hệ thống Giáo viên
+streamlit>=1.35.0
+requests>=2.31.0
+numpy>=1.26.0
+pandas>=2.1.0

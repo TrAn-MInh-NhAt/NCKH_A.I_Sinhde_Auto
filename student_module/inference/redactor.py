@@ -31,7 +31,7 @@ from student_module.schemas.models import (
 
 _AUDIT_LOCK = threading.Lock()
 
-# Các mẫu nhận diện PII tiếng Việt & định danh cá nhân (ưu tiên cụ thể -> tổng quát)
+# Các mẫu nhận diện PII tiếng Việt & định danh cá nhân (ARCH-02: không phá hằng số code / "lớp 10")
 _PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Email
     (
@@ -64,37 +64,53 @@ _PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "[REDACTED_SCHOOL]",
     ),
-    # Họ và tên / Tên học sinh
+    # Họ và tên / Tên học sinh có dấu phân cách tường minh (: hoặc =) để không ăn nhầm câu văn đề bài
     (
         re.compile(
             r"\b(?:họ\s*(?:và\s*)?tên|ho\s*(?:va\s*)?ten|tên\s*học\s*sinh|ten\s*hoc\s*sinh|"
-            r"em\s*tên\s*(?:là)?|tên\s*em\s*(?:là)?)\s*[:=\-]?\s*[^\n,.;#\"'()]{2,60}",
+            r"học\s*sinh|hoc\s*sinh|hs)\s*[:=]\s*[^\n,.;#\"'()\-]{2,60}",
             re.IGNORECASE | re.UNICODE,
         ),
         "[REDACTED_NAME]",
     ),
-    # Lớp học (lớp 10A1, lớp 10C, lớp 10/1, lớp 10...)
     (
         re.compile(
-            r"\b(?:lớp|lop)\s*10(?:[a-zA-Z0-9_]+|/\d+)?\b",
+            r"\b(?:em\s*tên\s*(?:là)|tên\s*em\s*(?:là))\s+[^\n,.;#\"'()\-]{2,60}",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        "[REDACTED_NAME]",
+    ),
+    # Lớp học cụ thể (bắt buộc có hậu tố lớp như 10A1, 10B, 10/2, 10CTin — KHÔNG khớp "lớp 10" chung!)
+    (
+        re.compile(
+            r"\b(?:lớp|lop)\s*(?:10|11|12)(?:[A-Za-zÀ-ỹ]+\d*|\s+[A-Za-z]{1,3}\d+|\s*/\s*\d+)\b",
             re.IGNORECASE | re.UNICODE,
         ),
         "[REDACTED_CLASS]",
     ),
-    # Nhãn mã số học sinh / SBD / CCCD / CMND có kèm giá trị
+    # Nhãn mã số học sinh / MSSV / SBD / CCCD / CMND có kèm giá trị (kể cả khoảng trắng/gạch nối)
     (
         re.compile(
-            r"\b(?:mã\s*(?:số\s*)?(?:hs|học\s*sinh)|mshs|sbd|số\s*báo\s*danh|cccd|cmnd)\s*"
-            r"[:=\-]?\s*[a-zA-Z0-9_\-]{4,20}\b",
+            r"\b(?:cccd|cmnd|căn\s*cước|can\s*cuoc|chứng\s*minh|chung\s*minh|mshs|"
+            r"mã\s*(?:số\s*)?(?:hs|học\s*sinh|sinh\s*viên|định\s*danh)|"
+            r"ma\s*(?:so\s*)?(?:hs|hoc\s*sinh|sinh\s*vien|dinh\s*danh)|"
+            r"mssv|sbd|số\s*báo\s*danh|so\s*bao\s*danh)\s*[:=\-#]?\s*"
+            r"(?:\d[\d\s.\-]{6,14}\d|[a-zA-Z0-9_\-]{4,20})\b",
             re.IGNORECASE | re.UNICODE,
         ),
         "[REDACTED_STUDENT_ID]",
     ),
-    # Dãy 8–12 chữ số (mã số học sinh / CMND / CCCD đứng độc lập)
+    # CCCD Việt Nam 12 chữ số đứng độc lập bắt đầu bằng mã tỉnh 001..096 (không bao giờ trùng hằng số int Python 3 như 1000000007)
     (
-        re.compile(r"(?<!\d)\d{8,12}(?!\d)"),
+        re.compile(r"(?<!\d)0(?:0[1-9]|[1-8]\d|9[0-6])[0-3]\d{8}(?!\d)"),
         "[REDACTED_ID]",
     ),
+)
+
+# Mẫu tẩy giá trị chuỗi gán cho biến họ tên trong mã bài nộp học sinh (giữ nguyên cú pháp biến Python)
+_STUDENT_QUOTED_NAME_ASSIGN_RE = re.compile(
+    r"\b(ho_ten|hoten|ho_va_ten|ten_hs|ten_hoc_sinh|student_name)(\s*=\s*)(['\"])([^'\"\r\n]{2,60})\3",
+    re.IGNORECASE | re.UNICODE,
 )
 
 _ALLOWED_PAYLOAD_KEYS: frozenset[str] = frozenset(
@@ -117,15 +133,33 @@ _ALLOWED_PAYLOAD_KEYS: frozenset[str] = frozenset(
 )
 
 
-def scrub_vietnamese_pii(text: str) -> tuple[str, int]:
+def scrub_vietnamese_pii(
+    text: str,
+    *,
+    scrub_quoted_name_vars: bool = True,
+) -> tuple[str, int]:
     """
     Quét và thay thế toàn bộ PII Việt Nam trong văn bản/mã nguồn thành `[REDACTED_*]`.
+    - Bảo toàn 100% hằng số Python hợp lệ (`MOD = 1000000007`) và cụm chung `"Tin học lớp 10"`.
+    - Nếu `scrub_quoted_name_vars=True` (dành cho dữ liệu học sinh nhập), thay giá trị chuỗi
+      trong `ho_ten = '...'` thành `ho_ten = '[REDACTED_NAME]'` mà vẫn giữ khung biến code.
     Trả về `(cleaned_text, redaction_count)`.
     """
     cleaned = str(text or "")
     if not cleaned:
         return "", 0
     total_count = 0
+    if scrub_quoted_name_vars:
+        def _sub_quoted_name(match: re.Match[str]) -> str:
+            nonlocal total_count
+            val = match.group(4).strip()
+            if not val or val.startswith("[REDACTED"):
+                return match.group(0)
+            total_count += 1
+            return f"{match.group(1)}{match.group(2)}{match.group(3)}[REDACTED_NAME]{match.group(3)}"
+
+        cleaned = _STUDENT_QUOTED_NAME_ASSIGN_RE.sub(_sub_quoted_name, cleaned)
+
     for pattern, token in _PII_PATTERNS:
         cleaned, count = pattern.subn(token, cleaned)
         total_count += count
@@ -145,6 +179,17 @@ class PayloadRedactor:
     def scrub_text(self, text: str) -> tuple[str, int]:
         """Tẩy PII tiếng Việt khỏi một chuỗi văn bản bất kỳ."""
         return scrub_vietnamese_pii(text)
+
+    def redact_text(
+        self,
+        text: str,
+        *,
+        is_public_prompt: bool = False,
+    ) -> tuple[str, int]:
+        """Tẩy PII tiếng Việt (hỗ trợ chế độ `is_public_prompt=True` cho đề bài chuẩn từ Vault B)."""
+        return scrub_vietnamese_pii(
+            text, scrub_quoted_name_vars=not is_public_prompt
+        )
 
     def build_redacted_payload(
         self,
@@ -198,11 +243,14 @@ class PayloadRedactor:
             stem_parts.append("Mệnh đề: " + " | ".join(tf_lines))
 
         raw_stem = "\n".join(stem_parts).strip()
-        scrubbed_stem, c_stem = scrub_vietnamese_pii(raw_stem)
+        # Đề bài từ Vault B là dữ liệu bài tập chuẩn, không phá chuỗi mẫu `ho_ten = '...'` của đề bài
+        scrubbed_stem, c_stem = scrub_vietnamese_pii(
+            raw_stem, scrub_quoted_name_vars=False
+        )
         total_redactions += c_stem
 
         scrubbed_student, c_student = scrub_vietnamese_pii(
-            str(student_code_or_ans or "")
+            str(student_code_or_ans or ""), scrub_quoted_name_vars=True
         )
         total_redactions += c_student
 

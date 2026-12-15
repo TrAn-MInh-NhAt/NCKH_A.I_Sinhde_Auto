@@ -1,0 +1,21 @@
+{
+  "experiment": "E4_40Session_Concurrency_And_4GB_VRAM_FIFO_Stress",
+  "seed": 20260504,
+  "concurrent_sessions": 40,
+  "database_locked_or_runtime_errors": 0,
+  "error_details": [],
+  "expected_attempts": 120,
+  "persisted_attempts": 120,
+  "expected_mastery_snapshots": 920,
+  "persisted_mastery_snapshots": 920,
+  "lost_updates_count": 0,
+  "median_submit_attempt_latency_ms": 223.9,
+  "p95_submit_attempt_latency_ms": 6103.37,
+  "vram_fifo_requests": 12,
+  "vram_fifo_100_percent_exact": true,
+  "unique_student_session_keys": 40,
+  "fake_tier3_reveal_rows": 0,
+  "thresholds_met": true,
+  "elapsed_sec": 15.208,
+  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp4_spss_sessions.csv"
+}

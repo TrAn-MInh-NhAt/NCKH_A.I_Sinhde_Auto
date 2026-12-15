@@ -29,12 +29,14 @@ import json
 import math
 import sys
 import time
+import types
 from typing import Any, Optional
 
 STUDENT_FILENAME = "<student_code>"
 MAX_RANGE_LEN = 1_000_000
 MAX_POW_EXP = 10_000
 MAX_INT_RESULT_BITS = 200_000
+MAX_SEQ_MULT_LEN = 100_000
 DEFAULT_MAX_STDOUT_BYTES = 16_384
 DEFAULT_MAX_STDERR_BYTES = 8_192
 
@@ -172,6 +174,92 @@ class _LegacyVarOverrideTransformer(ast.NodeTransformer):
         return stmt
 
 
+class _SafeRuntimeOpsTransformer(ast.NodeTransformer):
+    """
+    Biến đổi AST trước `compile()` để bảo vệ runtime khỏi:
+    - SB-02: toán tử `**` / `**=` động với số mũ lớn (`10 ** (n * 100)`).
+    - SB-03: nhân chuỗi/danh sách tăng theo cấp số nhân trong vòng lặp (`s *= 2`),
+      và lát cắt bước âm động (`s[::k]` với `k = -1`) khi bật `forbid_neg_step_slice`.
+    """
+
+    def __init__(self, *, forbid_neg_step_slice: bool = False) -> None:
+        self.forbid_neg_step_slice = bool(forbid_neg_step_slice)
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, ast.Pow):
+            call = ast.Call(
+                func=ast.Name(id="__py10_safe_pow__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+            return ast.copy_location(call, node)
+        if isinstance(node.op, ast.Mult):
+            call = ast.Call(
+                func=ast.Name(id="__py10_safe_mul__", ctx=ast.Load()),
+                args=[node.left, node.right],
+                keywords=[],
+            )
+            return ast.copy_location(call, node)
+        return node
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> ast.AST:
+        self.generic_visit(node)
+        if isinstance(node.op, ast.Pow):
+            helper = "__py10_safe_pow__"
+        elif isinstance(node.op, ast.Mult):
+            helper = "__py10_safe_mul__"
+        else:
+            return node
+
+        if isinstance(node.target, ast.Name):
+            load_target = ast.copy_location(
+                ast.Name(id=node.target.id, ctx=ast.Load()), node.target
+            )
+            store_target = ast.copy_location(
+                ast.Name(id=node.target.id, ctx=ast.Store()), node.target
+            )
+            call = ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id=helper, ctx=ast.Load()),
+                    args=[load_target, node.value],
+                    keywords=[],
+                ),
+                node,
+            )
+            return ast.copy_location(
+                ast.Assign(targets=[store_target], value=call), node
+            )
+
+        if isinstance(node.target, ast.Subscript):
+            call = ast.copy_location(
+                ast.Call(
+                    func=ast.Name(id="__py10_aug_sub__", ctx=ast.Load()),
+                    args=[
+                        node.target.value,
+                        node.target.slice,
+                        node.value,
+                        ast.Name(id=helper, ctx=ast.Load()),
+                    ],
+                    keywords=[],
+                ),
+                node,
+            )
+            return ast.copy_location(ast.Expr(value=call), node)
+        return node
+
+    def visit_Slice(self, node: ast.Slice) -> ast.Slice:
+        self.generic_visit(node)
+        if self.forbid_neg_step_slice and node.step is not None:
+            wrapped_step = ast.Call(
+                func=ast.Name(id="__py10_check_slice_step__", ctx=ast.Load()),
+                args=[node.step],
+                keywords=[],
+            )
+            node.step = ast.copy_location(wrapped_step, node.step)
+        return node
+
+
 def _to_json_safe(obj: Any, _depth: int = 0) -> Any:
     """Chuyển đổi giá trị trả về của hàm học sinh thành dữ liệu JSON an toàn."""
     if _depth > 16:
@@ -222,6 +310,74 @@ def _extract_student_error_line(exc: BaseException) -> Optional[int]:
     return last_student_line
 
 
+_SAFE_TYPE_ALLOWED_INSTANCES = (
+    builtins.int,
+    builtins.float,
+    builtins.str,
+    builtins.bool,
+    builtins.list,
+    builtins.dict,
+    builtins.tuple,
+    builtins.set,
+    builtins.frozenset,
+    builtins.bytes,
+    builtins.bytearray,
+    builtins.range,
+    builtins.complex,
+    builtins.type(None),
+)
+
+
+def _safe_pow_impl(base: Any, exp: Any, mod: Any = None) -> Any:
+    if mod is None and isinstance(exp, (int, float)) and not isinstance(exp, bool):
+        if abs(exp) > MAX_POW_EXP:
+            raise MemoryError(
+                f"Số mũ ({exp}) vượt giới hạn an toàn sandbox ({MAX_POW_EXP})."
+            )
+        if (
+            isinstance(base, int)
+            and isinstance(exp, int)
+            and exp > 0
+            and abs(base) > 1
+        ):
+            if abs(base).bit_length() * exp > MAX_INT_RESULT_BITS:
+                raise MemoryError(
+                    "Kết quả phép lũy thừa quá lớn, vượt giới hạn bộ nhớ an toàn của Sandbox."
+                )
+    if mod is None:
+        return builtins.pow(base, exp)
+    return builtins.pow(base, exp, mod)
+
+
+def _safe_mul_impl(left: Any, right: Any) -> Any:
+    if (
+        isinstance(left, (str, bytes, bytearray, list, tuple))
+        and isinstance(right, int)
+        and not isinstance(right, bool)
+    ):
+        if right > 0 and len(left) * right > MAX_SEQ_MULT_LEN:
+            raise MemoryError(
+                f"Phép nhân lặp chuỗi/danh sách ({len(left) * right} phần tử) "
+                f"vượt giới hạn bộ nhớ {MAX_SEQ_MULT_LEN}."
+            )
+    elif (
+        isinstance(right, (str, bytes, bytearray, list, tuple))
+        and isinstance(left, int)
+        and not isinstance(left, bool)
+    ):
+        if left > 0 and len(right) * left > MAX_SEQ_MULT_LEN:
+            raise MemoryError(
+                f"Phép nhân lặp chuỗi/danh sách ({len(right) * left} phần tử) "
+                f"vượt giới hạn bộ nhớ {MAX_SEQ_MULT_LEN}."
+            )
+    return left * right
+
+
+def _aug_sub_impl(container: Any, index: Any, value: Any, op_fn: Any) -> None:
+    current = container[index]
+    container[index] = op_fn(current, value)
+
+
 def _build_safe_builtins(
     *,
     allowed_modules: dict[str, Any],
@@ -234,7 +390,26 @@ def _build_safe_builtins(
             raise PermissionError(
                 "Hàm type() chỉ được phép gọi với đúng 1 đối số (dạng type(x))."
             )
-        return builtins.type(args[0])
+        obj = args[0]
+        if (
+            builtins.isinstance(
+                obj,
+                (
+                    types.FunctionType,
+                    types.BuiltinFunctionType,
+                    types.MethodType,
+                    types.BuiltinMethodType,
+                    types.ModuleType,
+                    builtins.type,
+                ),
+            )
+            or builtins.callable(obj)
+            or not builtins.isinstance(obj, _SAFE_TYPE_ALLOWED_INSTANCES)
+        ):
+            raise PermissionError(
+                "Không được phép truy cập metadata của hàm, lớp hoặc mô-đun bằng type()."
+            )
+        return builtins.type(obj)
 
     def _safe_range(*args: Any) -> range:
         r = builtins.range(*args)
@@ -245,24 +420,7 @@ def _build_safe_builtins(
         return r
 
     def _safe_pow(base: Any, exp: Any, mod: Any = None) -> Any:
-        if mod is None and isinstance(exp, (int, float)) and not isinstance(exp, bool):
-            if abs(exp) > MAX_POW_EXP:
-                raise OverflowError(
-                    f"Số mũ ({exp}) vượt giới hạn tối đa {MAX_POW_EXP}."
-                )
-            if (
-                isinstance(base, int)
-                and isinstance(exp, int)
-                and exp > 0
-                and abs(base) > 1
-            ):
-                if base.bit_length() * exp > MAX_INT_RESULT_BITS:
-                    raise OverflowError(
-                        "Kết quả phép lũy thừa quá lớn, vượt giới hạn bộ nhớ cho phép."
-                    )
-        if mod is None:
-            return builtins.pow(base, exp)
-        return builtins.pow(base, exp, mod)
+        return _safe_pow_impl(base, exp, mod)
 
     def _safe_import(
         name: str,
@@ -334,7 +492,6 @@ def _build_safe_builtins(
         "reversed": builtins.reversed,
         "round": builtins.round,
         "set": builtins.set,
-        "slice": builtins.slice,
         "sorted": builtins.sorted,
         "str": builtins.str,
         "sum": builtins.sum,
@@ -433,6 +590,11 @@ def _install_audit_guard(
     Đăng ký móc kiểm toán cấp CPython (`sys.addaudithook`) không thể gỡ bỏ
     ngay trước khi chạy mã học sinh.
     """
+    allowed_codes: tuple[Any, ...] = (
+        tuple(allowed_code_obj)
+        if isinstance(allowed_code_obj, (set, frozenset, list, tuple))
+        else (allowed_code_obj,)
+    )
 
     def _audit_guard(event: str, args: tuple[Any, ...]) -> None:
         if event in _BLOCKED_AUDIT_EXACT:
@@ -440,7 +602,7 @@ def _install_audit_guard(
                 f"Hành động bị chặn bởi lớp kiểm toán hệ thống: {event}"
             )
         if event == "exec":
-            if args and args[0] is allowed_code_obj:
+            if args and any(args[0] is c for c in allowed_codes):
                 return
             raise PermissionError(
                 "Hành động exec() bị chặn bởi lớp kiểm toán hệ thống."
@@ -495,6 +657,7 @@ def main() -> int:
         str(m).strip() for m in (spec.get("allowed_imports") or []) if str(m).strip()
     ]
     allowed_imports_set = frozenset(allowed_imports_list)
+    forbid_neg_step_slice = bool(spec.get("forbid_neg_step_slice", False))
     nonce = str(spec.get("nonce", ""))
     max_stdout_bytes = int(spec.get("max_stdout_bytes", DEFAULT_MAX_STDOUT_BYTES))
     max_stderr_bytes = int(spec.get("max_stderr_bytes", DEFAULT_MAX_STDERR_BYTES))
@@ -510,7 +673,7 @@ def main() -> int:
             except Exception:
                 pass
 
-    # Phân tích AST và áp dụng legacy_var_override trước khi khóa `compile`
+    # Phân tích AST và áp dụng legacy_var_override + SafeRuntimeOps trước khi khóa `compile`
     try:
         tree = ast.parse(code, filename=STUDENT_FILENAME, mode="exec")
     except SyntaxError as exc:
@@ -530,14 +693,181 @@ def main() -> int:
         )
         return 0
 
+    # Chốt chặn Lớp 3 độc lập đối với match-case / MatchClass (SB-01)
+    _match_types = tuple(
+        cls
+        for name in ("Match", "MatchClass")
+        if isinstance((cls := getattr(ast, name, None)), type)
+    )
+    if _match_types:
+        for _n in ast.walk(tree):
+            if isinstance(_n, _match_types):
+                _emit_envelope(
+                    real_stdout,
+                    nonce,
+                    {
+                        "status": "SECURITY_VIOLATION",
+                        "stdout": "",
+                        "stderr": "",
+                        "return_value": None,
+                        "error_type": "PermissionError",
+                        "error_line": getattr(_n, "lineno", None),
+                        "error_msg": "Cấu trúc match-case bị chặn bởi Lớp 3 Sandbox.",
+                        "execution_time_ms": 0.0,
+                    },
+                )
+                return 0
+
+    # Chế độ batch đa test-case trong cùng 1 tiến trình con cô lập (tăng tốc 6x trên Windows, giữ 100% 4 lớp bảo mật)
+    batch_cases = spec.get("batch_cases")
+    if isinstance(batch_cases, list) and len(batch_cases) > 0:
+        import copy
+
+        if hasattr(sys, "set_int_max_str_digits"):
+            sys.set_int_max_str_digits(4300)
+        sys.setrecursionlimit(200)
+
+        def _check_slice_step_batch(step: Any) -> Any:
+            if (
+                forbid_neg_step_slice
+                and isinstance(step, int)
+                and not isinstance(step, bool)
+                and step < 0
+            ):
+                raise PermissionError(
+                    "Không được sử dụng lát cắt bước âm theo yêu cầu đề bài."
+                )
+            return step
+
+        prepared: list[tuple[dict[str, Any], Any, dict[str, Any]]] = []
+        for c_spec in batch_cases:
+            c_tree = copy.deepcopy(tree)
+            c_vars = dict(c_spec.get("var_overrides") or {})
+            c_unrep: dict[str, Any] = {}
+            if c_vars:
+                tr = _LegacyVarOverrideTransformer(c_vars)
+                c_tree = tr.visit(c_tree)
+                for k, v in c_vars.items():
+                    if k not in tr.replaced:
+                        c_unrep[k] = v
+            c_tree = _SafeRuntimeOpsTransformer(
+                forbid_neg_step_slice=forbid_neg_step_slice
+            ).visit(c_tree)
+            ast.fix_missing_locations(c_tree)
+            c_compiled = compile(c_tree, STUDENT_FILENAME, "exec")
+            prepared.append((dict(c_spec), c_compiled, c_unrep))
+
+        _install_audit_guard(allowed_imports_set, tuple(p[1] for p in prepared))
+
+        batch_results: list[dict[str, Any]] = []
+        for c_spec, c_compiled, c_unrep in prepared:
+            c_mode = str(c_spec.get("mode", mode) or mode)
+            c_stdin_str = str(c_spec.get("stdin", "") or "")
+            c_entry = str(c_spec.get("entry_function", entry_function) or "")
+            c_args = list(c_spec.get("call_args") or [])
+            c_kwargs = dict(c_spec.get("call_kwargs") or {})
+
+            c_stdin = io.StringIO(c_stdin_str)
+            c_out = _BoundedStringIO(max_stdout_bytes)
+            c_err = _BoundedStringIO(max_stderr_bytes)
+            c_builtins = _build_safe_builtins(
+                allowed_modules=allowed_modules,
+                stdin_stream=c_stdin,
+            )
+            c_globals: dict[str, Any] = {
+                "__builtins__": c_builtins,
+                "__name__": "__main__",
+                "__py10_safe_pow__": _safe_pow_impl,
+                "__py10_safe_mul__": _safe_mul_impl,
+                "__py10_aug_sub__": _aug_sub_impl,
+                "__py10_check_slice_step__": _check_slice_step_batch,
+            }
+            for vn, vv in c_unrep.items():
+                c_globals[vn] = vv
+
+            c_status = "PASS"
+            c_ret: Any = None
+            c_etype = ""
+            c_eline: Optional[int] = None
+            c_emsg = ""
+
+            sys.stdin = c_stdin
+            sys.stdout = c_out
+            sys.stderr = c_err
+            t_case = time.perf_counter()
+            try:
+                exec(c_compiled, c_globals, c_globals)
+                if c_mode == "function_call" and c_entry:
+                    fn = c_globals.get(c_entry)
+                    if fn is None or not callable(fn):
+                        c_status = "RUNTIME_ERROR"
+                        c_etype = "NameError"
+                        c_emsg = f"Không tìm thấy hàm '{c_entry}' trong bài làm."
+                    else:
+                        c_ret = _to_json_safe(fn(*c_args, **c_kwargs))
+            except _OutputLimitExceededError as exc:
+                c_status = "OUTPUT_LIMIT_EXCEEDED"
+                c_etype = "OutputLimitExceeded"
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = str(exc)
+            except MemoryError as exc:
+                c_status = "MEMORY_LIMIT_EXCEEDED"
+                c_etype = "MemoryError"
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = str(exc) or "Chương trình vượt quá giới hạn bộ nhớ cho phép."
+            except PermissionError as exc:
+                c_status = "SECURITY_VIOLATION"
+                c_etype = "PermissionError"
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = str(exc)
+            except ImportError as exc:
+                c_status = "SECURITY_VIOLATION"
+                c_etype = "ImportError"
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = str(exc)
+            except RecursionError as exc:
+                c_status = "RUNTIME_ERROR"
+                c_etype = "RecursionError"
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = f"RecursionError: {exc}"
+            except Exception as exc:
+                c_status = "RUNTIME_ERROR"
+                c_etype = type(exc).__name__
+                c_eline = _extract_student_error_line(exc)
+                c_emsg = f"{c_etype}: {exc}"
+            finally:
+                c_elapsed = (time.perf_counter() - t_case) * 1000.0
+                sys.stdout = real_stdout
+                sys.stderr = real_stderr
+
+            batch_results.append(
+                {
+                    "status": c_status,
+                    "stdout": c_out.getvalue(),
+                    "stderr": c_err.getvalue(),
+                    "return_value": c_ret,
+                    "error_type": c_etype,
+                    "error_line": c_eline,
+                    "error_msg": c_emsg,
+                    "execution_time_ms": round(c_elapsed, 3),
+                }
+            )
+
+        _emit_envelope(real_stdout, nonce, {"batch_results": batch_results})
+        return 0
+
     unreplaced_overrides: dict[str, Any] = {}
     if var_overrides:
         transformer = _LegacyVarOverrideTransformer(var_overrides)
         tree = transformer.visit(tree)
-        ast.fix_missing_locations(tree)
         for k, v in var_overrides.items():
             if k not in transformer.replaced:
                 unreplaced_overrides[k] = v
+
+    tree = _SafeRuntimeOpsTransformer(
+        forbid_neg_step_slice=forbid_neg_step_slice
+    ).visit(tree)
+    ast.fix_missing_locations(tree)
 
     try:
         compiled_code = compile(tree, STUDENT_FILENAME, "exec")
@@ -571,9 +901,25 @@ def main() -> int:
         allowed_modules=allowed_modules,
         stdin_stream=stdin_stream,
     )
+    def _check_slice_step(step: Any) -> Any:
+        if (
+            forbid_neg_step_slice
+            and isinstance(step, int)
+            and not isinstance(step, bool)
+            and step < 0
+        ):
+            raise PermissionError(
+                "Không được sử dụng lát cắt bước âm theo yêu cầu đề bài."
+            )
+        return step
+
     student_globals: dict[str, Any] = {
         "__builtins__": safe_builtins,
         "__name__": "__main__",
+        "__py10_safe_pow__": _safe_pow_impl,
+        "__py10_safe_mul__": _safe_mul_impl,
+        "__py10_aug_sub__": _aug_sub_impl,
+        "__py10_check_slice_step__": _check_slice_step,
     }
     for var_name, var_val in unreplaced_overrides.items():
         student_globals[var_name] = var_val

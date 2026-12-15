@@ -1,0 +1,35 @@
+{
+  "experiment": "E1_PoolBuildOracle_AutoGrader_Mutation_Suite",
+  "seed": 20260501,
+  "total_blueprints": 36,
+  "reference_passed": 36,
+  "reference_pass_rate_pct": 100.0,
+  "total_mutants": 144,
+  "total_mutants_killed": 142,
+  "overall_mutation_kill_score_pct": 98.61,
+  "by_mutant_class": {
+    "M1_HARDCODE_VISIBLE": {
+      "total": 36,
+      "killed": 36,
+      "kill_rate_pct": 100.0
+    },
+    "M2_BOUNDARY_OFF_BY_ONE": {
+      "total": 36,
+      "killed": 35,
+      "kill_rate_pct": 97.22
+    },
+    "M3_LOGIC_TYPE_CORRUPTION": {
+      "total": 36,
+      "killed": 35,
+      "kill_rate_pct": 97.22
+    },
+    "M4_SECURITY_OR_RUBRIC": {
+      "total": 36,
+      "killed": 36,
+      "kill_rate_pct": 100.0
+    }
+  },
+  "thresholds_met": true,
+  "elapsed_sec": 50.373,
+  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp1_spss_mutations.csv"
+}

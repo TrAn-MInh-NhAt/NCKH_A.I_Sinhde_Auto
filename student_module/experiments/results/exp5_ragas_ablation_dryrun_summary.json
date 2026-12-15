@@ -1,0 +1,17 @@
+{
+  "experiment": "E5_Config5_NeuroSymbolic_v3_ExternalGold_And_RAGAs",
+  "mode": "DRY_RUN_OFFLINE_READY",
+  "seed": 20260505,
+  "gold_items_evaluated": 24,
+  "lessons_covered": 17,
+  "oracle_pass_rate_pct": 100.0,
+  "leak_free_rate_pct": 100.0,
+  "mean_faithfulness": 0.9994,
+  "mean_answer_relevance": 1.0,
+  "inference_providers_logged": [
+    "deterministic_offline"
+  ],
+  "ready_for_live_rtx3050_and_cloud_judge": true,
+  "elapsed_sec": 11.075,
+  "csv_output": "D:\\Nghiên Cứu Khoa Học CNTT-2026\\NCKH_A.I_Sinhde_Auto\\student_module\\experiments\\results\\exp5_spss_ablation_dryrun.csv"
+}
