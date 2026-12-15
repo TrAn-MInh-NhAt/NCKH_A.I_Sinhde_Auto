@@ -1197,6 +1197,282 @@ def _render_tab_mastery(services: dict[str, Any], student_id: str) -> None:
         hide_index=True,
     )
 
+    st.divider()
+    render_student_survey_section(
+        storage=services["storage"],
+        student_id=student_id,
+        context_tag="portal",
+        default_assignment_id="",
+        auto_expand=False,
+    )
+
+
+_LIKERT_LABELS: dict[int, str] = {
+    1: "1 — Hoàn toàn không đồng ý",
+    2: "2 — Không đồng ý",
+    3: "3 — Phân vân / Bình thường",
+    4: "4 — Đồng ý",
+    5: "5 — Hoàn toàn đồng ý",
+}
+
+SUS_SURVEY_ITEMS: tuple[tuple[str, str], ...] = (
+    (
+        "sus_q1",
+        "1. [Thuận +] Em muốn sử dụng hệ thống luyện tập lập trình này thường xuyên để ôn tập môn Tin học 10.",
+    ),
+    (
+        "sus_q2",
+        "2. [Nghịch −] Em thấy hệ thống này phức tạp một cách không cần thiết.",
+    ),
+    (
+        "sus_q3",
+        "3. [Thuận +] Em thấy hệ thống dễ sử dụng trong quá trình làm bài và chạy thử mã Python.",
+    ),
+    (
+        "sus_q4",
+        "4. [Nghịch −] Em nghĩ mình sẽ cần sự trợ giúp của thầy cô hoặc kỹ thuật viên mới có thể sử dụng được hệ thống này.",
+    ),
+    (
+        "sus_q5",
+        "5. [Thuận +] Em thấy các chức năng trong hệ thống (luyện tập, chấm code Sandbox, gợi ý Socratic, hồ sơ năng lực) được tích hợp rất hài hòa.",
+    ),
+    (
+        "sus_q6",
+        "6. [Nghịch −] Em thấy có quá nhiều điểm chưa nhất quán trong cách hoạt động của hệ thống.",
+    ),
+    (
+        "sus_q7",
+        "7. [Thuận +] Em tin rằng hầu hết các bạn học sinh lớp 10 đều có thể làm quen và sử dụng hệ thống này rất nhanh.",
+    ),
+    (
+        "sus_q8",
+        "8. [Nghịch −] Em thấy hệ thống rườm rà, gây bất tiện khi thao tác làm bài.",
+    ),
+    (
+        "sus_q9",
+        "9. [Thuận +] Em cảm thấy hoàn toàn tự tin khi tự luyện tập lập trình Python trên hệ thống.",
+    ),
+    (
+        "sus_q10",
+        "10. [Nghịch −] Em đã phải tìm hiểu rất nhiều thứ trước khi có thể bắt đầu làm bài trên hệ thống này.",
+    ),
+)
+
+TAM_SURVEY_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "Nhân tố PU — Tính hữu ích cảm nhận",
+        (
+            (
+                "tam_pu_1",
+                "11. Hệ thống giúp em hiểu sâu hơn bản chất thuật toán và cấu trúc lệnh Python trong Chủ đề F (Bài 16–32).",
+            ),
+            (
+                "tam_pu_2",
+                "12. Việc luyện tập thích ứng theo lỗ hổng (<60%) giúp em cải thiện tốc độ và độ chính xác khi giải bài tập Tin học 10.",
+            ),
+            (
+                "tam_pu_3",
+                "13. Bảng Hồ sơ năng lực (điểm Elo & 6 chỉ báo NLc) giúp em nhận biết rõ bài học nào mình còn yếu để ôn tập đúng trọng tâm.",
+            ),
+        ),
+    ),
+    (
+        "Nhân tố PEOU — Tính dễ sử dụng cảm nhận",
+        (
+            (
+                "tam_peou_1",
+                "14. Giao diện làm bài ở cả 4 dạng câu hỏi (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Viết code Python) rõ ràng và dễ hiểu.",
+            ),
+            (
+                "tam_peou_2",
+                "15. Thông báo kết quả chấm tự động từ Sandbox giúp em dễ dàng biết chương trình của mình đúng hay sai ở đâu.",
+            ),
+            (
+                "tam_peou_3",
+                "16. Các thao tác chuyển câu, xin gợi ý Socratic và nộp bài kiểm tra diễn ra mượt mà, không gây lúng túng.",
+            ),
+        ),
+    ),
+    (
+        "Nhân tố SOC — Trải nghiệm Gia sư Socratic 3 tầng & Bài tập chuyển giao",
+        (
+            (
+                "tam_socratic_1",
+                "17. Các câu hỏi gợi mở Tầng 1 và Tầng 2 của Gia sư Socratic giúp em tự phát hiện chỗ sai trong code thay vì chép sẵn đáp án.",
+            ),
+            (
+                "tam_socratic_2",
+                "18. Trích dẫn kiến thức SGK Tin học 10 đi kèm gợi ý Socratic chính xác và sát với bài học trên lớp.",
+            ),
+            (
+                "tam_socratic_3",
+                "19. Bài tập tương đương (chuyển giao đẳng cấu) sau khi xem lời giải Tầng 3 giúp em tự kiểm chứng rằng mình đã thực sự hiểu bài.",
+            ),
+        ),
+    ),
+    (
+        "Nhân tố BI — Ý định tiếp tục sử dụng",
+        (
+            (
+                "tam_bi_1",
+                "20. Em sẵn sàng tiếp tục sử dụng hệ thống này để tự ôn luyện cho các bài kiểm tra định kỳ môn Tin học 10.",
+            ),
+            (
+                "tam_bi_2",
+                "21. Em sẽ giới thiệu hệ thống luyện tập này cho các bạn cùng lớp hoặc khóa sau.",
+            ),
+        ),
+    ),
+)
+
+
+def render_student_survey_section(
+    storage: TelemetryStorage,
+    student_id: str,
+    *,
+    context_tag: str = "portal",
+    default_assignment_id: str = "",
+    auto_expand: bool = False,
+) -> None:
+    """
+    Form Khảo sát Trải nghiệm Học sinh chuẩn SUS (Brooke, 1996) + TAM mở rộng:
+    - Tương thích đầy đủ cả chế độ chạy độc lập lẫn `embedded=True` trong `app_ui.py`.
+    - Tự động tính điểm SUS (0–100, đảo chiều 5 câu chẵn) và tẩy sạch PII trong góp ý mở.
+    """
+    existing = storage.get_survey_response(student_id)
+    notice_key = _sk(student_id, f"survey_saved_notice_{context_tag}")
+    saved_msg = st.session_state.pop(notice_key, None)
+    if saved_msg:
+        st.success(saved_msg)
+
+    if existing is not None:
+        st.info(
+            f"📋 **Phiếu Khảo sát SUS / TAM đã ghi nhận** cho `{student_id}` · "
+            f"Điểm SUS: **{existing.sus_score:.1f} / 100.0** · "
+            f"TAM trung bình: **{existing.tam_overall_mean:.2f} / 5.00** "
+            f"*(bạn có thể mở bên dưới nếu muốn cập nhật lại)*."
+        )
+    elif auto_expand:
+        st.info(
+            "📋 **Bước cuối của phiên thực nghiệm:** Em vừa hoàn thành bài Kiểm tra Đầu ra (`POST_TEST`). "
+            "Hãy dành 2 phút điền Phiếu Khảo sát Trải nghiệm SUS / TAM ẩn danh ngay bên dưới nhé!"
+        )
+    else:
+        st.caption(
+            "📋 Đã hoàn thành đợt luyện tập hoặc bài kiểm tra đầu ra (`POST_TEST`)? "
+            "Mở mục dưới đây để gửi Phiếu Khảo sát Trải nghiệm Học sinh (`SUS / TAM`)."
+        )
+
+    expander_title = (
+        "📋 Phiếu Khảo sát Trải nghiệm Học tập (Thang đo chuẩn SUS & TAM — Ẩn danh NCKH)"
+        if existing is None
+        else f"📋 Xem / Cập nhật Phiếu Khảo sát SUS & TAM (Điểm SUS hiện tại: {existing.sus_score:.1f}/100)"
+    )
+
+    with st.expander(expander_title, expanded=bool(auto_expand and existing is None)):
+        st.caption(
+            "Khảo sát hoàn toàn **ẩn danh** theo Nghị định 13/2023/NĐ-CP và không ảnh hưởng đến điểm số trên lớp. "
+            "Thang điểm: **1 = Hoàn toàn không đồng ý** → **5 = Hoàn toàn đồng ý**."
+        )
+        cohort_opts = ["EXP_GROUP", "CTRL_GROUP", "PILOT_GROUP"]
+        default_cohort = (
+            existing.cohort_tag
+            if (existing is not None and existing.cohort_tag in cohort_opts)
+            else "EXP_GROUP"
+        )
+        chosen_cohort = st.selectbox(
+            "Nhóm tham gia nghiên cứu (theo hướng dẫn của Giáo viên):",
+            options=cohort_opts,
+            index=cohort_opts.index(default_cohort),
+            format_func=lambda c: {
+                "EXP_GROUP": "EXP_GROUP — Nhóm Thực nghiệm (Cổng Học sinh & Gia sư Socratic)",
+                "CTRL_GROUP": "CTRL_GROUP — Nhóm Đối chứng",
+                "PILOT_GROUP": "PILOT_GROUP — Nhóm Thử nghiệm Thí điểm",
+            }.get(c, c),
+            key=_sk(student_id, f"survey_{context_tag}_cohort"),
+        )
+
+        st.markdown("##### Phần I — Thang đo Khả dụng Hệ thống SUS (Brooke, 1996 — 10 câu)")
+        sus_values: list[int] = []
+        for idx_q, (field_name, label_text) in enumerate(SUS_SURVEY_ITEMS, start=1):
+            default_val = (
+                int(getattr(existing, field_name))
+                if existing is not None
+                else (4 if idx_q % 2 == 1 else 2)
+            )
+            chosen_val = st.radio(
+                label_text,
+                options=[1, 2, 3, 4, 5],
+                index=max(0, min(4, default_val - 1)),
+                horizontal=True,
+                format_func=lambda v: _LIKERT_LABELS.get(v, str(v)),
+                key=_sk(student_id, f"survey_{context_tag}_{field_name}"),
+            )
+            sus_values.append(int(chosen_val))
+
+        st.markdown("##### Phần II — Thang đo Chấp nhận Công nghệ & Gia sư Socratic (TAM — 11 câu)")
+        tam_map: dict[str, int] = {}
+        for group_title, group_items in TAM_SURVEY_GROUPS:
+            st.markdown(f"**{group_title}**")
+            for field_name, label_text in group_items:
+                default_val = (
+                    int(getattr(existing, field_name)) if existing is not None else 4
+                )
+                chosen_val = st.radio(
+                    label_text,
+                    options=[1, 2, 3, 4, 5],
+                    index=max(0, min(4, default_val - 1)),
+                    horizontal=True,
+                    format_func=lambda v: _LIKERT_LABELS.get(v, str(v)),
+                    key=_sk(student_id, f"survey_{context_tag}_{field_name}"),
+                )
+                tam_map[field_name] = int(chosen_val)
+
+        st.markdown("##### Phần III — Ý kiến Đóng góp Mở *(Không ghi họ tên thật, SĐT hay Email)*")
+        open_fb_val = st.text_area(
+            "Điểm em thích nhất khi học với Gia sư Socratic & góp ý cải thiện hệ thống:",
+            value=existing.open_feedback if existing is not None else "",
+            height=90,
+            key=_sk(student_id, f"survey_{context_tag}_open_fb"),
+        )
+
+        if st.button(
+            "📤 Gửi Phiếu Khảo sát SUS / TAM",
+            type="primary",
+            key=_sk(student_id, f"survey_submit_{context_tag}"),
+            use_container_width=True,
+        ):
+            rec = storage.save_survey_response(
+                student_id,
+                sus_answers=sus_values,
+                tam_pu=[tam_map["tam_pu_1"], tam_map["tam_pu_2"], tam_map["tam_pu_3"]],
+                tam_peou=[
+                    tam_map["tam_peou_1"],
+                    tam_map["tam_peou_2"],
+                    tam_map["tam_peou_3"],
+                ],
+                tam_socratic=[
+                    tam_map["tam_socratic_1"],
+                    tam_map["tam_socratic_2"],
+                    tam_map["tam_socratic_3"],
+                ],
+                tam_bi=[tam_map["tam_bi_1"], tam_map["tam_bi_2"]],
+                cohort_tag=chosen_cohort,
+                assignment_id=default_assignment_id,
+                open_feedback=open_fb_val,
+            )
+            redact_note = (
+                f" (đã tự động ẩn {rec.pii_redacted_count} chi tiết thông tin cá nhân)"
+                if rec.pii_redacted_count > 0
+                else ""
+            )
+            st.session_state[notice_key] = (
+                f"✅ Đã lưu Phiếu Khảo sát SUS / TAM thành công! "
+                f"Điểm SUS: **{rec.sus_score:.1f} / 100.0** · "
+                f"TAM trung bình: **{rec.tam_overall_mean:.2f} / 5.00**{redact_note}."
+            )
+            st.rerun()
+
 
 def _render_tab_exam(services: dict[str, Any], student_id: str) -> None:
     """Tab Kiểm tra Độc lập Pre-test / Post-test (khóa 100% Socratic, tách khỏi Elo luyện tập)."""
@@ -1204,7 +1480,24 @@ def _render_tab_exam(services: dict[str, Any], student_id: str) -> None:
     if exam_service is None:
         st.info("Dịch vụ Kiểm tra Pre-test / Post-test đang khởi tạo.")
         return
-    exam_service.render_streamlit_exam_tab(student_id=student_id, key_fn=_sk)
+
+    def _post_test_survey_hook(
+        stu_id: str, assignment_id: str, _state: dict[str, Any]
+    ) -> None:
+        st.divider()
+        render_student_survey_section(
+            storage=services["storage"],
+            student_id=stu_id,
+            context_tag=f"post_{assignment_id}",
+            default_assignment_id=assignment_id,
+            auto_expand=True,
+        )
+
+    exam_service.render_streamlit_exam_tab(
+        student_id=student_id,
+        key_fn=_sk,
+        post_submit_hook=_post_test_survey_hook,
+    )
 
 
 def _render_tab_admin(services: dict[str, Any]) -> None:
@@ -1250,8 +1543,15 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
     quarantined_items = vault.list_quarantined_items()
     vault_a_items = vault.list_exam_vault_canonical_items()
     audit_count = _count_redaction_audit_lines(config.redaction_audit_path)
+    survey_records = storage.list_survey_responses()
+    survey_count = len(survey_records)
+    mean_sus_delta = (
+        f"TB SUS: {sum(r.sus_score for r in survey_records) / survey_count:.1f}/100"
+        if survey_count > 0
+        else None
+    )
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3, c4, c5 = st.columns(5)
     with c1:
         st.metric("Kho Luyện tập (Vault B)", len(practice_items))
     with c2:
@@ -1259,6 +1559,8 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
     with c3:
         st.metric("Dấu vân tay Kho Thi (Vault A)", vault.vault_a_fingerprint_count)
     with c4:
+        st.metric("Phiếu Khảo sát SUS/TAM", survey_count, delta=mean_sus_delta)
+    with c5:
         st.metric("Nhật ký Redaction API", audit_count)
 
     st.markdown("#### 📥 Xuất dữ liệu Nghiên cứu (SPSS & SQLite Snapshot)")
@@ -1291,6 +1593,28 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
             file_name="student_telemetry_snapshot.db",
             mime="application/octet-stream",
             key=_k("dl_sqlite_db"),
+            use_container_width=True,
+        )
+
+    ds1, ds2 = st.columns(2)
+    with ds1:
+        survey_csv_bytes = storage.export_survey_spss_csv_bytes()
+        st.download_button(
+            label=f"📋 Tải Khảo sát SUS/TAM (survey_spss.csv · {survey_count} phiếu)",
+            data=survey_csv_bytes,
+            file_name="survey_spss.csv",
+            mime="text/csv",
+            key=_k("dl_survey_spss_csv"),
+            use_container_width=True,
+        )
+    with ds2:
+        merged_csv_bytes = storage.export_merged_research_spss_csv_bytes()
+        st.download_button(
+            label="🧬 Tải Bảng Ghép Nghiên cứu (merged_research_spss.csv)",
+            data=merged_csv_bytes,
+            file_name="merged_research_spss.csv",
+            mime="text/csv",
+            key=_k("dl_merged_research_spss_csv"),
             use_container_width=True,
         )
 
@@ -1679,10 +2003,13 @@ def render_student_portal(
 
 
 __all__ = [
+    "SUS_SURVEY_ITEMS",
+    "TAM_SURVEY_GROUPS",
     "_NLC_LABELS",
     "_sk",
     "build_teacher_release_payload",
     "load_nlc_labels",
     "render_student_portal",
+    "render_student_survey_section",
     "verify_teacher_access",
 ]

@@ -29,9 +29,13 @@ from student_module.inference.redactor import scrub_vietnamese_pii
 from student_module.schemas.models import (
     ATTEMPT_COLUMNS,
     ATTEMPT_EXTENDED_COLUMNS,
+    MERGED_RESEARCH_COLUMNS,
+    SURVEY_COLUMNS,
     AttemptRecord,
     HintSessionState,
     MasterySnapshot,
+    SurveyResponseRecord,
+    compute_brooke_sus_score,
     utc_now_iso,
 )
 
@@ -502,6 +506,47 @@ class TelemetryStorage:
 
                     CREATE INDEX IF NOT EXISTS idx_rate_limits_actor_ts
                         ON rate_limits(actor_key, ts_epoch);
+
+                    CREATE TABLE IF NOT EXISTS survey_responses (
+                        survey_id TEXT PRIMARY KEY,
+                        student_pseudonym_id TEXT NOT NULL UNIQUE,
+                        cohort_tag TEXT NOT NULL DEFAULT '',
+                        assignment_id TEXT NOT NULL DEFAULT '',
+                        sus_q1 INTEGER NOT NULL,
+                        sus_q2 INTEGER NOT NULL,
+                        sus_q3 INTEGER NOT NULL,
+                        sus_q4 INTEGER NOT NULL,
+                        sus_q5 INTEGER NOT NULL,
+                        sus_q6 INTEGER NOT NULL,
+                        sus_q7 INTEGER NOT NULL,
+                        sus_q8 INTEGER NOT NULL,
+                        sus_q9 INTEGER NOT NULL,
+                        sus_q10 INTEGER NOT NULL,
+                        sus_score REAL NOT NULL,
+                        tam_pu_1 INTEGER NOT NULL,
+                        tam_pu_2 INTEGER NOT NULL,
+                        tam_pu_3 INTEGER NOT NULL,
+                        tam_peou_1 INTEGER NOT NULL,
+                        tam_peou_2 INTEGER NOT NULL,
+                        tam_peou_3 INTEGER NOT NULL,
+                        tam_socratic_1 INTEGER NOT NULL,
+                        tam_socratic_2 INTEGER NOT NULL,
+                        tam_socratic_3 INTEGER NOT NULL,
+                        tam_bi_1 INTEGER NOT NULL,
+                        tam_bi_2 INTEGER NOT NULL,
+                        tam_pu_mean REAL NOT NULL,
+                        tam_peou_mean REAL NOT NULL,
+                        tam_socratic_mean REAL NOT NULL,
+                        tam_bi_mean REAL NOT NULL,
+                        tam_overall_mean REAL NOT NULL,
+                        open_feedback TEXT NOT NULL DEFAULT '',
+                        pii_redacted_count INTEGER NOT NULL DEFAULT 0,
+                        submitted_at TEXT NOT NULL,
+                        FOREIGN KEY (student_pseudonym_id) REFERENCES students(student_pseudonym_id)
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_survey_responses_cohort
+                        ON survey_responses(cohort_tag, submitted_at DESC);
                     """
                 )
                 self._migrate_schema(conn)
@@ -1768,6 +1813,434 @@ class TelemetryStorage:
         writer.writerow(export_cols)
         for row in rows:
             writer.writerow(["" if val is None else val for val in row])
+        return buf.getvalue().encode("utf-8-sig")
+
+    # ------------------------------------------------------------------
+    # KHẢO SÁT TRẢI NGHIỆM HỌC SINH SUS / TAM & XUẤT SPSS GHÉP TỰ ĐỘNG
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _row_to_survey_record(row: Sequence[Any]) -> SurveyResponseRecord:
+        return SurveyResponseRecord(
+            survey_id=str(row[0]),
+            student_pseudonym_id=str(row[1]),
+            cohort_tag=str(row[2] or ""),
+            assignment_id=str(row[3] or ""),
+            sus_q1=int(row[4]),
+            sus_q2=int(row[5]),
+            sus_q3=int(row[6]),
+            sus_q4=int(row[7]),
+            sus_q5=int(row[8]),
+            sus_q6=int(row[9]),
+            sus_q7=int(row[10]),
+            sus_q8=int(row[11]),
+            sus_q9=int(row[12]),
+            sus_q10=int(row[13]),
+            sus_score=float(row[14]),
+            tam_pu_1=int(row[15]),
+            tam_pu_2=int(row[16]),
+            tam_pu_3=int(row[17]),
+            tam_peou_1=int(row[18]),
+            tam_peou_2=int(row[19]),
+            tam_peou_3=int(row[20]),
+            tam_socratic_1=int(row[21]),
+            tam_socratic_2=int(row[22]),
+            tam_socratic_3=int(row[23]),
+            tam_bi_1=int(row[24]),
+            tam_bi_2=int(row[25]),
+            tam_pu_mean=float(row[26]),
+            tam_peou_mean=float(row[27]),
+            tam_socratic_mean=float(row[28]),
+            tam_bi_mean=float(row[29]),
+            tam_overall_mean=float(row[30]),
+            open_feedback=str(row[31] or ""),
+            pii_redacted_count=int(row[32] or 0),
+            submitted_at=str(row[33]),
+        )
+
+    def save_survey_response(
+        self,
+        student_pseudonym_id: str,
+        *,
+        sus_answers: Sequence[int],
+        tam_pu: Sequence[int],
+        tam_peou: Sequence[int],
+        tam_socratic: Sequence[int],
+        tam_bi: Sequence[int],
+        cohort_tag: str = "",
+        assignment_id: str = "",
+        open_feedback: str = "",
+        submitted_at: Optional[str] = None,
+    ) -> SurveyResponseRecord:
+        """
+        Lưu hoặc cập nhật phiếu khảo sát SUS (Brooke, 1996) + TAM mở rộng của học sinh:
+        - Kiểm tra nghiêm ngặt `student_pseudonym_id` chống PII.
+        - Tự động tính `sus_score` (0..100, đảo chiều 5 câu chẵn) và trung bình 4 nhân tố TAM.
+        - Đưa `open_feedback` qua tường lửa `scrub_vietnamese_pii` (`PayloadRedactor`) và chuẩn hóa
+          xuống dòng thành `' | '` để nạp thẳng vào IBM SPSS không gãy dòng.
+        """
+        pid = _validate_pseudonym_id(student_pseudonym_id)
+        if len(sus_answers) != 10:
+            raise ValueError("sus_answers phải gồm đúng 10 câu (sus_q1..sus_q10).")
+        if len(tam_pu) != 3:
+            raise ValueError("tam_pu phải gồm đúng 3 câu (tam_pu_1..3).")
+        if len(tam_peou) != 3:
+            raise ValueError("tam_peou phải gồm đúng 3 câu (tam_peou_1..3).")
+        if len(tam_socratic) != 3:
+            raise ValueError("tam_socratic phải gồm đúng 3 câu (tam_socratic_1..3).")
+        if len(tam_bi) != 2:
+            raise ValueError("tam_bi phải gồm đúng 2 câu (tam_bi_1..2).")
+
+        raw_fb = str(open_feedback or "").strip()
+        if len(raw_fb) > 2000:
+            raw_fb = raw_fb[:2000]
+        scrubbed_fb, pii_hits = scrub_vietnamese_pii(
+            raw_fb, scrub_quoted_name_vars=True
+        )
+        clean_fb = re.sub(r"[\r\n\t]+", " | ", scrubbed_fb).strip()
+
+        now_iso = str(submitted_at).strip() if submitted_at else utc_now_iso()
+        req_cohort = str(cohort_tag or "").strip()
+        req_aid = str(assignment_id or "").strip()
+
+        with self._write_tx() as conn:
+            stu_row = conn.execute(
+                "SELECT cohort_tag FROM students WHERE student_pseudonym_id = ?;",
+                (pid,),
+            ).fetchone()
+            if stu_row is None:
+                resolved_cohort = req_cohort
+                conn.execute(
+                    """
+                    INSERT INTO students(student_pseudonym_id, cohort_tag, class_id, created_at)
+                    VALUES (?, ?, '', ?);
+                    """,
+                    (pid, resolved_cohort, now_iso),
+                )
+            else:
+                existing_cohort = str(stu_row[0] or "").strip()
+                resolved_cohort = req_cohort or existing_cohort
+                if req_cohort and not existing_cohort:
+                    conn.execute(
+                        "UPDATE students SET cohort_tag = ? WHERE student_pseudonym_id = ?;",
+                        (req_cohort, pid),
+                    )
+
+            existing_srv = conn.execute(
+                "SELECT survey_id, assignment_id FROM survey_responses WHERE student_pseudonym_id = ?;",
+                (pid,),
+            ).fetchone()
+            survey_id = (
+                str(existing_srv[0])
+                if existing_srv is not None
+                else f"SRV_{uuid.uuid4().hex[:12].upper()}"
+            )
+            if not req_aid and existing_srv is not None:
+                req_aid = str(existing_srv[1] or "")
+
+            record = SurveyResponseRecord(
+                survey_id=survey_id,
+                student_pseudonym_id=pid,
+                cohort_tag=resolved_cohort,
+                assignment_id=req_aid,
+                sus_q1=sus_answers[0],
+                sus_q2=sus_answers[1],
+                sus_q3=sus_answers[2],
+                sus_q4=sus_answers[3],
+                sus_q5=sus_answers[4],
+                sus_q6=sus_answers[5],
+                sus_q7=sus_answers[6],
+                sus_q8=sus_answers[7],
+                sus_q9=sus_answers[8],
+                sus_q10=sus_answers[9],
+                tam_pu_1=tam_pu[0],
+                tam_pu_2=tam_pu[1],
+                tam_pu_3=tam_pu[2],
+                tam_peou_1=tam_peou[0],
+                tam_peou_2=tam_peou[1],
+                tam_peou_3=tam_peou[2],
+                tam_socratic_1=tam_socratic[0],
+                tam_socratic_2=tam_socratic[1],
+                tam_socratic_3=tam_socratic[2],
+                tam_bi_1=tam_bi[0],
+                tam_bi_2=tam_bi[1],
+                open_feedback=clean_fb,
+                pii_redacted_count=pii_hits,
+                submitted_at=now_iso,
+            )
+
+            cols_csv = ", ".join(SURVEY_COLUMNS)
+            placeholders = ", ".join("?" for _ in SURVEY_COLUMNS)
+            update_assigns = ", ".join(
+                f"{col} = excluded.{col}"
+                for col in SURVEY_COLUMNS
+                if col not in ("survey_id", "student_pseudonym_id")
+            )
+            conn.execute(
+                f"""
+                INSERT INTO survey_responses({cols_csv})
+                VALUES ({placeholders})
+                ON CONFLICT(student_pseudonym_id) DO UPDATE SET
+                    {update_assigns};
+                """,
+                record.to_spss_row(),
+            )
+        return record
+
+    def get_survey_response(
+        self, student_pseudonym_id: str
+    ) -> Optional[SurveyResponseRecord]:
+        """Truy xuất phiếu khảo sát SUS/TAM đã nộp của học sinh (hoặc None nếu chưa nộp)."""
+        cols_csv = ", ".join(SURVEY_COLUMNS)
+        with self._read_conn() as conn:
+            row = conn.execute(
+                f"SELECT {cols_csv} FROM survey_responses WHERE student_pseudonym_id = ?;",
+                (str(student_pseudonym_id).strip(),),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_survey_record(row)
+
+    def list_survey_responses(
+        self, cohort_tag: Optional[str] = None
+    ) -> list[SurveyResponseRecord]:
+        """Liệt kê toàn bộ phiếu khảo sát SUS/TAM (hỗ trợ lọc theo `cohort_tag`)."""
+        cols_csv = ", ".join(SURVEY_COLUMNS)
+        sql = f"SELECT {cols_csv} FROM survey_responses"
+        params: list[Any] = []
+        if cohort_tag is not None and str(cohort_tag).strip():
+            sql += " WHERE cohort_tag = ?"
+            params.append(str(cohort_tag).strip())
+        sql += " ORDER BY submitted_at ASC, student_pseudonym_id ASC;"
+        with self._read_conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_survey_record(r) for r in rows]
+
+    def count_survey_responses(self) -> int:
+        """Đếm tổng số phiếu khảo sát học sinh SUS/TAM đã thu thập."""
+        with self._read_conn() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM survey_responses;").fetchone()
+        return int(row[0]) if row else 0
+
+    def export_survey_spss_csv_bytes(
+        self, cohort_tag: Optional[str] = None
+    ) -> bytes:
+        """Xuất bảng `survey_responses` ra CSV UTF-8-SIG chuẩn 34 cột SPSS (`survey_spss.csv`)."""
+        records = self.list_survey_responses(cohort_tag=cohort_tag)
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf)
+        writer.writerow(SURVEY_COLUMNS)
+        for rec in records:
+            writer.writerow(["" if v is None else v for v in rec.to_spss_row()])
+        return buf.getvalue().encode("utf-8-sig")
+
+    def export_merged_research_spss_csv_bytes(
+        self, cohort_tag: Optional[str] = None
+    ) -> bytes:
+        """
+        Xuất bảng nghiên cứu ghép sẵn 1 dòng / 1 học sinh theo `student_pseudonym_id`
+        (`merged_research_spss.csv`, đúng 43 cột `MERGED_RESEARCH_COLUMNS`):
+        - Điểm `Pre-test`, `Post-test` và độ tiến bộ `Delta = Post - Pre` (để trống `SYSMIS` nếu chưa thi).
+        - Số lượt luyện tập, `Elo` trung bình, `Mastery (%)` trung bình, `HDI` trung bình, số bài chuyển giao Tầng 3.
+        - `sus_score` (0..100), điểm trung bình 4 nhân tố `TAM` (`PU`, `PEOU`, `SOC`, `BI`), toàn bộ biến quan sát gốc
+          `sus_q1..10`, `tam_*` và `open_feedback` sạch PII để nạp thẳng vào IBM SPSS chạy ANCOVA / Wilcoxon / Cronbach's alpha.
+        """
+        filter_cohort = str(cohort_tag).strip() if cohort_tag is not None else ""
+        survey_cols_csv = ", ".join(SURVEY_COLUMNS)
+
+        with self._read_conn() as conn:
+            student_rows = conn.execute(
+                """
+                SELECT student_pseudonym_id, cohort_tag, class_id
+                FROM students
+                ORDER BY student_pseudonym_id ASC;
+                """
+            ).fetchall()
+            exam_rows = conn.execute(
+                """
+                SELECT student_pseudonym_id, assignment_id, assessment_mode,
+                       total_score_10, submitted_at, rowid
+                FROM exam_sessions
+                WHERE status IN ('SUBMITTED', 'TIMEOUT_SUBMITTED')
+                  AND assessment_mode IN ('PRE_TEST', 'POST_TEST')
+                ORDER BY submitted_at DESC, rowid DESC;
+                """
+            ).fetchall()
+            attempt_stats_rows = conn.execute(
+                """
+                SELECT student_pseudonym_id,
+                       COUNT(*) AS practice_cnt,
+                       AVG(hdi) AS avg_hdi
+                FROM attempts
+                WHERE assessment_mode = 'PRACTICE'
+                  AND sandbox_status <> 'TIER3_REVEAL'
+                GROUP BY student_pseudonym_id;
+                """
+            ).fetchall()
+            mastery_stats_rows = conn.execute(
+                """
+                SELECT student_pseudonym_id,
+                       AVG(elo_rating) AS avg_elo,
+                       AVG(mastery_score * 100.0) AS avg_mastery_pct,
+                       AVG(hdi) AS avg_snap_hdi
+                FROM mastery_snapshots
+                WHERE axis_type = 'lesson'
+                  AND n_items > 0
+                GROUP BY student_pseudonym_id;
+                """
+            ).fetchall()
+            transfer_rows = conn.execute(
+                """
+                SELECT student_pseudonym_id,
+                       COUNT(*) AS transfer_done_cnt
+                FROM sessions
+                WHERE assessment_mode = 'PRACTICE'
+                  AND transfer_completed = 1
+                GROUP BY student_pseudonym_id;
+                """
+            ).fetchall()
+            survey_rows = conn.execute(
+                f"SELECT {survey_cols_csv} FROM survey_responses;"
+            ).fetchall()
+
+        student_meta: dict[str, tuple[str, str]] = {}
+        all_pids: set[str] = set()
+        for pid_raw, c_tag, cls_id in student_rows:
+            pid = str(pid_raw)
+            all_pids.add(pid)
+            student_meta[pid] = (str(c_tag or ""), str(cls_id or ""))
+
+        latest_pre: dict[str, tuple[str, float]] = {}
+        latest_post: dict[str, tuple[str, float]] = {}
+        for pid_raw, aid_raw, mode_raw, score_raw, _sub_at, _rid in exam_rows:
+            pid = str(pid_raw)
+            all_pids.add(pid)
+            mode = str(mode_raw).upper()
+            if mode == "PRE_TEST" and pid not in latest_pre:
+                latest_pre[pid] = (str(aid_raw or ""), round(float(score_raw), 4))
+            elif mode == "POST_TEST" and pid not in latest_post:
+                latest_post[pid] = (str(aid_raw or ""), round(float(score_raw), 4))
+
+        attempt_stats: dict[str, tuple[int, float]] = {}
+        for pid_raw, cnt_raw, avg_hdi_raw in attempt_stats_rows:
+            pid = str(pid_raw)
+            all_pids.add(pid)
+            attempt_stats[pid] = (
+                int(cnt_raw or 0),
+                round(float(avg_hdi_raw), 4) if avg_hdi_raw is not None else 0.0,
+            )
+
+        mastery_stats: dict[str, tuple[float, float, float]] = {}
+        for pid_raw, avg_elo_raw, avg_m_raw, avg_shdi_raw in mastery_stats_rows:
+            pid = str(pid_raw)
+            all_pids.add(pid)
+            mastery_stats[pid] = (
+                round(float(avg_elo_raw or 0.0), 4),
+                round(float(avg_m_raw or 0.0), 2),
+                round(float(avg_shdi_raw or 0.0), 4),
+            )
+
+        transfer_stats: dict[str, int] = {}
+        for pid_raw, t_cnt in transfer_rows:
+            pid = str(pid_raw)
+            all_pids.add(pid)
+            transfer_stats[pid] = int(t_cnt or 0)
+
+        surveys_by_pid: dict[str, SurveyResponseRecord] = {}
+        for s_row in survey_rows:
+            rec = self._row_to_survey_record(s_row)
+            all_pids.add(rec.student_pseudonym_id)
+            surveys_by_pid[rec.student_pseudonym_id] = rec
+
+        buf = io.StringIO(newline="")
+        writer = csv.writer(buf)
+        writer.writerow(MERGED_RESEARCH_COLUMNS)
+
+        for pid in sorted(all_pids):
+            stu_cohort, stu_class = student_meta.get(pid, ("", ""))
+            srv = surveys_by_pid.get(pid)
+            effective_cohort = stu_cohort or (srv.cohort_tag if srv else "")
+            if filter_cohort and effective_cohort != filter_cohort:
+                continue
+
+            pre_info = latest_pre.get(pid)
+            post_info = latest_post.get(pid)
+            pre_aid: Any = pre_info[0] if pre_info is not None else ""
+            pre_score: Any = pre_info[1] if pre_info is not None else ""
+            post_aid: Any = post_info[0] if post_info is not None else ""
+            post_score: Any = post_info[1] if post_info is not None else ""
+            delta_val: Any = (
+                round(float(post_info[1]) - float(pre_info[1]), 4)
+                if (pre_info is not None and post_info is not None)
+                else ""
+            )
+
+            prac_cnt, prac_hdi = attempt_stats.get(pid, (0, 0.0))
+            m_info = mastery_stats.get(pid)
+            elo_val: Any = m_info[0] if m_info is not None else ""
+            mastery_pct_val: Any = m_info[1] if m_info is not None else ""
+            if pid in attempt_stats:
+                hdi_val: Any = prac_hdi
+            elif m_info is not None:
+                hdi_val = m_info[2]
+            else:
+                hdi_val = ""
+
+            transfer_cnt = transfer_stats.get(pid, 0)
+
+            if srv is not None:
+                survey_part: list[Any] = [
+                    1,
+                    srv.sus_score,
+                    srv.tam_pu_mean,
+                    srv.tam_peou_mean,
+                    srv.tam_socratic_mean,
+                    srv.tam_bi_mean,
+                    srv.tam_overall_mean,
+                    srv.sus_q1,
+                    srv.sus_q2,
+                    srv.sus_q3,
+                    srv.sus_q4,
+                    srv.sus_q5,
+                    srv.sus_q6,
+                    srv.sus_q7,
+                    srv.sus_q8,
+                    srv.sus_q9,
+                    srv.sus_q10,
+                    srv.tam_pu_1,
+                    srv.tam_pu_2,
+                    srv.tam_pu_3,
+                    srv.tam_peou_1,
+                    srv.tam_peou_2,
+                    srv.tam_peou_3,
+                    srv.tam_socratic_1,
+                    srv.tam_socratic_2,
+                    srv.tam_socratic_3,
+                    srv.tam_bi_1,
+                    srv.tam_bi_2,
+                    srv.open_feedback,
+                    srv.submitted_at,
+                ]
+            else:
+                survey_part = [0] + [""] * 29
+
+            merged_row: list[Any] = [
+                pid,
+                effective_cohort,
+                stu_class,
+                pre_aid,
+                pre_score,
+                post_aid,
+                post_score,
+                delta_val,
+                prac_cnt,
+                elo_val,
+                mastery_pct_val,
+                hdi_val,
+                transfer_cnt,
+                *survey_part,
+            ]
+            writer.writerow(merged_row)
+
         return buf.getvalue().encode("utf-8-sig")
 
     def export_db_bytes(self) -> bytes:

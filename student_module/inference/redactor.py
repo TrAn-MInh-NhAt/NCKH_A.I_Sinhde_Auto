@@ -80,6 +80,13 @@ _PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "[REDACTED_NAME]",
     ),
+    (
+        re.compile(
+            r"\b(?:[Ee]m|[Mm]ình|[Tt]ôi)\s+là\s+[A-ZĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ][a-zđà-ỹ]+(?:\s+[A-ZĐÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ][a-zđà-ỹ]+){1,4}",
+            re.UNICODE,
+        ),
+        "[REDACTED_NAME]",
+    ),
     # Lớp học cụ thể (bắt buộc có hậu tố lớp như 10A1, 10B, 10/2, 10CTin — KHÔNG khớp "lớp 10" chung!)
     (
         re.compile(

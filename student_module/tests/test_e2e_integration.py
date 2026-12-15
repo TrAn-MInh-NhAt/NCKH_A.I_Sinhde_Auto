@@ -1012,6 +1012,117 @@ render_student_portal(config=cfg)
         leaked = [ln.strip() for ln in diff_proc.stdout.splitlines() if ln.strip()]
         self.assertEqual(leaked, [], f"Tệp gốc v3.0.0 (2f44e1e) ngoài student_module/ bị sửa: {leaked}")
 
+    def test_embedded_posttest_sus_tam_survey_and_admin_merged_spss_download(self) -> None:
+        """
+        Kiểm thử E2E khảo sát SUS/TAM nhúng trực tiếp (`embedded=True`):
+        1. Giáo viên mở khóa PIN ở Tab 4, tạo bài `POST_TEST`.
+        2. Học sinh hoàn thành và nộp `POST_TEST` -> giao diện tự bung Form Khảo sát SUS/TAM ngay dưới kết quả thi.
+        3. Học sinh nộp phiếu khảo sát có chứa PII trong góp ý mở -> lưu thành công, tẩy sạch PII, tính đúng SUS.
+        4. Tab 4 Quản trị Giáo viên hiển thị số phiếu đã thu (`1`) và xuất đủ `survey_spss.csv` + `merged_research_spss.csv`.
+        """
+        import csv
+        import io
+        from streamlit.testing.v1 import AppTest
+        from student_module.ui.streamlit_views import _k, _sk
+
+        prac_path = self.tmp_dir / "srv_practice_vault.json"
+        exam_path = self.tmp_dir / "srv_exam_vault.json"
+        recent_path = self.tmp_dir / "srv_recent.json"
+        db_path = self.tmp_dir / "srv_e2e.sqlite3"
+        audit_path = self.tmp_dir / "srv_audit.jsonl"
+        lock_path = self.tmp_dir / "srv_vram.lock"
+        sid = "HS_10A1_22"
+
+        app_script = f"""
+from pathlib import Path
+import streamlit as st
+from student_module.config import StudentModuleConfig
+from student_module.ui.streamlit_views import render_student_portal, _k
+
+cfg = StudentModuleConfig(
+    repo_root=Path(r"{self.repo_root}"),
+    deployment_env="dev",
+    inference_mode="deterministic_offline",
+    teacher_pin="PIN_SURVEY_2026",
+    practice_vault_path=Path(r"{prac_path}"),
+    exam_vault_path=Path(r"{exam_path}"),
+    practice_recent_path=Path(r"{recent_path}"),
+    legacy_question_bank_path=Path(r"{self.tmp_dir / 'empty_bank.json'}"),
+    telemetry_db_path=Path(r"{db_path}"),
+    redaction_audit_path=Path(r"{audit_path}"),
+    vram_lock_path=Path(r"{lock_path}"),
+)
+st.session_state.setdefault(_k("student_id"), "{sid}")
+render_student_portal(config=cfg, embedded=True)
+"""
+        at = AppTest.from_string(app_script, default_timeout=30)
+        at.run()
+        self.assertEqual(len(at.exception), 0, f"Embedded init exceptions: {at.exception}")
+        self.assertEqual(len(at.tabs), 4)
+
+        # Mở khóa PIN Giáo viên và tạo bài POST_TEST 2 câu
+        at.text_input(key=_k("teacher_pin_input")).set_value("PIN_SURVEY_2026").run()
+        at.button(key=_k("teacher_pin_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+
+        post_aid = "POST_SURVEY_E2E_01"
+        at.selectbox(key=_k("admin_exam_mode")).select("POST_TEST").run()
+        at.text_input(key=_k("admin_exam_id")).set_value(post_aid).run()
+        at.number_input(key=_k("admin_exam_qcount")).set_value(2).run()
+        at.button(key=_k("admin_create_exam_btn")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Create POST_TEST exceptions: {at.exception}")
+
+        # Học sinh bắt đầu và nộp bài POST_TEST trên Tab 2 (at.tabs[1])
+        at.selectbox(key=_sk(sid, "exam_select_aid")).select(post_aid).run()
+        at.button(key=_sk(sid, f"start_exam_{post_aid}")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        at.button(key=_sk(sid, f"exam_submit_{post_aid}")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Submit POST_TEST exceptions: {at.exception}")
+
+        # Ngay sau khi nộp POST_TEST, Form khảo sát SUS/TAM phải hiển thị ngay tại Tab 2 với context `post_{post_aid}`
+        ctx = f"post_{post_aid}"
+        at.radio(key=_sk(sid, f"survey_{ctx}_sus_q1")).set_value(5).run()
+        at.radio(key=_sk(sid, f"survey_{ctx}_sus_q2")).set_value(1).run()
+        at.text_area(key=_sk(sid, f"survey_{ctx}_open_fb")).set_value(
+            "Em tên là Lê Thị Bích lớp 10A2, SĐT 0912345678. Hệ thống Socratic rất bổ ích!"
+        ).run()
+        at.button(key=_sk(sid, f"survey_submit_{ctx}")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Submit survey exceptions: {at.exception}")
+
+        self.assertTrue(
+            any("Đã lưu Phiếu Khảo sát SUS / TAM thành công" in s.value for s in at.tabs[1].success),
+            f"Phải thông báo lưu phiếu khảo sát thành công ngay dưới POST_TEST: {at.tabs[1].success}",
+        )
+
+        # Kiểm chứng Tab 4 Quản trị Giáo viên cập nhật số phiếu = 1 và có đủ 2 nút tải CSV khảo sát/ghép
+        admin_metrics = {m.label: m.value for m in at.tabs[3].metric}
+        self.assertEqual(admin_metrics.get("Phiếu Khảo sát SUS/TAM"), "1")
+
+        check_storage = TelemetryStorage(db_path)
+        try:
+            rec = check_storage.get_survey_response(sid)
+            self.assertIsNotNone(rec)
+            assert rec is not None
+            self.assertEqual(rec.assignment_id, post_aid)
+            self.assertNotIn("Lê Thị Bích", rec.open_feedback)
+            self.assertNotIn("0912345678", rec.open_feedback)
+            self.assertGreater(rec.sus_score, 75.0)
+
+            merged_rows = list(
+                csv.DictReader(
+                    io.StringIO(
+                        check_storage.export_merged_research_spss_csv_bytes().decode("utf-8-sig")
+                    )
+                )
+            )
+            self.assertEqual(len(merged_rows), 1)
+            self.assertEqual(merged_rows[0]["student_pseudonym_id"], sid)
+            self.assertEqual(merged_rows[0]["post_test_assignment_id"], post_aid)
+            self.assertNotEqual(merged_rows[0]["post_test_score"], "")
+            self.assertEqual(float(merged_rows[0]["sus_score"]), rec.sus_score)
+        finally:
+            check_storage.close()
+
 
 if __name__ == "__main__":
     unittest.main()

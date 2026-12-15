@@ -566,6 +566,7 @@ class ExamSessionService:
         *,
         student_id: str,
         key_fn: Callable[[str, str], str],
+        post_submit_hook: Optional[Callable[[str, str, dict[str, Any]], None]] = None,
     ) -> None:
         """Hiển thị giao diện Kiểm tra Định chuẩn Pre-test / Post-test trên Streamlit."""
         import streamlit as st
@@ -681,6 +682,11 @@ class ExamSessionService:
                     f"🏁 Đã nộp bài ({state['status']}) · Mã đề: `{state['exam_code']}` "
                     f"· Điểm đạt được: **{state['total_score_10']:.2f} / 10.00**"
                 )
+                if (
+                    post_submit_hook is not None
+                    and str(state.get("assessment_mode", "")).upper() == "POST_TEST"
+                ):
+                    post_submit_hook(student_id, selected_aid, state)
                 return
 
             rem_min = int(state["remaining_sec"]) // 60

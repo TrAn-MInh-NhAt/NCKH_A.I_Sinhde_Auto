@@ -489,5 +489,269 @@ class TestSGKStoreReadOnlyAndGrounding(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class TestSurveyResponsesAndMergedResearchSPSS(unittest.TestCase):
+    """Kiểm thử toàn diện bảng độc lập `survey_responses`, công thức Brooke SUS, lọc PII và ghép SPSS."""
+
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="py10_survey_test_")
+        self.tmp = Path(self._tmpdir.name)
+        self.db_path = self.tmp / "telemetry_survey.sqlite3"
+        self.storage = TelemetryStorage(self.db_path)
+
+    def tearDown(self) -> None:
+        self.storage.close()
+        self._tmpdir.cleanup()
+
+    def test_brooke_sus_score_formula_and_validation(self) -> None:
+        from student_module.schemas.models import compute_brooke_sus_score
+
+        # 5 câu lẻ = 5, 5 câu chẵn = 1 => điểm tối đa 100.0
+        self.assertEqual(
+            compute_brooke_sus_score([5, 1, 5, 1, 5, 1, 5, 1, 5, 1]), 100.0
+        )
+        # 5 câu lẻ = 1, 5 câu chẵn = 5 => điểm tối thiểu 0.0
+        self.assertEqual(
+            compute_brooke_sus_score([1, 5, 1, 5, 1, 5, 1, 5, 1, 5]), 0.0
+        )
+        # Toàn bộ chọn 3 (trung lập) hoặc toàn bộ chọn 5 (acquiescence bias) đều cho đúng 50.0 nhờ đảo câu chẵn
+        self.assertEqual(compute_brooke_sus_score([3] * 10), 50.0)
+        self.assertEqual(compute_brooke_sus_score([5] * 10), 50.0)
+        # Mẫu hỗn hợp: lẻ (4,5,4,5,4)->17, chẵn (2,1,2,2,1)->17 => 34 * 2.5 = 85.0
+        self.assertEqual(
+            compute_brooke_sus_score([4, 2, 5, 1, 4, 2, 5, 2, 4, 1]), 85.0
+        )
+
+        with self.assertRaises(ValueError):
+            compute_brooke_sus_score([4] * 9)
+        with self.assertRaises(ValueError):
+            compute_brooke_sus_score([4, 2, 6, 2, 4, 2, 4, 2, 4, 2])
+        with self.assertRaises(ValueError):
+            compute_brooke_sus_score([True] * 10)  # type: ignore[list-item]
+
+    def test_survey_persistence_pii_redaction_and_merged_spss_exports(self) -> None:
+        import csv
+        import io
+        from student_module.schemas.models import (
+            ATTEMPT_COLUMNS,
+            MERGED_RESEARCH_COLUMNS,
+            SURVEY_COLUMNS,
+            AttemptRecord,
+            MasterySnapshot,
+        )
+
+        # Đảm bảo bảng attempts, hint_events, mastery_snapshots giữ nguyên 100% cấu trúc cũ
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            tables = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            self.assertIn("survey_responses", tables)
+            v25_cols = tuple(
+                r[1]
+                for r in conn.execute("PRAGMA table_info(v_spss_attempts_25)").fetchall()
+            )
+            self.assertEqual(v25_cols, ATTEMPT_COLUMNS)
+        finally:
+            conn.close()
+
+        pid_exp = "HS_10A1_01"
+        pid_incomplete = "HS_10A1_02"
+        self.storage.ensure_student(pid_exp, cohort_tag="EXP_GROUP")
+        self.storage.ensure_student(pid_incomplete, cohort_tag="CTRL_GROUP")
+
+        # Tạo bài thi Pre-test (5.0đ) & Post-test (8.5đ) cho HS_10A1_01 -> Delta = +3.5
+        self.storage.save_exam_session(
+            {
+                "exam_session_id": "EX_PRE_01",
+                "student_pseudonym_id": pid_exp,
+                "assignment_id": "PRE_CHUDE_F_01",
+                "exam_code": "M101",
+                "assessment_mode": "PRE_TEST",
+                "item_uids": ["Q_1", "Q_2"],
+                "answers": {},
+                "started_at": "2026-12-10T08:00:00Z",
+                "deadline_at": "2026-12-10T08:30:00Z",
+                "submitted_at": "2026-12-10T08:20:00Z",
+                "total_score_10": 5.0,
+                "correct_ratio": 0.5,
+                "status": "SUBMITTED",
+            }
+        )
+        self.storage.save_exam_session(
+            {
+                "exam_session_id": "EX_POST_01",
+                "student_pseudonym_id": pid_exp,
+                "assignment_id": "POST_CHUDE_F_01",
+                "exam_code": "M202",
+                "assessment_mode": "POST_TEST",
+                "item_uids": ["Q_3", "Q_4"],
+                "answers": {},
+                "started_at": "2026-12-15T08:00:00Z",
+                "deadline_at": "2026-12-15T08:30:00Z",
+                "submitted_at": "2026-12-15T08:22:00Z",
+                "total_score_10": 8.5,
+                "correct_ratio": 0.85,
+                "status": "SUBMITTED",
+            }
+        )
+        # HS_10A1_02 mới chỉ thi Pre-test (6.0đ), chưa thi Post-test và chưa điền khảo sát
+        self.storage.save_exam_session(
+            {
+                "exam_session_id": "EX_PRE_02",
+                "student_pseudonym_id": pid_incomplete,
+                "assignment_id": "PRE_CHUDE_F_01",
+                "exam_code": "M102",
+                "assessment_mode": "PRE_TEST",
+                "item_uids": ["Q_1", "Q_2"],
+                "answers": {},
+                "started_at": "2026-12-10T08:00:00Z",
+                "deadline_at": "2026-12-10T08:30:00Z",
+                "submitted_at": "2026-12-10T08:25:00Z",
+                "total_score_10": 6.0,
+                "correct_ratio": 0.6,
+                "status": "SUBMITTED",
+            }
+        )
+
+        # Ghi nhận 1 lượt luyện tập & snapshot Elo cho HS_10A1_01
+        self.storage.record_attempt(
+            AttemptRecord(
+                attempt_id="ATT_SRV_1",
+                student_pseudonym_id=pid_exp,
+                content_uid="Q_PRAC_1",
+                item_id="SEED_01",
+                blueprint_id="MCQ_B16_HIGH_LEVEL",
+                bai_hoc="Bài 16",
+                chi_bao_NLc_json='["CC4", "CS3"]',
+                muc_do="NB",
+                loai_cau_hoi="MCQ",
+                attempt_seq=1,
+                ast_delta=1,
+                tier_unlocked=1,
+                sandbox_status="PASS",
+                error_type="NONE",
+                error_line=None,
+                raw_score=1.0,
+                hint_adjusted_mastery=0.75,
+                hdi=0.25,
+                gaming_suspected=0,
+                dwell_sec=18.0,
+                latency_ms=12.0,
+                vram_lock_wait_ms=0.0,
+                leak_filter_triggered=0,
+                inference_provider="deterministic_offline",
+                assessment_mode="PRACTICE",
+            )
+        )
+        self.storage.upsert_mastery_snapshot(
+            MasterySnapshot(
+                student_pseudonym_id=pid_exp,
+                axis_type="lesson",
+                axis_key="Bài 16",
+                mastery_score=0.78,
+                raw_pass_rate=1.0,
+                hdi=0.25,
+                n_items=2,
+                band="PROFICIENT",
+                confidence="ASSESSED",
+                elo_rating=1.24,
+                elo_uncertainty=0.65,
+            )
+        )
+
+        # Lưu khảo sát có cố tình chèn dày đặc PII tiếng Việt và xuống dòng
+        dirty_feedback = (
+            "Em là Nguyễn Văn An học lớp 10A1 trường THPT Phan Châu Trinh.\n"
+            "SĐT liên hệ 0905 123 456, email an.nguyen@gmail.com, CCCD 048209001234. "
+            "Gia sư Socratic gợi ý Tầng 1 rất dễ hiểu!"
+        )
+        saved = self.storage.save_survey_response(
+            pid_exp,
+            sus_answers=[5, 1, 4, 2, 5, 1, 5, 2, 4, 1],  # 36 * 2.5 = 90.0
+            tam_pu=[5, 4, 5],
+            tam_peou=[4, 5, 4],
+            tam_socratic=[5, 5, 5],
+            tam_bi=[5, 4],
+            assignment_id="POST_CHUDE_F_01",
+            open_feedback=dirty_feedback,
+        )
+        self.assertEqual(saved.sus_score, 90.0)
+        self.assertAlmostEqual(saved.tam_pu_mean, 4.6667, places=4)
+        self.assertAlmostEqual(saved.tam_peou_mean, 4.3333, places=4)
+        self.assertEqual(saved.tam_socratic_mean, 5.0)
+        self.assertEqual(saved.tam_bi_mean, 4.5)
+        self.assertGreaterEqual(saved.pii_redacted_count, 5)
+        for pii_leak in (
+            "Nguyễn Văn An",
+            "10A1",
+            "Phan Châu Trinh",
+            "0905 123 456",
+            "an.nguyen@gmail.com",
+            "048209001234",
+        ):
+            self.assertNotIn(pii_leak, saved.open_feedback)
+        self.assertNotIn("\n", saved.open_feedback)
+        self.assertIn("Gia sư Socratic gợi ý Tầng 1 rất dễ hiểu!", saved.open_feedback)
+
+        # Upsert cùng 1 học sinh không tạo dòng trùng lặp làm sai cỡ mẫu N trong SPSS
+        updated = self.storage.save_survey_response(
+            pid_exp,
+            sus_answers=[4, 2, 4, 2, 4, 2, 4, 2, 4, 2],  # 30 * 2.5 = 75.0
+            tam_pu=[4, 4, 5],
+            tam_peou=[4, 4, 4],
+            tam_socratic=[5, 4, 5],
+            tam_bi=[4, 5],
+            open_feedback=saved.open_feedback,
+        )
+        self.assertEqual(self.storage.count_survey_responses(), 1)
+        self.assertEqual(updated.survey_id, saved.survey_id)
+        self.assertEqual(updated.sus_score, 75.0)
+        self.assertEqual(updated.assignment_id, "POST_CHUDE_F_01")
+
+        # Kiểm chứng xuất survey_spss.csv (34 cột)
+        srv_csv_text = self.storage.export_survey_spss_csv_bytes().decode("utf-8-sig")
+        srv_rows = list(csv.DictReader(io.StringIO(srv_csv_text)))
+        self.assertEqual(len(srv_rows), 1)
+        self.assertEqual(
+            tuple(csv.reader(io.StringIO(srv_csv_text)).__next__()), SURVEY_COLUMNS
+        )
+        self.assertEqual(srv_rows[0]["student_pseudonym_id"], pid_exp)
+        self.assertEqual(float(srv_rows[0]["sus_score"]), 75.0)
+
+        # Kiểm chứng xuất merged_research_spss.csv (43 cột ghép sẵn theo student_pseudonym_id)
+        merged_text = self.storage.export_merged_research_spss_csv_bytes().decode(
+            "utf-8-sig"
+        )
+        header = next(csv.reader(io.StringIO(merged_text)))
+        self.assertEqual(tuple(header), MERGED_RESEARCH_COLUMNS)
+        merged_rows = {
+            r["student_pseudonym_id"]: r
+            for r in csv.DictReader(io.StringIO(merged_text))
+        }
+        self.assertEqual(set(merged_rows.keys()), {pid_exp, pid_incomplete})
+
+        r_exp = merged_rows[pid_exp]
+        self.assertEqual(r_exp["cohort_tag"], "EXP_GROUP")
+        self.assertEqual(float(r_exp["pre_test_score"]), 5.0)
+        self.assertEqual(float(r_exp["post_test_score"]), 8.5)
+        self.assertEqual(float(r_exp["delta_score"]), 3.5)
+        self.assertEqual(int(r_exp["practice_attempts_count"]), 1)
+        self.assertAlmostEqual(float(r_exp["mean_elo_rating"]), 1.24, places=2)
+        self.assertAlmostEqual(float(r_exp["mean_hdi"]), 0.25, places=2)
+        self.assertEqual(int(r_exp["survey_completed"]), 1)
+        self.assertEqual(float(r_exp["sus_score"]), 75.0)
+
+        # Học sinh chưa thi Post-test và chưa điền khảo sát phải xuất chuỗi rỗng "" (SYSMIS), không xuất 0.0 giả
+        r_inc = merged_rows[pid_incomplete]
+        self.assertEqual(float(r_inc["pre_test_score"]), 6.0)
+        self.assertEqual(r_inc["post_test_score"], "")
+        self.assertEqual(r_inc["delta_score"], "")
+        self.assertEqual(int(r_inc["survey_completed"]), 0)
+        self.assertEqual(r_inc["sus_score"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

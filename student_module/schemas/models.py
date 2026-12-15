@@ -80,6 +80,122 @@ ATTEMPT_EXTENDED_COLUMNS: tuple[str, ...] = ATTEMPT_COLUMNS + (
     "exam_code",
 )
 
+# Đúng 34 cột chuẩn của bảng `survey_responses` (Khảo sát SUS Brooke 1996 + TAM mở rộng)
+SURVEY_COLUMNS: tuple[str, ...] = (
+    "survey_id",
+    "student_pseudonym_id",
+    "cohort_tag",
+    "assignment_id",
+    "sus_q1",
+    "sus_q2",
+    "sus_q3",
+    "sus_q4",
+    "sus_q5",
+    "sus_q6",
+    "sus_q7",
+    "sus_q8",
+    "sus_q9",
+    "sus_q10",
+    "sus_score",
+    "tam_pu_1",
+    "tam_pu_2",
+    "tam_pu_3",
+    "tam_peou_1",
+    "tam_peou_2",
+    "tam_peou_3",
+    "tam_socratic_1",
+    "tam_socratic_2",
+    "tam_socratic_3",
+    "tam_bi_1",
+    "tam_bi_2",
+    "tam_pu_mean",
+    "tam_peou_mean",
+    "tam_socratic_mean",
+    "tam_bi_mean",
+    "tam_overall_mean",
+    "open_feedback",
+    "pii_redacted_count",
+    "submitted_at",
+)
+
+# Đúng 43 cột ghép sẵn theo `student_pseudonym_id` cho SPSS (Pre/Post/Delta/Elo/HDI/SUS/TAM)
+MERGED_RESEARCH_COLUMNS: tuple[str, ...] = (
+    "student_pseudonym_id",
+    "cohort_tag",
+    "class_id",
+    "pre_test_assignment_id",
+    "pre_test_score",
+    "post_test_assignment_id",
+    "post_test_score",
+    "delta_score",
+    "practice_attempts_count",
+    "mean_elo_rating",
+    "mean_mastery_pct",
+    "mean_hdi",
+    "tier3_transfer_completed_count",
+    "survey_completed",
+    "sus_score",
+    "tam_pu_mean",
+    "tam_peou_mean",
+    "tam_socratic_mean",
+    "tam_bi_mean",
+    "tam_overall_mean",
+    "sus_q1",
+    "sus_q2",
+    "sus_q3",
+    "sus_q4",
+    "sus_q5",
+    "sus_q6",
+    "sus_q7",
+    "sus_q8",
+    "sus_q9",
+    "sus_q10",
+    "tam_pu_1",
+    "tam_pu_2",
+    "tam_pu_3",
+    "tam_peou_1",
+    "tam_peou_2",
+    "tam_peou_3",
+    "tam_socratic_1",
+    "tam_socratic_2",
+    "tam_socratic_3",
+    "tam_bi_1",
+    "tam_bi_2",
+    "open_feedback",
+    "survey_submitted_at",
+)
+
+
+def _validate_likert_1_to_5(val: Any, field_name: str) -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"Trường Likert '{field_name}' không nhận kiểu bool.")
+    try:
+        iv = int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Trường Likert '{field_name}' phải là số nguyên 1..5.") from exc
+    if iv < 1 or iv > 5:
+        raise ValueError(f"Trường Likert '{field_name}'={iv} nằm ngoài thang đo 1..5.")
+    return iv
+
+
+def compute_brooke_sus_score(sus_answers: Sequence[int]) -> float:
+    """
+    Tính điểm tổng System Usability Scale chuẩn John Brooke (1996) trên thang 0.0 – 100.0:
+    - 5 câu lẻ (Q1, Q3, Q5, Q7, Q9 — chiều thuận): đóng góp (Q_i - 1) thuộc [0..4].
+    - 5 câu chẵn (Q2, Q4, Q6, Q8, Q10 — chiều nghịch): đóng góp (5 - Q_j) thuộc [0..4].
+    - Tổng nhân 2.5 => [0.0 .. 100.0].
+    """
+    if len(sus_answers) != 10:
+        raise ValueError(f"Thang đo SUS bắt buộc gồm đúng 10 câu (nhận {len(sus_answers)} câu).")
+    adjusted_sum = 0
+    for idx, raw_q in enumerate(sus_answers, start=1):
+        q_val = _validate_likert_1_to_5(raw_q, f"sus_q{idx}")
+        if idx % 2 == 1:
+            adjusted_sum += q_val - 1
+        else:
+            adjusted_sum += 5 - q_val
+    return round(adjusted_sum * 2.5, 2)
+
 
 def _as_str_tuple(values: Any) -> tuple[str, ...]:
     if values is None:
@@ -1233,10 +1349,153 @@ class RecommendationPlan:
         )
 
 
+@dataclass(frozen=True)
+class SurveyResponseRecord:
+    """Bản ghi phiếu khảo sát trải nghiệm học sinh chuẩn SUS (Brooke, 1996) + TAM mở rộng."""
+
+    survey_id: str
+    student_pseudonym_id: str
+    sus_q1: int
+    sus_q2: int
+    sus_q3: int
+    sus_q4: int
+    sus_q5: int
+    sus_q6: int
+    sus_q7: int
+    sus_q8: int
+    sus_q9: int
+    sus_q10: int
+    tam_pu_1: int
+    tam_pu_2: int
+    tam_pu_3: int
+    tam_peou_1: int
+    tam_peou_2: int
+    tam_peou_3: int
+    tam_socratic_1: int
+    tam_socratic_2: int
+    tam_socratic_3: int
+    tam_bi_1: int
+    tam_bi_2: int
+    cohort_tag: str = ""
+    assignment_id: str = ""
+    sus_score: float = -1.0
+    tam_pu_mean: float = -1.0
+    tam_peou_mean: float = -1.0
+    tam_socratic_mean: float = -1.0
+    tam_bi_mean: float = -1.0
+    tam_overall_mean: float = -1.0
+    open_feedback: str = ""
+    pii_redacted_count: int = 0
+    submitted_at: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "survey_id", str(self.survey_id).strip())
+        object.__setattr__(
+            self, "student_pseudonym_id", str(self.student_pseudonym_id).strip()
+        )
+        object.__setattr__(self, "cohort_tag", str(self.cohort_tag or "").strip())
+        object.__setattr__(self, "assignment_id", str(self.assignment_id or "").strip())
+
+        sus_vals: list[int] = []
+        for idx in range(1, 11):
+            fname = f"sus_q{idx}"
+            iv = _validate_likert_1_to_5(getattr(self, fname), fname)
+            object.__setattr__(self, fname, iv)
+            sus_vals.append(iv)
+
+        tam_fields = (
+            "tam_pu_1",
+            "tam_pu_2",
+            "tam_pu_3",
+            "tam_peou_1",
+            "tam_peou_2",
+            "tam_peou_3",
+            "tam_socratic_1",
+            "tam_socratic_2",
+            "tam_socratic_3",
+            "tam_bi_1",
+            "tam_bi_2",
+        )
+        for fname in tam_fields:
+            iv = _validate_likert_1_to_5(getattr(self, fname), fname)
+            object.__setattr__(self, fname, iv)
+
+        computed_sus = compute_brooke_sus_score(sus_vals)
+        object.__setattr__(self, "sus_score", computed_sus)
+
+        pu_mean = round((self.tam_pu_1 + self.tam_pu_2 + self.tam_pu_3) / 3.0, 4)
+        peou_mean = round(
+            (self.tam_peou_1 + self.tam_peou_2 + self.tam_peou_3) / 3.0, 4
+        )
+        soc_mean = round(
+            (self.tam_socratic_1 + self.tam_socratic_2 + self.tam_socratic_3) / 3.0, 4
+        )
+        bi_mean = round((self.tam_bi_1 + self.tam_bi_2) / 2.0, 4)
+        overall_mean = round(
+            sum(int(getattr(self, f)) for f in tam_fields) / float(len(tam_fields)), 4
+        )
+        object.__setattr__(self, "tam_pu_mean", pu_mean)
+        object.__setattr__(self, "tam_peou_mean", peou_mean)
+        object.__setattr__(self, "tam_socratic_mean", soc_mean)
+        object.__setattr__(self, "tam_bi_mean", bi_mean)
+        object.__setattr__(self, "tam_overall_mean", overall_mean)
+        object.__setattr__(self, "open_feedback", str(self.open_feedback or "").strip())
+        object.__setattr__(
+            self, "pii_redacted_count", max(0, int(self.pii_redacted_count))
+        )
+        object.__setattr__(
+            self,
+            "submitted_at",
+            str(self.submitted_at) if self.submitted_at else utc_now_iso(),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {col: getattr(self, col) for col in SURVEY_COLUMNS}
+
+    def to_spss_row(self) -> tuple[Any, ...]:
+        return tuple(getattr(self, col) for col in SURVEY_COLUMNS)
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "SurveyResponseRecord":
+        return cls(
+            survey_id=str(data["survey_id"]),
+            student_pseudonym_id=str(data["student_pseudonym_id"]),
+            cohort_tag=str(data.get("cohort_tag", "")),
+            assignment_id=str(data.get("assignment_id", "")),
+            sus_q1=int(data["sus_q1"]),
+            sus_q2=int(data["sus_q2"]),
+            sus_q3=int(data["sus_q3"]),
+            sus_q4=int(data["sus_q4"]),
+            sus_q5=int(data["sus_q5"]),
+            sus_q6=int(data["sus_q6"]),
+            sus_q7=int(data["sus_q7"]),
+            sus_q8=int(data["sus_q8"]),
+            sus_q9=int(data["sus_q9"]),
+            sus_q10=int(data["sus_q10"]),
+            tam_pu_1=int(data["tam_pu_1"]),
+            tam_pu_2=int(data["tam_pu_2"]),
+            tam_pu_3=int(data["tam_pu_3"]),
+            tam_peou_1=int(data["tam_peou_1"]),
+            tam_peou_2=int(data["tam_peou_2"]),
+            tam_peou_3=int(data["tam_peou_3"]),
+            tam_socratic_1=int(data["tam_socratic_1"]),
+            tam_socratic_2=int(data["tam_socratic_2"]),
+            tam_socratic_3=int(data["tam_socratic_3"]),
+            tam_bi_1=int(data["tam_bi_1"]),
+            tam_bi_2=int(data["tam_bi_2"]),
+            open_feedback=str(data.get("open_feedback", "")),
+            pii_redacted_count=int(data.get("pii_redacted_count", 0)),
+            submitted_at=str(data.get("submitted_at", "")),
+        )
+
+
 __all__ = [
     "ATTEMPT_COLUMNS",
     "ATTEMPT_EXTENDED_COLUMNS",
+    "SURVEY_COLUMNS",
+    "MERGED_RESEARCH_COLUMNS",
     "SECRET_FIELD_NAMES",
+    "compute_brooke_sus_score",
     "utc_now_iso",
     "TestCase",
     "ASTFeatures",
@@ -1252,4 +1511,5 @@ __all__ = [
     "AttemptRecord",
     "RecommendationItem",
     "RecommendationPlan",
+    "SurveyResponseRecord",
 ]
