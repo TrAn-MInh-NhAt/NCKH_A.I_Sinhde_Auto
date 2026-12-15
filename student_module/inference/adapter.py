@@ -1129,6 +1129,7 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
         redactor: Optional[PayloadRedactor] = None,
         fallback_adapter: Optional[DeterministicTemplateAdapter] = None,
         provider_label: str = "openai_compatible_redacted",
+        retry_backoff_delays: Sequence[float] = (0.15, 0.35),
     ) -> None:
         self.config = config
         self.redactor = redactor or PayloadRedactor(
@@ -1141,6 +1142,9 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
                 f"Nhãn provider '{label}' không hợp lệ. Chỉ hỗ trợ: {self.VALID_PROVIDER_LABELS}."
             )
         self._provider_label = label
+        self.retry_backoff_delays: tuple[float, ...] = tuple(
+            max(0.0, float(d)) for d in (retry_backoff_delays or ())
+        )
 
     @property
     def provider_name(self) -> str:
@@ -1300,7 +1304,7 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
             headers["Authorization"] = f"Bearer {key_clean}"
 
         start = time.monotonic()
-        backoff_delays = (0.15, 0.35)
+        backoff_delays = tuple(self.retry_backoff_delays)
         for attempt_idx in range(len(backoff_delays) + 1):
             try:
                 resp = requests.post(
@@ -1312,12 +1316,30 @@ class PrivacyRedactedAPIAdapter(InferenceAdapter):
                 if resp.status_code in (429, 502, 503, 504) and attempt_idx < len(
                     backoff_delays
                 ):
-                    time.sleep(backoff_delays[attempt_idx])
+                    wait_sec = backoff_delays[attempt_idx]
+                    resp_headers = getattr(resp, "headers", None)
+                    if isinstance(resp_headers, Mapping):
+                        ra_raw = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
+                        if isinstance(ra_raw, (str, int, float)):
+                            try:
+                                ra_val = float(str(ra_raw).strip())
+                                if ra_val >= 0.0:
+                                    wait_sec = min(60.0, max(0.1, ra_val))
+                            except ValueError:
+                                pass
+                    time.sleep(wait_sec)
                     continue
                 if resp.status_code != 200:
+                    raw_err = getattr(resp, "text", "")
+                    err_snippet = (
+                        raw_err.strip()[:300]
+                        if isinstance(raw_err, str) and raw_err.strip()
+                        else ""
+                    )
                     logger.warning(
-                        "Redacted API trả HTTP %s, tự động hạ cấp sang DeterministicTemplateAdapter.",
+                        "Redacted API trả HTTP %s%s, tự động hạ cấp sang DeterministicTemplateAdapter.",
                         resp.status_code,
+                        f" ({err_snippet})" if err_snippet else "",
                     )
                     return self._fallback(
                         public_item,

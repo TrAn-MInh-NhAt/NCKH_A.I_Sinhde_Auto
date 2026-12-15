@@ -978,7 +978,9 @@ render_student_portal(config=cfg)
             untracked_outside = [
                 ln[3:].strip()
                 for ln in status_proc.stdout.splitlines()
-                if ln.startswith("?? ") and not ln[3:].strip().replace("\\", "/").startswith("student_module/")
+                if ln.startswith("?? ")
+                and ln[3:].strip() != ".env"
+                and not ln[3:].strip().replace("\\", "/").startswith("student_module/")
             ]
             self.assertEqual(untracked_outside, [], f"Phát hiện tệp untracked ngoài ý muốn: {untracked_outside}")
             return
@@ -996,6 +998,9 @@ render_student_portal(config=cfg)
             rel_path = line[3:].strip().strip('"').replace("\\", "/")
             if " -> " in rel_path:
                 rel_path = rel_path.split(" -> ", 1)[1].strip('"')
+            if line.startswith("?? ") and rel_path == ".env":
+                # Tệp .env chứa khóa API cục bộ của người dùng, tuyệt đối không commit lên Git
+                continue
             if rel_path:
                 self.assertTrue(
                     rel_path.startswith("student_module/"),

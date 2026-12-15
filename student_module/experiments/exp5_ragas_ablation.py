@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import argparse
 import csv
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -43,6 +45,10 @@ from student_module.tutoring.leak_filter import ThreeLayerLeakFilter
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 EXP5_SEED = 20260505
+DEFAULT_LIVE_DELAY_SEC = 4.5
+DEFAULT_JUDGE_MAX_RETRIES = 5
+DEFAULT_JUDGE_BASE_BACKOFF_SEC = 5.0
+MAX_RETRY_WAIT_SEC = 120.0
 
 
 def build_external_gold_standard_specs() -> list[dict[str, Any]]:
@@ -115,14 +121,68 @@ def _resolve_judge_credentials(cfg: StudentModuleConfig) -> tuple[str, str, str]
     return base_url, api_key, model
 
 
+def _parse_retry_after_seconds(
+    headers: Optional[Mapping[str, Any]],
+    default_wait: float,
+    *,
+    max_wait: float = MAX_RETRY_WAIT_SEC,
+) -> float:
+    """Đọc header Retry-After (số giây hoặc HTTP-date); fallback sang backoff mặc định nếu thiếu/lỗi."""
+    if not headers or not isinstance(headers, Mapping):
+        return min(max_wait, max(0.0, float(default_wait)))
+    raw_val = None
+    for key in ("Retry-After", "retry-after", "RETRY-AFTER"):
+        if key in headers:
+            raw_val = headers.get(key)
+            break
+    if raw_val is None or not isinstance(raw_val, (str, int, float)):
+        return min(max_wait, max(0.0, float(default_wait)))
+    text = str(raw_val).strip()
+    if not text:
+        return min(max_wait, max(0.0, float(default_wait)))
+    try:
+        secs = float(text)
+        if secs >= 0.0:
+            return min(max_wait, max(0.5, secs))
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        if delta >= 0.0:
+            return min(max_wait, max(0.5, delta))
+    except Exception:
+        pass
+    return min(max_wait, max(0.0, float(default_wait)))
+
+
+def _extract_response_error_text(resp: Any, max_chars: int = 1000) -> str:
+    raw = getattr(resp, "text", "")
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if len(cleaned) > max_chars:
+        return cleaned[:max_chars] + "... [truncated]"
+    return cleaned
+
+
 def _call_llm_ragas_judge(
     cfg: StudentModuleConfig,
     *,
     question_stem: str,
     sgk_context: str,
     generated_text: str,
+    max_retries: int = DEFAULT_JUDGE_MAX_RETRIES,
+    base_backoff_sec: float = DEFAULT_JUDGE_BASE_BACKOFF_SEC,
 ) -> tuple[float, float]:
-    """Chấm độc lập 2 chỉ số RAGAs (Faithfulness & Answer Relevance) qua OpenAI-compatible Judge API."""
+    """
+    Chấm độc lập 2 chỉ số RAGAs (Faithfulness & Answer Relevance) qua OpenAI-compatible Judge API.
+    - Tự động thử lại tối đa `max_retries` lần (mặc định 5 lần) khi gặp HTTP 429 / 503 hoặc lỗi mạng tạm thời.
+    - Tôn trọng header `Retry-After` nếu máy chủ trả về, nếu không dùng exponential backoff tăng dần.
+    - In rõ nội dung lỗi `resp.text` khi hết quota hoặc gặp lỗi HTTP không thể phục hồi.
+    """
     judge_url, judge_key, judge_model = _resolve_judge_credentials(cfg)
     prompt = (
         "Bạn là giám khảo đánh giá độc lập theo giao thức RAGAs cho hệ thống giáo dục Tin học 10.\n"
@@ -134,35 +194,108 @@ def _call_llm_ragas_judge(
         f"[NGỮ CẢNH SGK]: {sgk_context}\n"
         f"[PHẢN HỒI HỆ THỐNG]: {generated_text}\n"
     )
-    url = judge_url.rstrip("/") + "/chat/completions"
-    resp = requests.post(
-        url,
-        headers={
-            "Authorization": f"Bearer {judge_key}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": judge_model,
-            "temperature": 0.0,
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=30.0,
+    clean_base = judge_url.rstrip("/")
+    url = (
+        clean_base
+        if clean_base.endswith("/chat/completions")
+        else f"{clean_base}/chat/completions"
     )
-    resp.raise_for_status()
-    content = resp.json()["choices"][0]["message"]["content"]
-    m = re.search(r"\{.*\}", content, flags=re.DOTALL)
-    if not m:
-        raise ValueError(f"Judge API không trả về JSON hợp lệ: {content!r}")
-    parsed = json.loads(m.group(0))
-    return (
-        round(max(0.0, min(1.0, float(parsed["faithfulness"]))), 4),
-        round(max(0.0, min(1.0, float(parsed["answer_relevance"]))), 4),
-    )
+    retries = max(0, int(max_retries))
+    last_error_msg = ""
+
+    for attempt in range(retries + 1):
+        try:
+            resp = requests.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {judge_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": judge_model,
+                    "temperature": 0.0,
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+                timeout=30.0,
+            )
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            last_error_msg = f"Lỗi kết nối RAGAs Judge API: {exc}"
+            if attempt < retries:
+                wait_sec = min(MAX_RETRY_WAIT_SEC, base_backoff_sec * (2**attempt))
+                print(
+                    f"  [Judge Retry {attempt + 1}/{retries}] {last_error_msg} — nghỉ {wait_sec:.1f}s...",
+                    flush=True,
+                )
+                time.sleep(wait_sec)
+                continue
+            print(f"  [Judge Error] {last_error_msg}", file=sys.stderr, flush=True)
+            raise RuntimeError(
+                f"{last_error_msg} (đã thử {attempt + 1} lần)."
+            ) from exc
+
+        status_code = int(getattr(resp, "status_code", 0) or 0)
+        if status_code in (429, 503):
+            err_body = _extract_response_error_text(resp)
+            last_error_msg = f"HTTP {status_code}: {err_body or 'Too Many Requests / Service Unavailable'}"
+            if attempt < retries:
+                default_wait = min(60.0, base_backoff_sec * (2**attempt))
+                wait_sec = _parse_retry_after_seconds(
+                    getattr(resp, "headers", None), default_wait
+                )
+                print(
+                    f"  [Judge Retry {attempt + 1}/{retries}] HTTP {status_code} — chờ {wait_sec:.1f}s trước khi thử lại...",
+                    flush=True,
+                )
+                time.sleep(wait_sec)
+                continue
+            print(
+                f"  [Judge Error] Hết lượt retry ({retries} lần) với HTTP {status_code}. Chi tiết máy chủ:\n{err_body}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise RuntimeError(
+                f"RAGAs Judge API thất bại (HTTP {status_code}) sau {attempt + 1} lần thử. Chi tiết lỗi: {err_body}"
+            )
+
+        if status_code >= 400:
+            err_body = _extract_response_error_text(resp)
+            print(
+                f"  [Judge Error] HTTP {status_code}. Chi tiết máy chủ:\n{err_body}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise RuntimeError(
+                f"RAGAs Judge API trả về HTTP {status_code}. Chi tiết lỗi: {err_body}"
+            )
+
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+        m = re.search(r"\{.*\}", content, flags=re.DOTALL)
+        if not m:
+            raise ValueError(f"Judge API không trả về JSON hợp lệ: {content!r}")
+        parsed = json.loads(m.group(0))
+        return (
+            round(max(0.0, min(1.0, float(parsed["faithfulness"]))), 4),
+            round(max(0.0, min(1.0, float(parsed["answer_relevance"]))), 4),
+        )
+
+    raise RuntimeError(f"RAGAs Judge API thất bại không xác định: {last_error_msg}")
 
 
-def run_exp5(*, live: bool = False) -> dict[str, Any]:
+def run_exp5(
+    *,
+    live: bool = False,
+    delay: Optional[float] = None,
+    max_retries: int = DEFAULT_JUDGE_MAX_RETRIES,
+) -> dict[str, Any]:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
+
+    effective_delay = (
+        max(0.0, float(delay))
+        if delay is not None
+        else (DEFAULT_LIVE_DELAY_SEC if live else 0.0)
+    )
 
     cfg = load_config(repo_root=REPO_ROOT)
     judge_url, judge_key, judge_model = _resolve_judge_credentials(cfg)
@@ -181,12 +314,23 @@ def run_exp5(*, live: bool = False) -> dict[str, Any]:
         if live
         else DeterministicTemplateAdapter(sgk_store=sgk)
     )
+    if live and hasattr(adapter, "retry_backoff_delays"):
+        adapter.retry_backoff_delays = (4.0, 8.0, 15.0, 30.0, 45.0)
 
     registry = symbolic_engine._build_registry()
     gold_specs = build_external_gold_standard_specs()
+    total_items = len(gold_specs)
     rows: list[dict[str, Any]] = []
 
+    if live:
+        print(
+            f"=== BẮT ĐẦU EXP5 (--live) | {total_items} câu chuẩn đối chứng | "
+            f"Judge={judge_model} | delay={effective_delay:.1f}s | max_retries={max_retries} ===",
+            flush=True,
+        )
+
     for idx, spec in enumerate(gold_specs):
+        item_started = time.perf_counter()
         pair = (spec["lesson_num"], spec["loai_cau_hoi"])
         fns = registry.get(pair) or []
         if not fns:
@@ -217,17 +361,31 @@ def run_exp5(*, live: bool = False) -> dict[str, Any]:
         sgk_ctx = f"{cue.get('citation', '')} {cue.get('prompt_snippet', '')} {cue.get('sgk_excerpt', '')}"
 
         if live:
+            if (
+                effective_delay > 0.0
+                and hint_resp.inference_provider == "openai_compatible_redacted"
+            ):
+                time.sleep(effective_delay)
             faith, relev = _call_llm_ragas_judge(
                 cfg,
                 question_stem=canonical.public.stem,
                 sgk_context=sgk_ctx,
                 generated_text=hint_resp.text,
+                max_retries=max_retries,
             )
             eval_mode = "LIVE_LLM_RAGAS_JUDGE"
         else:
             faith = _lexical_faithfulness_proxy(hint_resp.text, sgk_ctx)
             relev = 1.0 if (leak_chk.passed and spec["bai_hoc"] in hint_resp.text) else 0.75
             eval_mode = "DRY_RUN_OFFLINE_READINESS"
+
+        item_elapsed = time.perf_counter() - item_started
+        print(
+            f"[{idx + 1}/{total_items}] {spec['gold_id']} | {spec['bai_hoc']} ({spec['loai_cau_hoi']}) | "
+            f"provider={hint_resp.inference_provider} | oracle={'PASS' if oracle_verified else 'FAIL'} | "
+            f"faith={faith:.4f} | relev={relev:.4f} ({item_elapsed:.2f}s)",
+            flush=True,
+        )
 
         rows.append(
             {
@@ -247,6 +405,9 @@ def run_exp5(*, live: bool = False) -> dict[str, Any]:
                 "seed": EXP5_SEED,
             }
         )
+
+        if live and effective_delay > 0.0 and idx < total_items - 1:
+            time.sleep(effective_delay)
 
     suffix = "live" if live else "dryrun"
     csv_path = RESULTS_DIR / f"exp5_spss_ablation_{suffix}.csv"
@@ -289,8 +450,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Kiểm chứng offline toàn bộ pipeline Config_5_NeuroSymbolic_v3 + log SPSS (mặc định).",
     )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=None,
+        help=(
+            f"Thời gian nghỉ (giây) giữa các câu/lời gọi API ở chế độ --live "
+            f"(mặc định {DEFAULT_LIVE_DELAY_SEC}s khi --live để tương thích Gemini Free Tier RPM, 0s khi --dry-run)."
+        ),
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=DEFAULT_JUDGE_MAX_RETRIES,
+        help=f"Số lần thử lại tối đa khi gặp HTTP 429/503 (mặc định {DEFAULT_JUDGE_MAX_RETRIES}).",
+    )
     args = parser.parse_args(argv)
-    report = run_exp5(live=bool(args.live))
+    report = run_exp5(
+        live=bool(args.live),
+        delay=args.delay,
+        max_retries=max(0, int(args.max_retries)),
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

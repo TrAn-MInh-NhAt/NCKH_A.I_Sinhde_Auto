@@ -710,6 +710,104 @@ class TestOllamaAndDeterministicAdapters(unittest.TestCase):
             adapter.generate_hint(_make_practice_item(), _make_diagnosis(), "x = 1", tier=1)
             self.assertEqual(mock_post.call_args.kwargs["timeout"], 19.5)
 
+    def test_exp5_ragas_judge_retries_429_with_retry_after_and_503_backoff(self) -> None:
+        """exp5_ragas_ablation._call_llm_ragas_judge tự động retry 429 (tôn trọng Retry-After) & 503 rồi trả kết quả hợp lệ."""
+        from student_module.experiments.exp5_ragas_ablation import (
+            _call_llm_ragas_judge,
+            _parse_retry_after_seconds,
+        )
+
+        self.assertEqual(_parse_retry_after_seconds({"Retry-After": "12"}, 5.0), 12.0)
+        self.assertEqual(_parse_retry_after_seconds({"retry-after": "3.5"}, 5.0), 3.5)
+        self.assertEqual(_parse_retry_after_seconds({}, 7.5), 7.5)
+
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            api_key="AIza-test-key",
+            api_model="gemini-2.0-flash",
+        )
+        r429 = MagicMock(status_code=429, headers={"Retry-After": "6"}, text='{"error": "RPM limit"}')
+        r503 = MagicMock(status_code=503, headers={}, text="Service Unavailable")
+        r200 = MagicMock(status_code=200, headers={}, text="ok")
+        r200.json.return_value = {
+            "choices": [{"message": {"content": '{"faithfulness": 0.94, "answer_relevance": 0.89}'}}]
+        }
+
+        slept: list[float] = []
+        with (
+            patch("student_module.experiments.exp5_ragas_ablation.requests.post", side_effect=[r429, r503, r200]) as mock_post,
+            patch("student_module.experiments.exp5_ragas_ablation.time.sleep", side_effect=slept.append),
+            patch.dict("os.environ", {"RAGAS_JUDGE_BASE_URL": "", "RAGAS_JUDGE_API_KEY": "", "RAGAS_JUDGE_MODEL": ""}, clear=False),
+        ):
+            faith, relev = _call_llm_ragas_judge(
+                cfg,
+                question_stem="Bài 16: Ngôn ngữ lập trình bậc cao",
+                sgk_context="SGK Tin 10 trang 88",
+                generated_text="Em hãy xem lại khái niệm ngôn ngữ bậc cao.",
+                max_retries=5,
+                base_backoff_sec=2.0,
+            )
+            self.assertEqual(mock_post.call_count, 3)
+            self.assertEqual(slept, [6.0, 4.0])
+            self.assertEqual(faith, 0.94)
+            self.assertEqual(relev, 0.89)
+
+    def test_exp5_ragas_judge_exhausted_429_surfaces_response_text(self) -> None:
+        """Khi hết 5 lần retry HTTP 429, báo rõ nội dung resp.text từ máy chủ."""
+        from student_module.experiments.exp5_ragas_ablation import _call_llm_ragas_judge
+
+        cfg = StudentModuleConfig(
+            repo_root=self.tmp,
+            deployment_env="dev",
+            inference_mode="openai_compatible_redacted",
+            allow_external_api_fallback=True,
+            api_base_url="https://api.example.com/v1",
+            api_key="sk-exhausted",
+            api_model="gemini-2.0-flash",
+        )
+        r429 = MagicMock(
+            status_code=429,
+            headers={},
+            text='{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded for free tier"}}',
+        )
+        slept: list[float] = []
+        with (
+            patch("student_module.experiments.exp5_ragas_ablation.requests.post", return_value=r429) as mock_post,
+            patch("student_module.experiments.exp5_ragas_ablation.time.sleep", side_effect=slept.append),
+            patch.dict("os.environ", {"RAGAS_JUDGE_BASE_URL": "", "RAGAS_JUDGE_API_KEY": "", "RAGAS_JUDGE_MODEL": ""}, clear=False),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                _call_llm_ragas_judge(
+                    cfg,
+                    question_stem="Đề mẫu",
+                    sgk_context="SGK mẫu",
+                    generated_text="Gợi ý mẫu",
+                    max_retries=5,
+                    base_backoff_sec=1.0,
+                )
+            self.assertEqual(mock_post.call_count, 6)  # 1 lần đầu + 5 lần retry
+            self.assertEqual(len(slept), 5)
+            self.assertIn("429", str(ctx.exception))
+            self.assertIn("RESOURCE_EXHAUSTED", str(ctx.exception))
+
+    def test_exp5_cli_parses_delay_and_max_retries_arguments(self) -> None:
+        """CLI exp5_ragas_ablation nhận --delay và --max-retries đúng quy cách."""
+        from student_module.experiments import exp5_ragas_ablation as exp5_mod
+
+        with patch.object(exp5_mod, "run_exp5", return_value={"ok": True}) as mock_run:
+            rc = exp5_mod.main(["--live", "--delay", "6.5", "--max-retries", "5"])
+            self.assertEqual(rc, 0)
+            mock_run.assert_called_once_with(live=True, delay=6.5, max_retries=5)
+
+        with patch.object(exp5_mod, "run_exp5", return_value={"ok": True}) as mock_run2:
+            rc2 = exp5_mod.main(["--live"])
+            self.assertEqual(rc2, 0)
+            mock_run2.assert_called_once_with(live=True, delay=None, max_retries=5)
+
 
 if __name__ == "__main__":
     unittest.main()
