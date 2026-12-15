@@ -8,12 +8,72 @@ from typing import TypedDict
 
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
-from langgraph.graph import StateGraph, END
+try:
+    from langgraph.graph import StateGraph, END
+except ImportError:
+    END = "__END__"
 
-from core.retriever import retrieve_evidence_package, estimate_tokens, _get_nlc_and_scoring, normalize_lesson_name
+    class _CompiledStateGraph:
+        def __init__(self, entry_point: str, nodes: dict, edges: dict, cond_edges: dict) -> None:
+            self._entry = entry_point
+            self._nodes = nodes
+            self._edges = edges
+            self._cond_edges = cond_edges
+
+        def invoke(self, initial_state: dict) -> dict:
+            state = dict(initial_state)
+            curr = self._entry
+            steps = 0
+            while curr != END and steps < 32:
+                steps += 1
+                node_fn = self._nodes[curr]
+                patch = node_fn(state)
+                if isinstance(patch, dict):
+                    state.update(patch)
+                if curr in self._cond_edges:
+                    router_fn, mapping = self._cond_edges[curr]
+                    route_key = router_fn(state)
+                    curr = mapping.get(route_key, END)
+                elif curr in self._edges:
+                    curr = self._edges[curr]
+                else:
+                    break
+            return state
+
+    class StateGraph:  # type: ignore[no-redef]
+        def __init__(self, _state_cls: object) -> None:
+            self._nodes: dict = {}
+            self._edges: dict = {}
+            self._cond_edges: dict = {}
+            self._entry: str = ""
+
+        def add_node(self, name: str, fn: object) -> None:
+            self._nodes[name] = fn
+
+        def set_entry_point(self, name: str) -> None:
+            self._entry = name
+
+        def add_edge(self, src: str, dst: str) -> None:
+            self._edges[src] = dst
+
+        def add_conditional_edges(self, src: str, router_fn: object, mapping: dict) -> None:
+            self._cond_edges[src] = (router_fn, dict(mapping))
+
+        def compile(self) -> _CompiledStateGraph:
+            return _CompiledStateGraph(self._entry, self._nodes, self._edges, self._cond_edges)
+
+
+from core.retriever import (
+    retrieve_evidence_package,
+    estimate_tokens,
+    _get_nlc_and_scoring,
+    normalize_lesson_name,
+    reentrant_vram_guard as _reentrant_vram_guard,
+)
 from core.symbolic_engine import build_verified_skeleton
 from core.validator import (
     validate_question,
+    FORBIDDEN_PYTHON_PATTERNS,
     _extract_executable_python_snippets,
     _run_sandbox_verification,
     _NON_OUTPUT_QUESTION_CUES,
@@ -24,6 +84,30 @@ from core.validator import (
     _clean_sgk_citation,
 )
 from experiments.logger import log_generation_event
+
+try:
+    from student_module.sandbox.ast_gate import SecurityASTGate as _GenASTGate
+    _GENERATOR_AST_GATE = _GenASTGate()
+except ImportError:
+    _GENERATOR_AST_GATE = None
+
+
+def _snippets_pass_pre_sandbox_security(snippets: list[str]) -> bool:
+    """Chặn sớm FORBIDDEN_PYTHON_PATTERNS và SecurityASTGate trước khi auto-sync chạy mã LLM."""
+    for snip in snippets:
+        for pat, _desc in FORBIDDEN_PYTHON_PATTERNS:
+            if re.search(pat, snip, flags=re.IGNORECASE):
+                return False
+        if _GENERATOR_AST_GATE is not None:
+            insp = _GENERATOR_AST_GATE.inspect(
+                snip,
+                allowed_imports=("math", "random"),
+                allow_global=True,
+                allow_try_except=True,
+            )
+            if not insp.ok:
+                return False
+    return True
 
 # ==============================================================================
 # CẤU HÌNH OLLAMA TRỰC TIẾP (CHẠY TUẦN TỰ, CÓ TIMEOUT & NUM_PREDICT THÍCH ỨNG 4GB VRAM)
@@ -50,23 +134,42 @@ USE_NEURO_SYMBOLIC = True
 DEFAULT_REQUEST_TIMEOUT = 120
 
 
+DEFAULT_OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "2048"))
+_OLLAMA_DOWN_UNTIL: float = 0.0
+
+
+def is_ollama_temporarily_down() -> bool:
+    return time.monotonic() < _OLLAMA_DOWN_UNTIL
+
+
+def mark_ollama_temporarily_down(ttl_sec: float = 5.0) -> None:
+    global _OLLAMA_DOWN_UNTIL
+    _OLLAMA_DOWN_UNTIL = time.monotonic() + max(0.5, float(ttl_sec))
+
+
 def call_ollama_json(
     prompt_text: str,
     temperature: float = 0.15,
     num_predict: int = DEFAULT_NUM_PREDICT,
     timeout_sec: int = DEFAULT_REQUEST_TIMEOUT,
-    num_ctx: int = 4096,
+    num_ctx: int = DEFAULT_OLLAMA_NUM_CTX,
 ) -> str:
     """
-    Gọi trực tiếp Ollama /api/chat cục bộ với format='json', giới hạn num_predict, stop tokens & timeout=120s
-    để ngăn mô hình 3B sinh lan man và giữ ổn định 4GB VRAM trên RTX 3050.
+    Gọi trực tiếp Ollama /api/chat cục bộ với format='json', giới hạn num_predict, stop tokens & timeout=120s,
+    đồng bộ num_ctx=2048 + VRAMCoordinator FIFO để ngăn mô hình 3B sinh lan man và giữ ổn định 4GB VRAM trên RTX 3050.
     """
+    global _OLLAMA_DOWN_UNTIL
+    if is_ollama_temporarily_down():
+        raise requests.ConnectionError(
+            f"Ollama ({OLLAMA_BASE_URL}) hiện chưa phản hồi (circuit-breaker 5s đang kích hoạt)."
+        )
+
     payload = {
         "model": MODEL_NAME,
         "messages": [{"role": "user", "content": prompt_text}],
         "format": "json",
         "stream": False,
-        "keep_alive": "15m",
+        "keep_alive": "5m",
         "options": {
             "num_ctx": num_ctx,
             "temperature": temperature,
@@ -75,26 +178,33 @@ def call_ollama_json(
             "stop": ["\n\n\n", "```"],
         },
     }
+    connect_timeout = min(2.0, float(timeout_sec))
+    req_timeout = (connect_timeout, float(timeout_sec))
     last_err = None
-    for http_try in range(2):
-        try:
-            resp = requests.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
-                json=payload,
-                timeout=timeout_sec,
-            )
-            if resp.status_code >= 500 and http_try == 0:
-                time.sleep(1.0)
-                continue
-            resp.raise_for_status()
-            data = resp.json()
-            return str(data.get("message", {}).get("content", "")).strip()
-        except requests.RequestException as e:
-            last_err = e
-            if http_try == 0:
-                time.sleep(1.0)
-                continue
-            raise
+    with _reentrant_vram_guard():
+        for http_try in range(2):
+            try:
+                resp = requests.post(
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json=payload,
+                    timeout=req_timeout,
+                )
+                if resp.status_code >= 500 and http_try == 0:
+                    time.sleep(1.0)
+                    continue
+                resp.raise_for_status()
+                _OLLAMA_DOWN_UNTIL = 0.0
+                data = resp.json()
+                return str(data.get("message", {}).get("content", "")).strip()
+            except (requests.ConnectTimeout, requests.ConnectionError) as e:
+                mark_ollama_temporarily_down(5.0)
+                raise e
+            except requests.RequestException as e:
+                last_err = e
+                if http_try == 0:
+                    time.sleep(1.0)
+                    continue
+                raise
     if last_err:
         raise last_err
     return ""
@@ -125,6 +235,7 @@ class AgentState(TypedDict):
     retry_count: int
     latency_sec: float
     log_timestamp: str
+    inference_provider: str
 
 
 # ==============================================================================
@@ -330,7 +441,7 @@ def _auto_sync_short_answer_with_sandbox(parsed: dict) -> dict:
         return parsed
 
     snippets = _extract_executable_python_snippets(parsed, "SHORT_ANSWER")
-    if not snippets:
+    if not snippets or not _snippets_pass_pre_sandbox_security(snippets):
         return parsed
 
     has_code, sb_ok, _, sb_stdout = _run_sandbox_verification(snippets)
@@ -488,7 +599,7 @@ def _auto_sync_mcq_answer_with_sandbox(parsed: dict) -> dict:
         return parsed
 
     snippets = _extract_executable_python_snippets(parsed, "MCQ")
-    if not snippets:
+    if not snippets or not _snippets_pass_pre_sandbox_security(snippets):
         return parsed
 
     has_code, sb_ok, _, sb_stdout = _run_sandbox_verification(snippets)
@@ -881,10 +992,17 @@ def generate_node(state: AgentState) -> dict:
             flush=True,
         )
         neural_parsed: dict = {}
+        provider_used = "local_ollama"
         try:
-            raw_text = call_ollama_json(prompt_text, temperature=0.15, num_predict=max_pred, num_ctx=1536)
+            raw_text = call_ollama_json(
+                prompt_text,
+                temperature=0.15,
+                num_predict=max_pred,
+                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+            )
             neural_parsed = _parse_llm_json(raw_text)
         except Exception as e:
+            provider_used = "deterministic_offline"
             print(f"   ⚠️ Ollama phản hồi lỗi ({e}) -> dùng nguyên khung Symbolic + trích dẫn SGK.", flush=True)
 
         merged_q = _merge_symbolic_and_neural(skeleton, neural_parsed, loai, ev)
@@ -902,6 +1020,7 @@ def generate_node(state: AgentState) -> dict:
             "blueprint_id": skeleton.get("blueprint_id", ""),
             "symbolic_skeleton": skeleton,
             "prompt_tokens": prompt_tokens,
+            "inference_provider": provider_used,
         }
 
     # Chế độ thuần Neural cũ (dự phòng khi tắt USE_NEURO_SYMBOLIC)
@@ -924,12 +1043,14 @@ def generate_node(state: AgentState) -> dict:
         return {
             "question_json": parsed,
             "prompt_tokens": prompt_tokens,
+            "inference_provider": "local_ollama",
         }
     except Exception as e:
         print(f"   ❌ Lỗi gọi Ollama: {e}", flush=True)
         return {
             "question_json": {},
             "prompt_tokens": prompt_tokens,
+            "inference_provider": "local_ollama_error",
         }
 
 
@@ -1052,6 +1173,7 @@ def generate_question(
         "retry_count": 0,
         "latency_sec": 0.0,
         "log_timestamp": "",
+        "inference_provider": "local_ollama",
     }
     final_state = app.invoke(initial_state)
     latency_sec = round(time.time() - t0, 2)
@@ -1087,6 +1209,7 @@ def generate_question(
             retry_count=final_state["retry_count"],
             latency_sec=latency_sec,
             trang_thai_duyet="CHO_DUYET",
+            inference_provider=str(final_state.get("inference_provider") or "local_ollama"),
         )
         final_state["log_timestamp"] = logged["timestamp"]
 

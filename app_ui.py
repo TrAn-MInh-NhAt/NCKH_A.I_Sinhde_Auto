@@ -1,9 +1,12 @@
 import os
+import re
 import sys
+import uuid
 import html
 import json
 import time
 import inspect
+import tempfile
 import importlib
 import threading
 import contextlib
@@ -29,7 +32,13 @@ def _get_gpu_vram_lock() -> threading.Lock:
 
 @contextlib.contextmanager
 def _acquire_vram_slot():
-    """Đảm bảo tại mỗi thời điểm chỉ có 1 yêu cầu gọi Ollama/Embedding chạy trên GPU 4GB VRAM."""
+    """
+    Đảm bảo tại mỗi thời điểm chỉ có 1 yêu cầu gọi Ollama/Embedding chạy trên GPU 4GB VRAM:
+    kết hợp khóa nội tiến trình `threading.Lock` với hàng đợi vé FIFO liên tiến trình
+    `VRAMCoordinator` (`data/.gpu_vram.lock`, re-entrant theo luồng).
+    """
+    from core.retriever import reentrant_vram_guard
+
     lock = _get_gpu_vram_lock()
     acquired = lock.acquire(blocking=False)
     if not acquired:
@@ -40,7 +49,8 @@ def _acquire_vram_slot():
         lock.acquire(blocking=True)
         wait_box.empty()
     try:
-        yield
+        with reentrant_vram_guard():
+            yield
     finally:
         lock.release()
 
@@ -93,9 +103,23 @@ from core.exam_assembler import (
     _get_point_map,
 )
 from core.retriever import get_exam_matrix
-from core.sandbox import cham_code_python
 from experiments.logger import update_approval_status, read_logs
 from core.exam_importer import import_sample_exams
+
+try:
+    from student_module.data_access.question_vault import (
+        ContaminationError as _VaultContaminationError,
+        QuestionVault as _QuestionVault,
+        atomic_write_json as _sm_atomic_write_json,
+    )
+    from student_module.config import load_config as _load_student_config
+    from student_module.schemas.normalizer import SchemaNormalizer as _SchemaNormalizer
+except ImportError:
+    _VaultContaminationError = ValueError  # type: ignore[assignment,misc]
+    _QuestionVault = None  # type: ignore[assignment]
+    _sm_atomic_write_json = None  # type: ignore[assignment]
+    _load_student_config = None  # type: ignore[assignment]
+    _SchemaNormalizer = None  # type: ignore[assignment]
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BANK_PATH = os.path.join(BASE_DIR, "data", "question_bank.json")
@@ -138,8 +162,48 @@ TF_STEP_SCORES = {0: 0.0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1.0}
 
 
 # ==============================================================================
-# QUẢN LÝ NGÂN HÀNG ĐỀ PHÊ DUYỆT (data/question_bank.json)
+# QUẢN LÝ NGÂN HÀNG ĐỀ PHÊ DUYỆT & CẦU NỐI DUAL-VAULT (Vault A / Vault B)
 # ==============================================================================
+
+def _atomic_write_bank_json(path: str, payload: list[dict]) -> None:
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    if _sm_atomic_write_json is not None:
+        _sm_atomic_write_json(path, payload)
+        return
+    fd, tmp_path = tempfile.mkstemp(prefix=".qbank_", suffix=".json.tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _next_bank_seq_id(existing: list[dict]) -> int:
+    max_id = 0
+    for q in existing:
+        raw_id = str(q.get("id", ""))
+        m = re.match(r"^Q(\d+)", raw_id)
+        if m:
+            max_id = max(max_id, int(m.group(1)))
+    return max_id + 1
+
+
+def _open_dual_vault():
+    if _QuestionVault is None or _load_student_config is None or _SchemaNormalizer is None:
+        return None
+    cfg = _load_student_config(repo_root=BASE_DIR)
+    normalizer = _SchemaNormalizer(cfg.ma_tran_path, cfg.glossary_path)
+    return _QuestionVault(config=cfg, normalizer=normalizer)
+
 
 def load_question_bank() -> list[dict]:
     if not os.path.exists(BANK_PATH):
@@ -152,44 +216,73 @@ def load_question_bank() -> list[dict]:
         return []
 
 
-def save_to_question_bank(entries: list[dict]) -> int:
-    os.makedirs(os.path.dirname(BANK_PATH), exist_ok=True)
+def save_to_question_bank(entries: list[dict], *, register_vault_a: bool = True) -> int:
     bank = load_question_bank()
-    next_id = len(bank) + 1
+    next_id = _next_bank_seq_id(bank)
     added = 0
+    saved_records: list[dict] = []
     for item in entries:
         record = {
-            "id": f"Q{next_id:04d}",
+            "id": f"Q{next_id:04d}_{uuid.uuid4().hex[:4]}",
             "approved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "bai_hoc": item.get("bai_hoc", ""),
             "muc_do": item.get("muc_do", "TH"),
             "loai_cau_hoi": item.get("loai_cau_hoi", "MCQ"),
+            "chi_bao_NLc": item.get("chi_bao_NLc", []),
+            "blueprint_id": item.get("blueprint_id", ""),
+            "visible_tests": item.get("visible_tests", []),
+            "hidden_tests": item.get("hidden_tests", []),
             "question_json": item.get("question_json", {}),
             "fuzzy_score": item.get("fuzzy_score", 0.0),
             "xep_loai": item.get("xep_loai", ""),
             "sandbox_verified": item.get("sandbox_verified", False),
         }
         bank.append(record)
+        saved_records.append(record)
         next_id += 1
         added += 1
         ts = item.get("log_timestamp", "")
         if ts:
             update_approval_status(ts, "DA_DUYET")
 
-    with open(BANK_PATH, "w", encoding="utf-8") as f:
-        json.dump(bank, f, ensure_ascii=False, indent=2)
+    _atomic_write_bank_json(BANK_PATH, bank)
+
+    if register_vault_a and saved_records:
+        vault = _open_dual_vault()
+        if vault is not None:
+            for rec in saved_records:
+                try:
+                    vault.register_exam_vault_item(rec)
+                except Exception:
+                    pass
     return added
 
 
+def release_entries_to_practice_vault(entries: list[dict]) -> tuple[int, list[str]]:
+    """Phát hành tường minh (opt-in) danh sách câu hỏi Giáo viên chọn sang Kho Luyện tập Học sinh (Vault B)."""
+    vault = _open_dual_vault()
+    if vault is None:
+        return 0, ["Mô-đun Học sinh (QuestionVault) chưa sẵn sàng."]
+    released = 0
+    warnings_out: list[str] = []
+    for idx, item in enumerate(entries, 1):
+        try:
+            vault.release_teacher_item_to_practice(item)
+            released += 1
+        except (_VaultContaminationError, ValueError) as exc:
+            warnings_out.append(f"Câu #{idx}: {exc}")
+        except Exception as exc:
+            warnings_out.append(f"Câu #{idx}: Lỗi phát hành ({exc})")
+    return released, warnings_out
+
+
 def delete_from_question_bank(qid: str) -> bool:
-    """Xóa 1 câu hỏi khỏi data/question_bank.json theo mã ID."""
+    """Xóa 1 câu hỏi khỏi data/question_bank.json theo mã ID (ghi nguyên tử)."""
     bank = load_question_bank()
     new_bank = [x for x in bank if x.get("id") != qid]
     if len(new_bank) == len(bank):
         return False
-    os.makedirs(os.path.dirname(BANK_PATH), exist_ok=True)
-    with open(BANK_PATH, "w", encoding="utf-8") as f:
-        json.dump(new_bank, f, ensure_ascii=False, indent=2)
+    _atomic_write_bank_json(BANK_PATH, new_bank)
     return True
 
 
@@ -338,16 +431,25 @@ def _render_quick_edit_panel(item: dict, idx: int, exam_pkg: dict) -> None:
                 "bai_hoc": new_res["bai_hoc"],
                 "loai_cau_hoi": new_res["loai_cau_hoi"],
                 "muc_do": new_res["muc_do"],
+                "chi_bao_NLc": new_res.get("chi_bao_NLc", []),
                 "chu_de_chi_tiet": item.get("chu_de_chi_tiet", ""),
+                "phan_bo_y_abcd": item.get("phan_bo_y_abcd"),
+                "phan_nhanh": item.get("phan_nhanh"),
+                "yeu_cau_can_dat": item.get("yeu_cau_can_dat"),
                 "blueprint_id": new_res.get("blueprint_id", ""),
+                "visible_tests": new_res.get("visible_tests", []),
+                "hidden_tests": new_res.get("hidden_tests", []),
                 "question_json": new_res.get("question_json", {}),
                 "validation_result": new_res.get("validation_result", {}),
+                "rubric_9_criteria": (new_res.get("validation_result") or {}).get("rubric_9_criteria", {}),
                 "retry_count": new_res.get("retry_count", 0),
                 "prompt_tokens": new_res.get("prompt_tokens", 0),
                 "latency_sec": new_res.get("latency_sec", 0.0),
                 "log_timestamp": new_res.get("log_timestamp", ""),
             }
-            bd, td = _recompute_exam_summary(exam_pkg["items"], _get_point_map())
+            bd, td = _recompute_exam_summary(
+                exam_pkg["items"], _get_point_map(exam_pkg.get("point_overrides"))
+            )
             exam_pkg["bang_diem_chi_tiet"] = bd
             exam_pkg["tong_diem"] = td
             exam_pkg["tong_so_cau"] = len(exam_pkg["items"])
@@ -1375,21 +1477,33 @@ with tab_teacher:
                         },
                     }
                     single_docx = export_exam_to_docx(single_pkg)
-                    c_btn1, c_btn2, c_btn3 = st.columns(3)
+                    val = res.get("validation_result", {}) or {}
+                    single_entry_payload = {
+                        "bai_hoc": res.get("bai_hoc"),
+                        "muc_do": res.get("muc_do"),
+                        "loai_cau_hoi": res.get("loai_cau_hoi"),
+                        "chi_bao_NLc": res.get("chi_bao_NLc", []),
+                        "blueprint_id": res.get("blueprint_id", ""),
+                        "visible_tests": res.get("visible_tests", []),
+                        "hidden_tests": res.get("hidden_tests", []),
+                        "question_json": res.get("question_json"),
+                        "fuzzy_score": val.get("diem_chat_luong", 0.0),
+                        "xep_loai": val.get("xep_loai", ""),
+                        "sandbox_verified": val.get("sandbox_verified", False),
+                        "log_timestamp": res.get("log_timestamp", ""),
+                    }
+                    c_btn1, c_btn_vb, c_btn2, c_btn3 = st.columns(4)
                     with c_btn1:
-                        if st.button("Phê duyệt & Lưu", type="primary", use_container_width=True, key="approve_single"):
-                            val = res.get("validation_result", {}) or {}
-                            added = save_to_question_bank([{
-                                "bai_hoc": res.get("bai_hoc"),
-                                "muc_do": res.get("muc_do"),
-                                "loai_cau_hoi": res.get("loai_cau_hoi"),
-                                "question_json": res.get("question_json"),
-                                "fuzzy_score": val.get("diem_chat_luong", 0.0),
-                                "xep_loai": val.get("xep_loai", ""),
-                                "sandbox_verified": val.get("sandbox_verified", False),
-                                "log_timestamp": res.get("log_timestamp", ""),
-                            }])
-                            st.success(f"Đã phê duyệt và lưu {added} câu vào ngân hàng đề.")
+                        if st.button("Phê duyệt Đề thi (Vault A)", type="primary", use_container_width=True, key="approve_single"):
+                            added = save_to_question_bank([single_entry_payload], register_vault_a=True)
+                            st.success(f"Đã phê duyệt và lưu {added} câu vào Ngân hàng Đề thi (Vault A).")
+                    with c_btn_vb:
+                        if st.button("Phát hành Luyện tập HS (Vault B)", use_container_width=True, key="release_single_practice"):
+                            rel_cnt, rel_warns = release_entries_to_practice_vault([single_entry_payload])
+                            if rel_cnt > 0:
+                                st.success(f"Đã phát hành {rel_cnt} câu vào Kho Luyện tập Học sinh (Vault B).")
+                            for w_msg in rel_warns:
+                                st.warning(w_msg)
                     with c_btn2:
                         st.download_button(
                             "Tải Word (.docx)",
@@ -1410,7 +1524,7 @@ with tab_teacher:
                 else:
                     st.info("Chọn Bài học, Mức độ và Dạng câu hỏi rồi nhấn **Sinh câu hỏi** để bắt đầu.")
 
-    elif mode.startswith("2."):  # Chế độ 2: Sinh đề thi theo Ma trận (hỗ trợ 2 Preset chuẩn 10.0 điểm + Tùy chỉnh)
+    elif mode.startswith("2."):  # Chế độ 2: Sinh đề thi theo Ma trận (hỗ trợ 3 Preset chuẩn pháp quy 10.0 điểm + Tùy chỉnh)
         with st.container(border=True):
             st.subheader("Cấu hình Ma trận Đề kiểm tra")
             matrix_cfg = get_exam_matrix()
@@ -1419,7 +1533,7 @@ with tab_teacher:
             preset_options = list(preset_map.keys()) + ["Tùy chỉnh thủ công (tự chọn số câu & bài học)"]
 
             chosen_preset_name = st.selectbox(
-                "Chọn Preset Ma trận chuẩn 2025–2026",
+                "Chọn Preset Ma trận chuẩn 2025–2026 (CV 7991 / TT 22 / QĐ 764)",
                 preset_options,
                 index=0,
             )
@@ -1427,19 +1541,22 @@ with tab_teacher:
             active_specs: list[dict] = []
             active_time_str = "45 phút"
             active_exam_title = "ĐỀ KIỂM TRA CHỦ ĐỀ F"
+            active_point_overrides: dict[str, float] | None = None
 
             if chosen_preset_name in preset_map:
                 p_obj = preset_map[chosen_preset_name]
                 active_specs = p_obj.get("specs", [])
                 active_time_str = p_obj.get("thoi_gian", active_time_str)
                 active_exam_title = p_obj.get("tieu_de_in", "ĐỀ KIỂM TRA CHỦ ĐỀ F")
+                active_point_overrides = p_obj.get("diem_theo_loai")
+                p_map_ui = _get_point_map(active_point_overrides)
                 st.info(f"**{p_obj['ten_hien_thi']}** — {p_obj.get('mo_ta', '')}")
                 ct = p_obj.get("cau_truc", {})
                 pm1, pm2, pm3, pm4, pm5 = st.columns(5)
-                pm1.metric("MCQ (0.25đ)", f"{ct.get('MCQ', 0)} câu")
-                pm2.metric("Đúng/Sai (1.0đ)", f"{ct.get('TRUE_FALSE', 0)} câu")
-                pm3.metric("Trả lời ngắn (0.5đ)", f"{ct.get('SHORT_ANSWER', 0)} câu")
-                pm4.metric("Tự luận Code (1.0đ)", f"{ct.get('ESSAY_CODE', 0)} câu")
+                pm1.metric(f"MCQ ({p_map_ui['MCQ']:g}đ)", f"{ct.get('MCQ', 0)} câu")
+                pm2.metric(f"Đúng/Sai ({p_map_ui['TRUE_FALSE']:g}đ)", f"{ct.get('TRUE_FALSE', 0)} câu")
+                pm3.metric(f"Trả lời ngắn ({p_map_ui['SHORT_ANSWER']:g}đ)", f"{ct.get('SHORT_ANSWER', 0)} câu")
+                pm4.metric(f"Tự luận Code ({p_map_ui['ESSAY_CODE']:g}đ)", f"{ct.get('ESSAY_CODE', 0)} câu")
                 pm5.metric(
                     f"Tổng chuẩn ({p_obj.get('tong_diem', 10.0):g}đ)",
                     f"{p_obj.get('tong_so_cau', len(active_specs))} câu",
@@ -1479,7 +1596,7 @@ with tab_teacher:
                             })
                             cursor += 1
 
-            st.success("⚡ Engine: Neuro-Symbolic Agentic RAG (155 Blueprints Active)")
+            st.success("⚡ Engine: Neuro-Symbolic Agentic RAG (157 Blueprints Active)")
             if st.button("Sinh đề thi theo Ma trận & Chạy kiểm định", type="primary", use_container_width=True):
                 if not active_specs:
                     st.warning("Vui lòng chọn Preset hoặc chọn ít nhất 1 bài học và tổng số câu > 0.")
@@ -1500,6 +1617,7 @@ with tab_teacher:
                             enable_logging=True,
                             progress_callback=_on_progress,
                             use_neuro_symbolic=True,
+                            point_overrides=active_point_overrides,
                         )
                         exam_pkg["meta_ten_ky_thi"] = active_exam_title
                         exam_pkg["meta_thoi_gian"] = active_time_str
@@ -1583,24 +1701,36 @@ with tab_teacher:
             )
             bank_json_bytes = json.dumps(load_question_bank(), ensure_ascii=False, indent=2).encode("utf-8")
 
-            b1, b2, b3, b4 = st.columns(4)
+            exam_payload = []
+            for item in exam_pkg.get("items", []):
+                val = item.get("validation_result", {}) or {}
+                exam_payload.append({
+                    "bai_hoc": item.get("bai_hoc"),
+                    "muc_do": item.get("muc_do"),
+                    "loai_cau_hoi": item.get("loai_cau_hoi"),
+                    "chi_bao_NLc": item.get("chi_bao_NLc", []),
+                    "blueprint_id": item.get("blueprint_id", ""),
+                    "visible_tests": item.get("visible_tests", []),
+                    "hidden_tests": item.get("hidden_tests", []),
+                    "question_json": item.get("question_json"),
+                    "fuzzy_score": val.get("diem_chat_luong", 0.0),
+                    "xep_loai": val.get("xep_loai", ""),
+                    "sandbox_verified": val.get("sandbox_verified", False),
+                    "log_timestamp": item.get("log_timestamp", ""),
+                })
+
+            b1, b_vb, b2, b3, b4 = st.columns(5)
             with b1:
-                if st.button("Phê duyệt & Lưu cả đề", type="primary", use_container_width=True, key="approve_exam"):
-                    payload = []
-                    for item in exam_pkg.get("items", []):
-                        val = item.get("validation_result", {}) or {}
-                        payload.append({
-                            "bai_hoc": item.get("bai_hoc"),
-                            "muc_do": item.get("muc_do"),
-                            "loai_cau_hoi": item.get("loai_cau_hoi"),
-                            "question_json": item.get("question_json"),
-                            "fuzzy_score": val.get("diem_chat_luong", 0.0),
-                            "xep_loai": val.get("xep_loai", ""),
-                            "sandbox_verified": val.get("sandbox_verified", False),
-                            "log_timestamp": item.get("log_timestamp", ""),
-                        })
-                    cnt = save_to_question_bank(payload)
-                    st.success(f"Đã phê duyệt và lưu {cnt} câu hỏi vào ngân hàng đề.")
+                if st.button("Phê duyệt Đề thi (Vault A)", type="primary", use_container_width=True, key="approve_exam"):
+                    cnt = save_to_question_bank(exam_payload, register_vault_a=True)
+                    st.success(f"Đã phê duyệt và lưu {cnt} câu hỏi vào Ngân hàng Đề thi (Vault A).")
+            with b_vb:
+                if st.button("Phát hành Luyện tập (Vault B)", use_container_width=True, key="release_exam_practice"):
+                    rel_cnt, rel_warns = release_entries_to_practice_vault(exam_payload)
+                    if rel_cnt > 0:
+                        st.success(f"Đã phát hành {rel_cnt} câu vào Kho Luyện tập Học sinh (Vault B).")
+                    for w_msg in rel_warns[:5]:
+                        st.warning(w_msg)
             with b2:
                 st.download_button(
                     "Tải Word (Đề + Đáp án)",
@@ -1647,7 +1777,7 @@ with tab_teacher:
                 st.caption(f"Tổng số câu hỏi đã lưu: **{len(bank_all)} câu** (phạm vi Chủ đề F, Bài 16–32).")
 
             if not bank_all:
-                st.info("Ngân hàng đề đang trống. Hãy sinh câu hỏi ở chế độ 1 hoặc chế độ 2 rồi nhấn **Phê duyệt & Lưu**.")
+                st.info("Ngân hàng đề đang trống. Hãy sinh câu hỏi ở chế độ 1 hoặc chế độ 2 rồi nhấn **Phê duyệt Đề thi (Vault A)**.")
             else:
                 bf1, bf2, bf3, bf4 = st.columns([1.2, 1.1, 0.9, 1.8])
                 lesson_opts = ["Tất cả"] + [f"Bài {i}" for i in range(16, 33)]
@@ -1686,129 +1816,13 @@ with tab_teacher:
 
 
 # ==============================================================================
-# TAB 2: HỌC SINH (LUYỆN TẬP TỪ NGÂN HÀNG ĐỀ & CHẤM CODE SANDBOX)
+# TAB 2: HỌC SINH (CỔNG GIA SƯ SOCRATIC 3 TẦNG, SANDBOX 4 LỚP & DUAL-VAULT)
 # ==============================================================================
 with tab_student:
-    bank = load_question_bank()
-    with st.container(border=True):
-        st.subheader(f"Khu vực Học sinh luyện tập ({len(bank)} câu đã phê duyệt)")
+    from student_module.ui.streamlit_views import render_student_portal
 
-        if not bank:
-            st.info(
-                "Hiện chưa có câu hỏi nào trong ngân hàng đề. "
-                "Giáo viên vui lòng chuyển sang mục **Giáo viên**, sinh câu hỏi và nhấn **Phê duyệt & Lưu**."
-            )
-        else:
-            f1, f2, f3, f4 = st.columns([1.2, 1.1, 0.9, 1.8])
-            all_lessons = ["Tất cả"] + sorted({x.get("bai_hoc", "") for x in bank if x.get("bai_hoc")})
-            all_types = ["Tất cả"] + sorted({x.get("loai_cau_hoi", "") for x in bank if x.get("loai_cau_hoi")})
-            all_lvls = ["Tất cả", "NB", "TH", "VD"]
-            sel_l = f1.selectbox("Lọc theo Bài học", all_lessons, key="stu_flt_l")
-            sel_t = f2.selectbox("Lọc theo Dạng câu hỏi", all_types, key="stu_flt_t")
-            sel_m = f3.selectbox("Mức độ", all_lvls, key="stu_flt_m")
-            stu_kw = f4.text_input("Tìm kiếm", placeholder="Nhập từ khóa Python...", key="stu_flt_kw").strip().lower()
-
-            filtered = [
-                x for x in bank
-                if (sel_l == "Tất cả" or x.get("bai_hoc") == sel_l)
-                and (sel_t == "Tất cả" or x.get("loai_cau_hoi") == sel_t)
-                and (sel_m == "Tất cả" or x.get("muc_do") == sel_m)
-                and (not stu_kw or stu_kw in json.dumps(x.get("question_json", {}), ensure_ascii=False).lower())
-            ]
-
-            st.caption(f"Đang hiển thị **{len(filtered)}** câu hỏi luyện tập.")
-            for item in filtered:
-                qid = item.get("id", "Q")
-                loai = item.get("loai_cau_hoi", "MCQ")
-                bai = item.get("bai_hoc", "")
-                muc_do = item.get("muc_do", "")
-                q = item.get("question_json", {})
-
-                with st.container(border=True):
-                    st.markdown(f"#### [{qid}] {bai} — `{loai}` ({muc_do})")
-
-                    if loai == "MCQ":
-                        st.write(q.get("cau_hoi", ""))
-                        choices = [f"{k}. {q.get(k, '')}" for k in ("A", "B", "C", "D")]
-                        pick = st.radio("Chọn 1 phương án:", choices, key=f"stu_mcq_{qid}", index=None)
-                        if st.button("Chấm câu này", key=f"grade_mcq_{qid}"):
-                            if not pick:
-                                st.warning("Bạn chưa chọn phương án nào.")
-                            else:
-                                picked_letter = pick.split(".")[0].strip().upper()
-                                true_letter = str(q.get("dap_an", "A")).strip().upper()
-                                if picked_letter == true_letter:
-                                    st.success(f"Chính xác (+0.25 điểm) — Đáp án đúng: **{true_letter}**")
-                                else:
-                                    st.error(f"Chưa đúng (0.0 điểm). Đáp án đúng là: **{true_letter}**")
-                                st.info(f"**Giải thích:** {q.get('giai_thich', '')}\n\n**SGK:** {q.get('trich_dan_sgk', '')}")
-
-                    elif loai == "TRUE_FALSE":
-                        st.write(q.get("cau_hoi_chung", ""))
-                        stu_ans = {}
-                        for letter in ("a", "b", "c", "d"):
-                            obj = q.get(letter) or {}
-                            md = obj.get("menh_de", "") if isinstance(obj, dict) else ""
-                            stu_ans[letter] = st.radio(
-                                f"**{letter})** {md}",
-                                ["Đúng", "Sai"],
-                                horizontal=True,
-                                key=f"stu_tf_{qid}_{letter}",
-                                index=None,
-                            )
-                        if st.button("Chấm điểm bậc thang (0.1 - 0.25 - 0.5 - 1.0đ)", key=f"grade_tf_{qid}"):
-                            correct_cnt = 0
-                            details = []
-                            for letter in ("a", "b", "c", "d"):
-                                obj = q.get(letter) or {}
-                                true_v = _safe_tf_answer(obj.get("dap_an") if isinstance(obj, dict) else "")
-                                gt = obj.get("giai_thich", "") if isinstance(obj, dict) else ""
-                                is_ok = stu_ans[letter] == true_v
-                                if is_ok:
-                                    correct_cnt += 1
-                                status_txt = "[Đúng]" if is_ok else "[Sai]"
-                                details.append(f"- {status_txt} **{letter})** Đáp án chuẩn: **{true_v}** — {gt}")
-                            score = TF_STEP_SCORES.get(correct_cnt, 0.0)
-                            st.info(f"Đúng **{correct_cnt}/4 ý** — Điểm bậc thang 2025–2026: **{score} / 1.0 điểm**")
-                            st.markdown("\n".join(details))
-
-                    elif loai == "SHORT_ANSWER":
-                        st.write(q.get("cau_hoi", ""))
-                        user_ans = st.text_input("Nhập đáp án ngắn của bạn:", key=f"stu_sa_{qid}")
-                        if st.button("Kiểm tra đáp án", key=f"grade_sa_{qid}"):
-                            true_ans = str(q.get("dap_an_ngan", "")).strip()
-                            if user_ans.strip().lower() == true_ans.lower():
-                                st.success(f"Chính xác (+0.5 điểm) — Đáp án: `{true_ans}`")
-                            else:
-                                st.error(f"Chưa đúng (0.0 điểm). Đáp án đúng là: `{true_ans}`")
-                            st.info(f"**Giải thích:** {q.get('giai_thich', '')}\n\n**SGK:** {q.get('trich_dan_sgk', '')}")
-
-                    else:  # ESSAY_CODE + Sandbox trực tiếp
-                        st.write(f"**Tình huống:** {q.get('tinh_huong', '')}")
-                        st.markdown(f"**Yêu cầu:** {q.get('yeu_cau_hoc_sinh', '')}")
-                        student_code = st.text_area(
-                            "Viết mã nguồn Python của bạn tại đây:",
-                            value="# Viết chương trình Python lớp 10 của bạn...\n",
-                            height=180,
-                            key=f"stu_code_{qid}",
-                        )
-                        test_stdin = st.text_input(
-                            "Dữ liệu đầu vào bàn phím (nếu dùng input(), mỗi giá trị cách nhau bằng dấu xuống dòng):",
-                            value="",
-                            key=f"stu_in_{qid}",
-                        )
-                        if st.button("Chạy & Chấm Code trên Sandbox", type="primary", key=f"run_sb_{qid}"):
-                            with st.spinner("Đang thực thi trên Sandbox cô lập (timeout 2.0s)..."):
-                                sb_res = cham_code_python(student_code, test_input=test_stdin, timeout_sec=2.0)
-                            if sb_res["trang_thai"] == "THÀNH CÔNG":
-                                st.success(f"{sb_res['trang_thai']} ({sb_res['thoi_gian_chay']})")
-                                st.code(sb_res["ket_qua_in_ra"] or "(Chương trình không in ra gì)", language="plaintext")
-                            else:
-                                st.error(f"{sb_res['trang_thai']} ({sb_res['thoi_gian_chay']})")
-                                st.code(sb_res["loi_he_thong"], language="plaintext")
-
-                        with st.expander("Xem tiêu chí chấm điểm & Đáp án mẫu"):
-                            for tc in q.get("tieu_chi_cham_diem", []):
-                                st.write(f"- {tc}")
-                            code_mau = str(q.get("dap_an_mau", "")).replace("```python", "").replace("```", "").strip()
-                            st.code(code_mau, language="python")
+    render_student_portal(
+        vram_lock=_get_gpu_vram_lock(),
+        repo_root=BASE_DIR,
+        embedded=True,
+    )

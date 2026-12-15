@@ -1,7 +1,7 @@
 FROM llama3.2:latest
 
 # Tối ưu cấu hình ngữ cảnh, độ chính xác và tài nguyên cho GPU 4GB VRAM (RTX 3050)
-PARAMETER num_ctx 4096
+PARAMETER num_ctx 2048
 PARAMETER num_gpu 99
 PARAMETER temperature 0.15
 PARAMETER top_p 0.85

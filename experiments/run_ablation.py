@@ -22,14 +22,22 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from core.retriever import retrieve_evidence_package, _get_vector_db, estimate_tokens
+from core.retriever import (
+    retrieve_evidence_package,
+    _get_vector_db,
+    _query_chroma_sqlite_readonly,
+    reentrant_vram_guard,
+    estimate_tokens,
+)
 from core.validator import validate_question
 from core.generator import (
     call_ollama_json,
+    generate_question,
     _parse_llm_json,
     _build_json_schema_hint,
     _build_prompt,
     MAX_RETRIES,
+    OLLAMA_BASE_URL,
 )
 from experiments.logger import log_generation_event
 
@@ -63,6 +71,7 @@ CONFIG_NAMES = [
     "Config_2_Naive_RAG",
     "Config_3_RAG_Glossary",
     "Config_4_Full_Agentic_RAG",
+    "Config_5_NeuroSymbolic_v3",
 ]
 
 
@@ -212,6 +221,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
         retry_count=retries_used,
         latency_sec=latency,
         trang_thai_duyet="ABLATION_TEST",
+        inference_provider="local_ollama",
     )
 
     return {
@@ -220,6 +230,42 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
         "retry_count": retries_used,
         "latency_sec": latency,
         "prompt_tokens": last_tokens,
+        "inference_provider": "local_ollama",
+    }
+
+
+def _run_config_5_neuro_symbolic_v3(task: dict, eval_ev: dict) -> dict:
+    """Config 5 (v3.0.0+): Neuro-Symbolic Agentic RAG (157 Blueprints + Rubric 9 tiêu chí + NLc + VRAM FIFO)."""
+    res = generate_question(
+        bai_hoc=eval_ev["bai_hoc"],
+        loai_cau_hoi=task["loai_cau_hoi"],
+        chu_de_chi_tiet=task["chu_de_chi_tiet"],
+        muc_do=task["muc_do"],
+        enable_logging=False,
+        pre_retrieved_evidence=eval_ev,
+        use_neuro_symbolic=True,
+    )
+    final_val = res.get("validation_result") or validate_question({}, task["loai_cau_hoi"], eval_ev)
+    provider = str(res.get("inference_provider") or "local_ollama")
+    log_generation_event(
+        bai_hoc=res.get("bai_hoc", eval_ev["bai_hoc"]),
+        muc_do=res.get("muc_do", task["muc_do"]),
+        loai_cau_hoi=task["loai_cau_hoi"],
+        rule_pass=bool(final_val.get("tier1", {}).get("passed", False)),
+        sandbox_verified=bool(final_val.get("sandbox_verified", False)),
+        fuzzy_score=float(final_val.get("diem_chat_luong", 0.0)),
+        retry_count=int(res.get("retry_count", 0)),
+        latency_sec=float(res.get("latency_sec", 0.0)),
+        trang_thai_duyet="ABLATION_V3_NEURO_SYMBOLIC",
+        inference_provider=provider,
+    )
+    return {
+        "question_json": res.get("question_json", {}),
+        "validation": final_val,
+        "retry_count": int(res.get("retry_count", 0)),
+        "latency_sec": float(res.get("latency_sec", 0.0)),
+        "prompt_tokens": int(res.get("prompt_tokens", 0)),
+        "inference_provider": provider,
     }
 
 
@@ -323,7 +369,13 @@ def export_excel(rows: list[dict], summary: list[dict]) -> None:
 
 def export_charts(rows: list[dict], summary: list[dict]) -> None:
     os.makedirs(EXP_DIR, exist_ok=True)
-    short_labels = ["C1: LLM\nOnly", "C2: Naive\nRAG", "C3: RAG +\nGlossary", "C4: Full\nAgentic RAG"]
+    short_labels = [
+        "C1: LLM\nOnly",
+        "C2: Naive\nRAG",
+        "C3: RAG +\nGlossary",
+        "C4: Full\nAgentic RAG",
+        "C5: Neuro-Sym\nv3.0",
+    ]
     x = np.arange(len(CONFIG_NAMES))
 
     rule_rates = [s["Rule_Pass_Rate_%"] for s in summary]
@@ -334,7 +386,7 @@ def export_charts(rows: list[dict], summary: list[dict]) -> None:
 
     fig, axes = plt.subplots(1, 3, figsize=(16, 5.2), dpi=220)
     fig.suptitle(
-        "Thực Nghiệm Đối Sánh 4 Cấu Hình Sinh Đề Tin Học 10 (Chủ đề F – Llama 3.2 3B)",
+        "Thực Nghiệm Đối Sánh 5 Cấu Hình Sinh Đề Tin Học 10 (Chủ đề F – Llama 3.2 3B)",
         fontsize=13,
         fontweight="bold",
         y=0.98,
@@ -371,7 +423,7 @@ def export_charts(rows: list[dict], summary: list[dict]) -> None:
         axes[1].text(bar.get_x() + bar.get_width() / 2, h + 0.02, f"{h:.2f}", ha="center", va="bottom", fontsize=8)
 
     # Panel 3: Thời gian xử lý trung bình (Latency) theo cấu hình
-    colors_lat = ["#9D755D", "#BAB0AC", "#B279A2", "#E45756"]
+    colors_lat = ["#9D755D", "#BAB0AC", "#B279A2", "#E45756", "#2E7D32"][: len(CONFIG_NAMES)]
     b5 = axes[2].bar(x, avg_lat, width=0.5, color=colors_lat)
     axes[2].set_title("Độ Trễ Trung Bình / Câu (giây)")
     axes[2].set_xticks(x)
@@ -439,20 +491,29 @@ def run_ablation(quick: bool = False) -> None:
             max_context_tokens=950,
         )
         # Naive RAG: truy xuất top-3 toàn DB không khóa bài học
-        naive_docs = db.similarity_search(f"{task['bai_hoc']} {task['chu_de_chi_tiet']}", k=3)
-        cached_naive_ctx[tid] = "\n---\n".join(d.page_content[:420].strip() for d in naive_docs)
+        if db is not None:
+            try:
+                with reentrant_vram_guard():
+                    naive_docs = db.similarity_search(f"{task['bai_hoc']} {task['chu_de_chi_tiet']}", k=3)
+                cached_naive_ctx[tid] = "\n---\n".join(d.page_content[:420].strip() for d in naive_docs)
+            except Exception:
+                fb_chunks = _query_chroma_sqlite_readonly("SGK_Tin10_KNTT", task["bai_hoc"], task["chu_de_chi_tiet"], limit=3)
+                cached_naive_ctx[tid] = "\n---\n".join(c["content"][:420].strip() for c in fb_chunks)
+        else:
+            fb_chunks = _query_chroma_sqlite_readonly("SGK_Tin10_KNTT", task["bai_hoc"], task["chu_de_chi_tiet"], limit=3)
+            cached_naive_ctx[tid] = "\n---\n".join(c["content"][:420].strip() for c in fb_chunks)
     print(f"   ✅ Đã chuẩn bị xong ngữ cảnh cho {len(tasks)} tác vụ trong {time.time() - t_start:.1f}s.", flush=True)
 
     # Giải phóng hoàn toàn nomic-embed-text khỏi VRAM trước khi nạp llama3.2_tinhoc10 (tránh nghẽn 4GB VRAM)
     try:
-        requests.post("http://localhost:11434/api/embed", json={"model": "nomic-embed-text", "keep_alive": 0}, timeout=10)
-        time.sleep(1.5)
+        requests.post(f"{OLLAMA_BASE_URL}/api/embed", json={"model": "nomic-embed-text", "keep_alive": 0}, timeout=(1.5, 10.0))
+        time.sleep(1.0)
         print("   🧹 Đã giải phóng VRAM của nomic-embed-text (keep_alive=0) trước khi chạy LLM.\n", flush=True)
     except Exception:
         pass
 
-    # PHA 2: Chạy tuần tự 4 cấu hình trên từng tác vụ (chỉ giữ llama3.2_tinhoc10 trong VRAM)
-    print("[PHA 2] Chạy tuần tự 4 cấu hình trên llama3.2_tinhoc10 (an toàn 4GB VRAM)...", flush=True)
+    # PHA 2: Chạy tuần tự 5 cấu hình trên từng tác vụ (chỉ giữ llama3.2_tinhoc10 trong VRAM)
+    print(f"[PHA 2] Chạy tuần tự {len(CONFIG_NAMES)} cấu hình trên llama3.2_tinhoc10 (an toàn 4GB VRAM)...", flush=True)
     all_rows: list[dict] = []
     raw_dump: list[dict] = []
 
@@ -467,6 +528,7 @@ def run_ablation(quick: bool = False) -> None:
             ("Config_2_Naive_RAG", lambda: _run_config_2_naive_rag(task, naive_ctx, ev)),
             ("Config_3_RAG_Glossary", lambda: _run_config_3_rag_glossary(task, ev)),
             ("Config_4_Full_Agentic_RAG", lambda: _run_config_4_full_agentic(task, ev)),
+            ("Config_5_NeuroSymbolic_v3", lambda: _run_config_5_neuro_symbolic_v3(task, ev)),
         ]
 
         for cfg_name, fn in runners:

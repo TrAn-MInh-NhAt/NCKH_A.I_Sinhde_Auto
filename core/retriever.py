@@ -2,38 +2,176 @@ import os
 import re
 import json
 import random
+import sqlite3
+import threading
+import contextlib
+import urllib.request
 from typing import Any
 
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
-from langchain_community.embeddings import OllamaEmbeddings
-from langchain_community.vectorstores import Chroma
+try:
+    from langchain_community.embeddings import OllamaEmbeddings
+    from langchain_community.vectorstores import Chroma
+    _HAS_LANGCHAIN_CHROMA = True
+except ImportError:
+    OllamaEmbeddings = None  # type: ignore[assignment]
+    Chroma = Any  # type: ignore[assignment,misc]
+    _HAS_LANGCHAIN_CHROMA = False
 
-# Định vị thư mục chuẩn của dự án (D:\AI_Agent_NCKH)
+# Định vị thư mục chuẩn của dự án (tương đối theo vị trí repo)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, "data")
 DB_DIR = os.path.join(DATA_DIR, "chroma_db_v2")
+CHROMA_SQLITE_PATH = os.path.join(DB_DIR, "chroma.sqlite3")
 GLOSSARY_PATH = os.path.join(DATA_DIR, "grounded_glossary.json")
 TEMPLATES_PATH = os.path.join(DATA_DIR, "exam_templates.json")
 MATRIX_PATH = os.path.join(DATA_DIR, "ma_tran_de.json")
+
+try:
+    from student_module.inference.vram_lock import VRAMCoordinator as _VRAMCoordinator
+
+    _SHARED_VRAM_COORDINATOR: Any = _VRAMCoordinator(
+        lock_file_path=os.path.join(DATA_DIR, ".gpu_vram.lock"),
+        acquire_timeout_sec=120.0,
+    )
+except ImportError:
+    _SHARED_VRAM_COORDINATOR = None
+
+_VRAM_TLS = threading.local()
+_SQLITE_LOCK = threading.RLock()
+
+
+def get_shared_vram_coordinator() -> Any:
+    """Trả về instance VRAMCoordinator FIFO duy nhất của tiến trình để chia sẻ giữa app_ui, generator và retriever."""
+    return _SHARED_VRAM_COORDINATOR
+
+
+@contextlib.contextmanager
+def reentrant_vram_guard(timeout_sec: float | None = None):
+    """
+    Khóa VRAM FIFO liên tiến trình có đếm độ sâu re-entrant theo luồng (thread-local).
+    Ngăn chặn triệt để deadlock trên Windows msvcrt.locking khi app_ui._acquire_vram_slot()
+    gọi lồng vào core.retriever và core.generator trên cùng một luồng.
+    """
+    depth = getattr(_VRAM_TLS, "depth", 0)
+    if depth > 0 or _SHARED_VRAM_COORDINATOR is None:
+        _VRAM_TLS.depth = depth + 1
+        try:
+            yield 0.0
+        finally:
+            _VRAM_TLS.depth = depth
+        return
+    _VRAM_TLS.depth = 1
+    try:
+        with _SHARED_VRAM_COORDINATOR.acquire(timeout_sec=timeout_sec) as wait_ms:
+            yield wait_ms
+    finally:
+        _VRAM_TLS.depth = 0
+
 
 VALID_LESSONS = {f"Bài {i}" for i in range(16, 33)}
 VALID_TYPES = {"MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE"}
 
 # Singleton cache (chạy tuần tự, tránh khởi tạo lại kết nối embedding/DB)
-_VECTOR_DB: Chroma | None = None
+_VECTOR_DB: Any = None
 _GLOSSARY_CACHE: list[dict] | None = None
 _TEMPLATES_CACHE: dict | None = None
 _MATRIX_CACHE: dict | None = None
 _SGK_CHUNK_CACHE: dict[tuple[str, str, int], list[dict]] = {}
 
 
-def _get_vector_db() -> Chroma:
+def _get_vector_db() -> Any:
     global _VECTOR_DB
+    if not _HAS_LANGCHAIN_CHROMA:
+        return None
     if _VECTOR_DB is None:
-        embeddings = OllamaEmbeddings(model="nomic-embed-text")
-        _VECTOR_DB = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
+        ollama_host = os.environ.get("OLLAMA_HOST", "http://localhost:11434").strip() or "http://localhost:11434"
+        with reentrant_vram_guard():
+            embeddings = OllamaEmbeddings(model="nomic-embed-text", base_url=ollama_host)
+            _VECTOR_DB = Chroma(persist_directory=DB_DIR, embedding_function=embeddings)
     return _VECTOR_DB
+
+
+def _query_chroma_sqlite_readonly(
+    nguon: str,
+    bai_hoc: str,
+    query_text: str = "",
+    dang_cau_hoi: str = "",
+    limit: int = 3,
+) -> list[dict]:
+    """
+    Truy vấn trực tiếp chỉ-đọc (?mode=ro) trên data/chroma_db_v2/chroma.sqlite3 (0-VRAM).
+    Đảm bảo hệ thống hoạt động ổn định 100% kể cả khi chưa bật Ollama embedding hoặc trên môi trường Python gọn nhẹ.
+    """
+    if not os.path.isfile(CHROMA_SQLITE_PATH):
+        return []
+    url_path = urllib.request.pathname2url(os.path.abspath(CHROMA_SQLITE_PATH))
+    uri = f"file:{url_path}?mode=ro"
+    sql = """
+        SELECT
+            e.id AS internal_id,
+            MAX(CASE WHEN m.key = 'bai_hoc' THEN m.string_value END) AS bai_hoc,
+            MAX(
+                CASE
+                    WHEN m.key = 'trang' THEN
+                        CASE
+                            WHEN m.int_value IS NOT NULL AND m.int_value > 0 THEN m.int_value
+                            WHEN m.string_value GLOB '[1-9][0-9]*' AND length(m.string_value) > 0
+                                THEN CAST(m.string_value AS INTEGER)
+                            ELSE ''
+                        END
+                END
+            ) AS trang,
+            MAX(CASE WHEN m.key = 'dang_cau_hoi' THEN m.string_value END) AS dang_cau_hoi,
+            MAX(CASE WHEN m.key = 'chroma:document' THEN m.string_value END) AS content
+        FROM embeddings e
+        JOIN segments seg ON e.segment_id = seg.id
+        JOIN collections col ON seg.collection = col.id
+        JOIN embedding_metadata m ON e.id = m.id
+        WHERE col.name = 'langchain'
+          AND e.id IN (
+              SELECT m1.id
+              FROM embedding_metadata m1
+              JOIN embedding_metadata m2 ON m1.id = m2.id
+              WHERE m1.key = 'nguon' AND m1.string_value = ?
+                AND m2.key = 'bai_hoc' AND m2.string_value = ?
+          )
+        GROUP BY e.id
+        ORDER BY COALESCE(NULLIF(trang, ''), 9999) ASC, e.id ASC
+    """
+    rows_out: list[dict] = []
+    with _SQLITE_LOCK:
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+            try:
+                cur = conn.execute(sql, (nguon, bai_hoc))
+                for _eid, bh, trang, d_loai, doc_txt in cur.fetchall():
+                    txt = str(doc_txt or "").strip()
+                    if not txt:
+                        continue
+                    if dang_cau_hoi and str(d_loai or "").strip().upper() != dang_cau_hoi.upper():
+                        continue
+                    rows_out.append(
+                        {
+                            "bai_hoc": bh or bai_hoc,
+                            "trang": trang if trang is not None else "",
+                            "content": txt,
+                        }
+                    )
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return []
+
+    if query_text.strip() and len(rows_out) > limit:
+        q_toks = {t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", query_text)}
+        if q_toks:
+            rows_out.sort(
+                key=lambda item: sum(1 for tok in q_toks if tok in item["content"].lower()),
+                reverse=True,
+            )
+    return rows_out[: max(1, limit)]
 
 
 def _load_json_cached(path: str) -> Any:
@@ -150,18 +288,26 @@ def _select_single_template(loai_cau_hoi: str) -> dict:
 
 
 def _get_nlc_and_scoring(lesson: str, loai_cau_hoi: str) -> tuple[list[dict], dict]:
-    """Tra bảng ánh xạ chỉ báo năng lực NLc và thang điểm từ data/ma_tran_de.json."""
+    """Tra bảng ánh xạ chỉ báo năng lực NLc (đủ 4–5 chỉ báo, không cắt [:3]) và thang điểm từ data/ma_tran_de.json."""
     matrix = get_exam_matrix()
     chi_bao_map = matrix.get("chi_bao_nang_luc_NLc", {}).get("chi_bao", {})
+    norm_loai = str(loai_cau_hoi or "").strip().upper()
     nlc_list = []
+    lesson_only_fallback = []
     for code, info in chi_bao_map.items():
         if lesson in info.get("bai_hoc_anh_xa", []):
-            nlc_list.append({
+            entry = {
                 "ma": code,
                 "bieu_hien": info.get("bieu_hien_chuan", ""),
-            })
-    thang_diem = matrix.get("cau_truc_va_thang_diem_2025_2026", {}).get(loai_cau_hoi, {})
-    return nlc_list[:3], thang_diem
+            }
+            lesson_only_fallback.append(entry)
+            allowed_types = info.get("dang_cau_hoi_phu_hop") or []
+            if not allowed_types or not norm_loai or norm_loai in allowed_types:
+                nlc_list.append(entry)
+    if not nlc_list:
+        nlc_list = lesson_only_fallback
+    thang_diem = matrix.get("cau_truc_va_thang_diem_2025_2026", {}).get(norm_loai, {})
+    return nlc_list, thang_diem
 
 
 def generate_problem_seed(lesson: str, loai: str) -> dict:
@@ -300,7 +446,7 @@ def retrieve_evidence_package(
         sgk_filter = {"$and": [{"nguon": "SGK_Tin10_KNTT"}, {"bai_hoc": lesson}]}
         sgk_chunks = []
         # Khi không có từ khóa phụ (preset ma trận), lấy trực tiếp chunk khóa bài từ ChromaDB (0ms embedding, tránh đổi VRAM)
-        if not chu_de_chi_tiet.strip():
+        if db is not None and not chu_de_chi_tiet.strip():
             try:
                 raw_got = db._collection.get(where=sgk_filter, limit=k_sgk, include=["documents", "metadatas"])
                 docs_list = raw_got.get("documents") or []
@@ -316,17 +462,30 @@ def retrieve_evidence_package(
             except Exception:
                 sgk_chunks = []
 
+        if not sgk_chunks and db is not None:
+            try:
+                with reentrant_vram_guard():
+                    sgk_raw_docs = db.similarity_search(query_text, k=k_sgk, filter=sgk_filter)
+                sgk_chunks = [
+                    {
+                        "bai_hoc": d.metadata.get("bai_hoc", lesson),
+                        "trang": d.metadata.get("trang", ""),
+                        "content": d.page_content.strip(),
+                    }
+                    for d in sgk_raw_docs
+                ]
+            except Exception:
+                sgk_chunks = []
+
         if not sgk_chunks:
-            sgk_raw_docs = db.similarity_search(query_text, k=k_sgk, filter=sgk_filter)
-            sgk_chunks = [
-                {
-                    "bai_hoc": d.metadata.get("bai_hoc", lesson),
-                    "trang": d.metadata.get("trang", ""),
-                    "content": d.page_content.strip(),
-                }
-                for d in sgk_raw_docs
-            ]
-        _SGK_CHUNK_CACHE[sgk_cache_key] = [dict(c) for c in sgk_chunks]
+            sgk_chunks = _query_chroma_sqlite_readonly(
+                nguon="SGK_Tin10_KNTT",
+                bai_hoc=lesson,
+                query_text=chu_de_chi_tiet,
+                limit=k_sgk,
+            )
+        if sgk_chunks:
+            _SGK_CHUNK_CACHE[sgk_cache_key] = [dict(c) for c in sgk_chunks]
 
     # 2. Tra thuật ngữ chuẩn SGK + 1 khuôn mẫu đề + năng lực NLc + Hạt giống dữ liệu (Problem Seed)
     glossary_terms = _select_glossary_terms(lesson, query_text, max_terms=3)
@@ -339,18 +498,30 @@ def retrieve_evidence_package(
     if not exam_template.get("vi_du_1shot"):
         try:
             db = _get_vector_db()
-            ref_filter_exact = {
-                "$and": [
-                    {"nguon": "De_Tham_Khao_2026"},
-                    {"bai_hoc": lesson},
-                    {"dang_cau_hoi": loai},
-                ]
-            }
-            ref_docs = db.similarity_search(query_text, k=1, filter=ref_filter_exact)
-            if ref_docs:
-                ref_sample = _truncate_text(ref_docs[0].page_content, 280)
+            if db is not None:
+                ref_filter_exact = {
+                    "$and": [
+                        {"nguon": "De_Tham_Khao_2026"},
+                        {"bai_hoc": lesson},
+                        {"dang_cau_hoi": loai},
+                    ]
+                }
+                with reentrant_vram_guard():
+                    ref_docs = db.similarity_search(query_text, k=1, filter=ref_filter_exact)
+                if ref_docs:
+                    ref_sample = _truncate_text(ref_docs[0].page_content, 280)
         except Exception:
             ref_sample = ""
+        if not ref_sample:
+            ref_sqlite = _query_chroma_sqlite_readonly(
+                nguon="De_Tham_Khao_2026",
+                bai_hoc=lesson,
+                query_text=query_text,
+                dang_cau_hoi=loai,
+                limit=1,
+            )
+            if ref_sqlite:
+                ref_sample = _truncate_text(ref_sqlite[0]["content"], 280)
 
     # 4. Đóng gói ngữ cảnh gọn dạng văn bản thuần (KHÔNG chèn JSON phụ gây nhiễu LLM 3B)
     sections: list[str] = []

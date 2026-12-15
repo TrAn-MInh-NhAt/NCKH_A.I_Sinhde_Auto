@@ -12,6 +12,8 @@ QUY TẮC BẢO TOÀN DỮ LIỆU:
 import os
 import re
 import json
+import uuid
+import tempfile
 from datetime import datetime
 from typing import Dict, List, Any, Tuple
 
@@ -20,9 +22,25 @@ try:
 except ImportError:
     docx = None
 
+try:
+    from student_module.data_access.question_vault import atomic_write_json as _sm_atomic_write_json
+except ImportError:
+    _sm_atomic_write_json = None
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_DIR = os.path.join(BASE_DIR, "data", "sample_exams")
 BANK_PATH = os.path.join(BASE_DIR, "data", "question_bank.json")
+
+
+def _next_bank_seq_id(existing: List[Dict[str, Any]]) -> int:
+    """Tìm chỉ số lớn nhất Qxxxx trong ngân hàng để chống trùng ID sau khi xóa câu hỏi."""
+    max_id = 0
+    for item in existing:
+        raw_id = str(item.get("id", ""))
+        m = re.match(r"^Q(\d+)", raw_id)
+        if m:
+            max_id = max(max_id, int(m.group(1)))
+    return max_id + 1
 
 
 def _normalize_text(s: str) -> str:
@@ -44,9 +62,25 @@ def _load_bank() -> List[Dict[str, Any]]:
 
 
 def _save_bank(bank: List[Dict[str, Any]]) -> None:
-    os.makedirs(os.path.dirname(BANK_PATH), exist_ok=True)
-    with open(BANK_PATH, "w", encoding="utf-8") as f:
-        json.dump(bank, f, ensure_ascii=False, indent=2)
+    parent = os.path.dirname(os.path.abspath(BANK_PATH))
+    os.makedirs(parent, exist_ok=True)
+    if _sm_atomic_write_json is not None:
+        _sm_atomic_write_json(BANK_PATH, bank)
+        return
+    fd, tmp_path = tempfile.mkstemp(prefix=".qbank_", suffix=".json.tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(bank, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, BANK_PATH)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 def _detect_lesson(text: str) -> str:
@@ -295,8 +329,8 @@ def import_sample_exams() -> Dict[str, Any]:
     questions_added = 0
     duplicates_skipped = 0
     errors = []
-    
-    next_id = len(bank) + 1
+
+    next_id = _next_bank_seq_id(bank)
 
     for fname in sorted(files):
         fpath = os.path.join(SAMPLE_DIR, fname)
@@ -320,7 +354,7 @@ def import_sample_exams() -> Dict[str, Any]:
 
         for q in extracted:
             q_json = q.get("question_json", {})
-            stem = q_json.get("cau_hoi") or q_json.get("tinh_huong") or ""
+            stem = q_json.get("cau_hoi") or q_json.get("cau_hoi_chung") or q_json.get("tinh_huong") or ""
             norm_stem = _normalize_text(stem)
 
             # Bỏ qua nếu quá ngắn hoặc đã tồn tại
@@ -329,18 +363,22 @@ def import_sample_exams() -> Dict[str, Any]:
                 continue
 
             existing_stems.add(norm_stem)
-            
+
             record = {
-                "id": f"Q{next_id:04d}",
+                "id": f"Q{next_id:04d}_{uuid.uuid4().hex[:4]}",
                 "approved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "bai_hoc": q.get("bai_hoc", "Bài 20"),
                 "muc_do": q.get("muc_do", "TH"),
                 "loai_cau_hoi": q.get("loai_cau_hoi", "MCQ"),
+                "chi_bao_NLc": q.get("chi_bao_NLc", []),
+                "blueprint_id": q.get("blueprint_id", ""),
+                "visible_tests": q.get("visible_tests", []),
+                "hidden_tests": q.get("hidden_tests", []),
                 "question_json": q_json,
                 "fuzzy_score": q.get("fuzzy_score", 0.95),
                 "xep_loai": "ĐẠT",
                 "sandbox_verified": q.get("sandbox_verified", True),
-                "source_file": fname
+                "source_file": fname,
             }
             bank.append(record)
             next_id += 1

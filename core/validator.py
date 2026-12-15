@@ -5,6 +5,12 @@ from typing import Any
 
 from core.sandbox import cham_code_python
 
+try:
+    from student_module.sandbox.ast_gate import SecurityASTGate as _SecurityASTGate
+    _VALIDATOR_AST_GATE = _SecurityASTGate()
+except ImportError:
+    _VALIDATOR_AST_GATE = None
+
 # Từ khóa ngoài phạm vi Chủ đề F lớp 10 (cấm tuyệt đối)
 OUT_OF_SCOPE_TOPICS = [
     "html", "css", "<style>", "<form", "<textarea", "sql", "cơ sở dữ liệu",
@@ -249,6 +255,20 @@ def _run_sandbox_verification(snippets: list[str]) -> tuple[bool, bool, list[str
                 f"Lỗi cú pháp Python (Sandbox/AST) ở đoạn mã #{idx} dòng {e.lineno}: {e.msg}. Hãy sửa đúng thụt lề và dấu hai chấm (:)."
             )
             continue
+
+        # Cổng an ninh AST trước khi thực thi mã do LLM sinh
+        if _VALIDATOR_AST_GATE is not None:
+            ast_insp = _VALIDATOR_AST_GATE.inspect(
+                code,
+                allowed_imports=("math", "random"),
+                allow_global=True,
+                allow_try_except=True,
+            )
+            if not ast_insp.ok:
+                errors.append(
+                    f"Mã Python bị chặn bởi Cổng an ninh AST ở đoạn mã #{idx}: {ast_insp.error_msg}"
+                )
+                continue
 
         # Chạy thực tế trên Sandbox cô lập với timeout 2.0s
         dummy_stdin = "5\n10\n2\n3\n4\n" if "input(" in code else ""

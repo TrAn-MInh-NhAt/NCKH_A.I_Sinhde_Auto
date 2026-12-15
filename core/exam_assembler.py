@@ -4,8 +4,10 @@ import io
 import json
 import time
 import random
-import requests
 import hashlib
+import tempfile
+import itertools
+import requests
 from typing import Any
 
 from docx import Document as DocxDocument
@@ -13,7 +15,13 @@ from docx.shared import Pt, Inches, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 
-from core.generator import generate_question, OLLAMA_BASE_URL, MODEL_NAME
+from core.generator import (
+    generate_question,
+    OLLAMA_BASE_URL,
+    MODEL_NAME,
+    is_ollama_temporarily_down,
+    mark_ollama_temporarily_down,
+)
 from core.retriever import (
     get_exam_matrix,
     retrieve_evidence_package,
@@ -21,6 +29,12 @@ from core.retriever import (
     normalize_lesson_name,
     estimate_tokens,
 )
+from core.symbolic_engine import _build_registry
+
+try:
+    from student_module.data_access.question_vault import atomic_write_json as _sm_atomic_write_json
+except ImportError:
+    _sm_atomic_write_json = None
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATRIX_PATH = os.path.join(BASE_DIR, "data", "ma_tran_de.json")
@@ -53,138 +67,288 @@ def _load_recent_blueprints() -> list[str]:
 
 
 def _save_recent_blueprints(new_blueprint_ids: list[str]) -> None:
-    """Lưu danh sách blueprint_id vào data/recent_blueprints.json, giữ tối đa 90 ID của 5 đề gần nhất."""
+    """Lưu nguyên tử danh sách blueprint_id vào data/recent_blueprints.json, giữ tối đa 90 ID của 5 đề gần nhất."""
     try:
         existing = _load_recent_blueprints()
         clean_new = [str(x).strip() for x in new_blueprint_ids if str(x).strip()]
         combined = [x for x in existing if x not in set(clean_new)] + clean_new
         trimmed = combined[-90:]
-        os.makedirs(os.path.dirname(RECENT_BLUEPRINTS_PATH), exist_ok=True)
-        with open(RECENT_BLUEPRINTS_PATH, "w", encoding="utf-8") as f:
-            json.dump({"recent_blueprints": trimmed}, f, ensure_ascii=False, indent=2)
+        payload = {"recent_blueprints": trimmed}
+        parent = os.path.dirname(os.path.abspath(RECENT_BLUEPRINTS_PATH))
+        os.makedirs(parent, exist_ok=True)
+        if _sm_atomic_write_json is not None:
+            _sm_atomic_write_json(RECENT_BLUEPRINTS_PATH, payload)
+            return
+        fd, tmp_path = tempfile.mkstemp(prefix=".recent_bp_", suffix=".json.tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, RECENT_BLUEPRINTS_PATH)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
     except Exception as e:
         print(f"   ⚠️ Không ghi được recent_blueprints.json ({e})", flush=True)
 
 
-def _rotate_topic_f_specs(specs: list[dict]) -> list[dict]:
+_EC_BLUEPRINT_DESCRIPTIONS: dict[str, str] = {
+    "EC_BMI_CALC": "Tính chỉ số thể trạng BMI và phân loại (Bài 18 - Vào/Ra)",
+    "EC_ELECTRICITY_BILL": "Tính tiền điện sinh hoạt theo bậc thang",
+    "EC_WATER_BILL": "Tính tiền nước sinh hoạt gia đình",
+    "EC_GRADE_CLASS": "Xếp loại học lực học sinh theo điểm trung bình",
+    "EC_TRIANGLE_CHECK": "Kiểm tra 3 cạnh của một tam giác và phân loại",
+    "EC_LEAP_YEAR": "Kiểm tra năm nhuận theo lịch Dương",
+    "EC_TAXI_FARE": "Tính cước taxi theo quãng đường bậc thang",
+    "EC_PERFECT_SQUARES": "Đếm số lượng số chính phương trong đoạn",
+    "EC_WHILE_LIMIT": "Vòng lặp while cộng dồn đến khi vượt ngưỡng",
+    "EC_BANK_INTEREST": "Tính số tháng gửi tiết kiệm lãi kép đạt mục tiêu",
+    "EC_AVG_SCORE": "Tính điểm trung bình học tập từ danh sách điểm",
+    "EC_TEMP_FILTER": "Lọc các ngày có nhiệt độ vượt ngưỡng trong danh sách",
+    "EC_MAX_VALUE": "Tìm giá trị lớn nhất trong danh sách số nguyên",
+    "EC_SECOND_LARGEST": "Tìm phần tử lớn thứ nhì trong danh sách",
+    "EC_FILTER_REVENUE": "Lọc các khoản doanh thu đạt chỉ tiêu",
+    "EC_EVEN_IDX_SUM": "Tính tổng các phần tử ở vị trí chỉ số chẵn trong danh sách",
+    "EC_FIRST_NEG_IDX": "Tìm vị trí xuất hiện đầu tiên của số âm trong danh sách",
+    "EC_IS_SORTED_ASC": "Kiểm tra danh sách có được sắp xếp không giảm hay không",
+    "EC_EVEN_ODD_SPLIT": "Duyệt và lọc danh sách các số chẵn/lẻ",
+    "EC_EVEN_ODD_LIST_SPLIT": "Tách danh sách thành hai danh sách chẵn và lẻ",
+    "EC_COUNT_MAX_FREQ": "Tìm giá trị lớn nhất và đếm số lần xuất hiện trong danh sách",
+    "EC_COUNT_CHAR": "Đếm số lần xuất hiện của kí tự trong xâu",
+    "EC_COUNT_VOWELS": "Đếm số lượng nguyên âm trong xâu kí tự",
+    "EC_REV_STRING": "Đảo ngược xâu kí tự bằng vòng lặp",
+    "EC_NORM_FULLNAME": "Chuẩn hóa xâu kí tự loại bỏ khoảng trắng thừa",
+    "EC_FUNC_RECT": "Hàm tính chu vi và diện tích hình chữ nhật",
+    "EC_FUNC_PASSWORD": "Hàm kiểm tra tính hợp lệ của mật khẩu",
+    "EC_FUNC_PRIME": "Hàm kiểm tra và đếm số lượng số nguyên tố",
+    "EC_CIRCLE_AREA": "Hàm tính diện tích hình tròn",
+    "EC_IS_PERFECT_NUM": "Hàm kiểm tra số hoàn hảo",
+    "EC_PASSWORD_STRENGTH": "Hàm có tham số đánh giá độ mạnh mật khẩu (Bài 27)",
+    "EC_SAFE_DIV_DEBUG": "Phát hiện và phòng ngừa lỗi chia cho 0 (ZeroDivisionError)",
+    "EC_MIN_DIV5": "Đếm số chia hết cho 5 và tìm giá trị nhỏ nhất",
+    "EC_STR_DIGITS": "Đếm số lượng chữ số trong xâu mã định danh",
+    "EC_WORDS_LONGER": "Lọc các từ có độ dài lớn hơn ngưỡng trong xâu văn bản",
+    "EC_KEYWORD_FREQ": "Tổng hợp hàm và danh sách/xâu đếm tần suất từ khóa (Bài 32)",
+}
+
+_LESSON_YCCD_MAP: dict[str, str] = {
+    "Bài 16": "Nhận biết môi trường lập trình Python, chế độ gõ lệnh trực tiếp/soạn thảo và lệnh print().",
+    "Bài 17": "Sử dụng đúng biến, phép gán, biểu thức số học và từ khóa trong Python.",
+    "Bài 18": "Thực hiện nhập/xuất dữ liệu với input(), print() và chuyển đổi kiểu int(), float(), str().",
+    "Bài 19": "Viết và đọc hiểu biểu thức lôgic, cấu trúc rẽ nhánh if và if-else giải bài toán thực tế.",
+    "Bài 20": "Vận dụng câu lệnh lặp với số lần biết trước for kết hợp vùng giá trị range().",
+    "Bài 21": "Vận dụng câu lệnh lặp với số lần chưa biết trước while và kiểm soát điều kiện dừng.",
+    "Bài 22": "Khởi tạo, truy cập phần tử qua chỉ số và duyệt kiểu dữ liệu danh sách (list).",
+    "Bài 23": "Sử dụng toán tử in và các thao tác/phương thức xử lý danh sách (append, insert, remove, clear).",
+    "Bài 24": "Xử lý kiểu dữ liệu xâu kí tự (str), hàm len(), truy cập chỉ số và duyệt kí tự.",
+    "Bài 25": "Vận dụng các phương thức xử lý xâu kí tự chuẩn SGK (find, split, join).",
+    "Bài 26": "Thiết kế chương trình con bằng từ khóa def và trả về giá trị qua lệnh return.",
+    "Bài 27": "Phân biệt và sử dụng đúng tham số hình thức và đối số khi gọi hàm.",
+    "Bài 28": "Xác định đúng phạm vi biến cục bộ trong hàm và biến toàn cục bên ngoài hàm.",
+    "Bài 29": "Nhận biết và phân loại lỗi cú pháp (SyntaxError), lỗi ngoại lệ (Runtime) và lỗi lôgic.",
+    "Bài 30": "Thực hiện kiểm thử chương trình theo bộ dữ liệu biên và truy vết gỡ lỗi.",
+    "Bài 31": "Phân rã bài toán và viết chương trình thực hành kết hợp hàm, danh sách và xâu kí tự.",
+    "Bài 32": "Tổng hợp cấu trúc điều khiển, danh sách, xâu kí tự và hàm giải quyết vấn đề.",
+}
+
+_CACHED_DYNAMIC_POOLS: dict[str, Any] | None = None
+
+
+_BP_ID_CONST_RE = re.compile(
+    r"^(?:B\d{2}_(?:MCQ|TF|SA)_[A-Z0-9_]+|(?:MCQ|TF|SA)_B\d{2}_[A-Z0-9_]+|EC_[A-Z0-9_]+)$"
+)
+
+
+def _extract_fn_blueprint_id(fn: Any, _qtype_prefix: str = "") -> str:
+    code_obj = getattr(fn, "__code__", None)
+    if code_obj is not None:
+        for const_val in code_obj.co_consts:
+            if isinstance(const_val, str) and _BP_ID_CONST_RE.match(const_val):
+                return const_val
+    return getattr(fn, "__name__", "UNKNOWN_BP")
+
+
+def _get_dynamic_topic_f_pools() -> dict[str, Any]:
     """
-    Khi sinh đề toàn Chủ đề F (số câu >= 10 và bao quát >= 5 bài học),
-    tự động xoay vòng ngẫu nhiên danh sách bài học cho từng phần để phủ đều Bài 16 đến Bài 32,
-    bao gồm Bài 23 (thao tác danh sách), Bài 27 (tham số/đối số), Bài 30 (gỡ lỗi), Bài 32 (tổng hợp),
-    và xoay vòng đa dạng giữa các bài toán phần tự luận ESSAY_CODE (lọc nhiệt độ, đếm số nguyên tố,
-    tìm min/max, tính tiền điện/hóa đơn, kiểm tra mật khẩu, xử lý xâu mã học sinh, tính trung bình danh sách).
-    Chỉ gán bài học L cho dạng T nếu cặp (L, T) thực sự có blueprint khả dụng trong kho.
+    Đọc động 100% phạm vi bài học và danh sách 157 blueprints từ core.symbolic_engine._build_registry()
+    (Vá #5 / NCKH-01: loại bỏ hoàn toàn gán sai Bài 31/32 vào MCQ/TF, Bài 29 vào SA, hoặc bỏ sót Bài 18/27/32 ở EC).
     """
-    if not specs or len(specs) < 10:
+    global _CACHED_DYNAMIC_POOLS
+    if _CACHED_DYNAMIC_POOLS is not None:
+        return _CACHED_DYNAMIC_POOLS
+
+    reg = _build_registry()
+    mcq_slots: list[tuple[str, str]] = []
+    tf_slots: list[tuple[str, str]] = []
+    sa_slots: list[tuple[str, str]] = []
+    ec_pool: list[tuple[str, str, str, str]] = []
+
+    for (lesson_num, qtype), fns in sorted(reg.items()):
+        if not fns:
+            continue
+        lesson_label = f"Bài {lesson_num}"
+        if qtype == "MCQ":
+            for fn in fns:
+                mcq_slots.append((lesson_label, _extract_fn_blueprint_id(fn, "B")))
+        elif qtype == "TRUE_FALSE":
+            for fn in fns:
+                tf_slots.append((lesson_label, _extract_fn_blueprint_id(fn, "B")))
+        elif qtype == "SHORT_ANSWER":
+            for fn in fns:
+                sa_slots.append((lesson_label, _extract_fn_blueprint_id(fn, "B")))
+        elif qtype == "ESSAY_CODE":
+            for fn in fns:
+                bp_id = _extract_fn_blueprint_id(fn, "EC_")
+                desc = _EC_BLUEPRINT_DESCRIPTIONS.get(bp_id, f"Bài toán lập trình {bp_id} ({lesson_label})")
+                ec_pool.append((lesson_label, desc, bp_id, getattr(fn, "__name__", bp_id)))
+
+    _CACHED_DYNAMIC_POOLS = {
+        "mcq_lessons": sorted({bh for bh, _ in mcq_slots}, key=lambda s: int(s.split()[1])),
+        "tf_lessons": sorted({bh for bh, _ in tf_slots}, key=lambda s: int(s.split()[1])),
+        "sa_lessons": sorted({bh for bh, _ in sa_slots}, key=lambda s: int(s.split()[1])),
+        "mcq_slots": mcq_slots,
+        "tf_slots": tf_slots,
+        "sa_slots": sa_slots,
+        "ec_pool": ec_pool,
+    }
+    return _CACHED_DYNAMIC_POOLS
+
+
+def _allocate_balanced_lessons_from_slots(
+    slots: list[tuple[str, str]],
+    count: int,
+    recent_set: set[str],
+) -> list[str]:
+    """
+    Phân bổ `count` bài học từ danh sách slot blueprint thật:
+    1. Ưu tiên tuyệt đối các slot có `blueprint_id` chưa xuất hiện trong `recent_set` (chống trùng xuyên đề).
+    2. Trải đều qua các bài học khác nhau trước (mỗi bài 1 câu), sau đó mới lấy tiếp slot tươi thứ 2, 3... của bài có nhiều blueprint.
+    3. Nếu `count > len(slots)`, xoay vòng an toàn qua `itertools.cycle` không bao giờ cắt cụt.
+    """
+    if count <= 0 or not slots:
+        return []
+
+    fresh_by_lesson: dict[str, list[str]] = {}
+    used_by_lesson: dict[str, list[str]] = {}
+    for bh, bp_id in slots:
+        if bp_id not in recent_set:
+            fresh_by_lesson.setdefault(bh, []).append(bp_id)
+        else:
+            used_by_lesson.setdefault(bh, []).append(bp_id)
+
+    for mp in (fresh_by_lesson, used_by_lesson):
+        for lst in mp.values():
+            random.shuffle(lst)
+
+    ordered_slots: list[str] = []
+    # Lượt 1+: lấy theo tầng (round-robin qua các bài học còn slot tươi)
+    while any(fresh_by_lesson.values()):
+        avail_lessons = [bh for bh, lst in fresh_by_lesson.items() if lst]
+        random.shuffle(avail_lessons)
+        for bh in avail_lessons:
+            fresh_by_lesson[bh].pop()
+            ordered_slots.append(bh)
+
+    # Tiếp theo mới xét các slot từng dùng ở các đề trước (cũng round-robin qua các bài)
+    while any(used_by_lesson.values()):
+        avail_lessons = [bh for bh, lst in used_by_lesson.items() if lst]
+        random.shuffle(avail_lessons)
+        for bh in avail_lessons:
+            used_by_lesson[bh].pop()
+            ordered_slots.append(bh)
+
+    if count <= len(ordered_slots):
+        chosen = ordered_slots[:count]
+    else:
+        cyc = itertools.cycle(ordered_slots)
+        chosen = [next(cyc) for _ in range(count)]
+    random.shuffle(chosen)
+    return chosen
+
+
+def _rotate_topic_f_specs(
+    specs: list[dict],
+    recent_blueprint_ids: set[str] | list[str] | None = None,
+) -> list[dict]:
+    """
+    Khi sinh đề toàn Chủ đề F (số câu >= 8 và bao quát >= 4 bài học):
+    đọc động từ `core.symbolic_engine._build_registry()` để chỉ gán bài học L cho dạng T
+    khi cặp (L, T) thực sự có blueprint trong kho:
+      - MCQ: Bài 16..30 (không gán Bài 31, 32)
+      - TRUE_FALSE: Bài 16..30 (không gán Bài 31, 32)
+      - SHORT_ANSWER: Bài 16..28, 30 (loại Bài 29, 31, 32)
+      - ESSAY_CODE: đủ 36/36 blueprints (gồm cả Bài 18 EC_BMI_CALC, Bài 27 EC_PASSWORD_STRENGTH, Bài 32 EC_KEYWORD_FREQ),
+        xoay vòng bằng `itertools.cycle` khi `n_ec > len(ec_pool)`.
+    """
+    if not specs or len(specs) < 8:
         return specs
 
     distinct_lessons = {s.get("bai_hoc", "").split(":")[0].strip() for s in specs}
-    if len(distinct_lessons) < 5:
+    if len(distinct_lessons) < 4:
         return specs
+
+    pools = _get_dynamic_topic_f_pools()
+    recent_set = (
+        set(recent_blueprint_ids)
+        if recent_blueprint_ids is not None
+        else set(_load_recent_blueprints())
+    )
 
     mcq_specs = [s for s in specs if s.get("loai_cau_hoi") == "MCQ"]
     tf_specs = [s for s in specs if s.get("loai_cau_hoi") == "TRUE_FALSE"]
     sa_specs = [s for s in specs if s.get("loai_cau_hoi") == "SHORT_ANSWER"]
     ec_specs = [s for s in specs if s.get("loai_cau_hoi") == "ESSAY_CODE"]
 
-    # 1. Xoay vòng MCQ (phủ cả Bài 16..32, đặc biệt Bài 23, 27, 30, 32)
-    n_mcq = len(mcq_specs)
-    all_mcq_lessons = [f"Bài {i}" for i in range(16, 33)]
-    if n_mcq <= len(all_mcq_lessons):
-        if n_mcq >= 8:
-            g1 = ["Bài 16", "Bài 17", "Bài 18"]
-            g2 = ["Bài 19", "Bài 20", "Bài 21"]
-            g3 = ["Bài 22", "Bài 23", "Bài 24", "Bài 25"]
-            g4 = ["Bài 26", "Bài 27", "Bài 28", "Bài 29", "Bài 30", "Bài 31", "Bài 32"]
-            k1 = min(len(g1), max(2, n_mcq // 4))
-            k2 = min(len(g2), max(2, n_mcq // 4))
-            k3 = min(len(g3), max(2, n_mcq // 4))
-            c1 = random.sample(g1, k1)
-            c2 = random.sample(g2, k2)
-            c3 = random.sample(g3, k3)
-            rem = max(0, n_mcq - len(c1) - len(c2) - len(c3))
-            c4 = random.sample(g4, min(len(g4), rem))
-            chosen_mcq = c1 + c2 + c3 + c4
-            if len(chosen_mcq) < n_mcq:
-                unused_mcq = [x for x in all_mcq_lessons if x not in chosen_mcq]
-                chosen_mcq.extend(random.sample(unused_mcq, min(len(unused_mcq), n_mcq - len(chosen_mcq))))
-            random.shuffle(chosen_mcq)
-        else:
-            chosen_mcq = random.sample(all_mcq_lessons, n_mcq)
-    else:
-        mult = (n_mcq // len(all_mcq_lessons)) + 1
-        extended_pool = all_mcq_lessons * mult
-        random.shuffle(extended_pool)
-        chosen_mcq = extended_pool[:n_mcq]
+    chosen_mcq = _allocate_balanced_lessons_from_slots(pools["mcq_slots"], len(mcq_specs), recent_set)
+    chosen_tf = _allocate_balanced_lessons_from_slots(pools["tf_slots"], len(tf_specs), recent_set)
+    chosen_sa = _allocate_balanced_lessons_from_slots(pools["sa_slots"], len(sa_specs), recent_set)
 
-    # 2. Xoay vòng TRUE_FALSE (phủ các bài có blueprint Đúng/Sai thật)
-    n_tf = len(tf_specs)
-    tf_available = ["Bài 16", "Bài 17", "Bài 18", "Bài 19", "Bài 20", "Bài 21", "Bài 22", "Bài 23", "Bài 24", "Bài 25", "Bài 26", "Bài 27", "Bài 28", "Bài 29", "Bài 30"]
-    if n_tf <= len(tf_available):
-        chosen_tf = random.sample(tf_available, n_tf)
-    else:
-        mult = (n_tf // len(tf_available)) + 1
-        extended_tf = tf_available * mult
-        random.shuffle(extended_tf)
-        chosen_tf = extended_tf[:n_tf]
-
-    # 3. Xoay vòng SHORT_ANSWER (phủ các bài có blueprint Trả lời ngắn thật)
-    n_sa = len(sa_specs)
-    sa_available = ["Bài 16", "Bài 17", "Bài 18", "Bài 19", "Bài 20", "Bài 21", "Bài 22", "Bài 23", "Bài 24", "Bài 25", "Bài 26", "Bài 27", "Bài 28", "Bài 29", "Bài 30"]
-    if n_sa <= len(sa_available):
-        chosen_sa = random.sample(sa_available, n_sa)
-    else:
-        mult = (n_sa // len(sa_available)) + 1
-        extended_sa = sa_available * mult
-        random.shuffle(extended_sa)
-        chosen_sa = extended_sa[:n_sa]
-
-    # 4. Xoay vòng ESSAY_CODE (chỉ các bài thực sự có blueprint ESSAY_CODE trong kho)
+    # 4. Xoay vòng ESSAY_CODE trên đủ 36 blueprints thật, ưu tiên blueprint chưa nằm trong recent_set & khác bài học
     n_ec = len(ec_specs)
-    ec_pool = [
-        ("Bài 19", "Tính chỉ số thể trạng BMI và phân loại"),
-        ("Bài 19", "Tính tiền điện sinh hoạt theo bậc thang"),
-        ("Bài 19", "Tính tiền nước sinh hoạt gia đình"),
-        ("Bài 19", "Tính cước taxi theo km bậc thang"),
-        ("Bài 19", "Kiểm tra 3 cạnh của một tam giác"),
-        ("Bài 20", "Đếm số lượng số chính phương trong đoạn"),
-        ("Bài 21", "Vòng lặp while cộng dồn đến khi vượt ngưỡng"),
-        ("Bài 21", "Tính tiền gửi tiết kiệm lãi kép qua các tháng"),
-        ("Bài 22", "Lọc các ngày có nhiệt độ vượt ngưỡng trong danh sách"),
-        ("Bài 22", "Tính điểm trung bình học tập của học sinh"),
-        ("Bài 22", "Tìm phần tử lớn thứ nhì trong danh sách"),
-        ("Bài 22", "Lọc các khoản doanh thu đạt chỉ tiêu"),
-        ("Bài 23", "Duyệt và tách danh sách các số chẵn"),
-        ("Bài 23", "Tách danh sách thành hai danh sách chẵn và lẻ"),
-        ("Bài 24", "Đếm số lần xuất hiện của kí tự trong xâu họ tên"),
-        ("Bài 24", "Đếm số lượng nguyên âm trong xâu tiếng Anh"),
-        ("Bài 25", "Chuẩn hóa xâu họ tên loại bỏ khoảng trắng thừa"),
-        ("Bài 25", "Lọc các từ có độ dài lớn hơn ngưỡng trong xâu"),
-        ("Bài 25", "Đếm tần suất xuất hiện từ khóa trong văn bản"),
-        ("Bài 26", "Hàm tính chu vi và diện tích hình chữ nhật"),
-        ("Bài 26", "Hàm kiểm tra tính hợp lệ của mật khẩu"),
-        ("Bài 26", "Hàm kiểm tra và đếm số lượng số nguyên tố"),
-        ("Bài 26", "Hàm tính diện tích hình tròn"),
-        ("Bài 26", "Hàm đánh giá độ mạnh của mật khẩu người dùng"),
-        ("Bài 29", "Kiểm thử phòng ngừa lỗi chia cho 0 (ZeroDivisionError)"),
-        ("Bài 31", "Đếm số chia hết cho 5 và tìm giá trị nhỏ nhất"),
-        ("Bài 31", "Đếm số lượng chữ số trong xâu mã học sinh"),
-    ]
-    random.shuffle(ec_pool)
-    chosen_ec = []
-    seen_ec_lessons = set()
-    for bh, det in ec_pool:
-        if bh not in seen_ec_lessons:
-            chosen_ec.append((bh, det))
-            seen_ec_lessons.add(bh)
-            if len(chosen_ec) == n_ec:
-                break
-    if len(chosen_ec) < n_ec:
-        for item in ec_pool:
-            if item not in chosen_ec:
-                chosen_ec.append(item)
-                if len(chosen_ec) == n_ec:
-                    break
+    chosen_ec: list[tuple[str, str]] = []
+    if n_ec > 0:
+        ec_all = list(pools["ec_pool"])
+        random.shuffle(ec_all)
+        fresh_ec = [item for item in ec_all if item[2] not in recent_set]
+        stale_ec = [item for item in ec_all if item[2] in recent_set]
+
+        ordered_ec: list[tuple[str, str]] = []
+        seen_lessons: set[str] = set()
+        rem_fresh: list[tuple[str, str, str, str]] = []
+        for bh, desc, bp_id, fn_name in fresh_ec:
+            if bh not in seen_lessons:
+                ordered_ec.append((bh, desc))
+                seen_lessons.add(bh)
+            else:
+                rem_fresh.append((bh, desc, bp_id, fn_name))
+        for bh, desc, _bp_id, _fn_name in rem_fresh:
+            ordered_ec.append((bh, desc))
+
+        seen_stale_lessons: set[str] = set()
+        rem_stale: list[tuple[str, str, str, str]] = []
+        for bh, desc, bp_id, fn_name in stale_ec:
+            if bh not in seen_stale_lessons:
+                ordered_ec.append((bh, desc))
+                seen_stale_lessons.add(bh)
+            else:
+                rem_stale.append((bh, desc, bp_id, fn_name))
+        for bh, desc, _bp_id, _fn_name in rem_stale:
+            ordered_ec.append((bh, desc))
+
+        if n_ec <= len(ordered_ec):
+            chosen_ec = ordered_ec[:n_ec]
+        else:
+            for idx_ec, (bh, desc) in zip(range(n_ec), itertools.cycle(ordered_ec)):
+                if idx_ec < len(ordered_ec):
+                    chosen_ec.append((bh, desc))
+                else:
+                    variant_round = (idx_ec // len(ordered_ec)) + 1
+                    chosen_ec.append((bh, f"{desc} (biến thể #{variant_round}.{idx_ec + 1})"))
 
     rotated: list[dict] = []
     for orig, new_bh in zip(mcq_specs, chosen_mcq):
@@ -210,6 +374,7 @@ def _rotate_topic_f_specs(specs: list[dict]) -> list[dict]:
 
     return rotated
 
+
 STOPWORDS = {
     "là", "và", "của", "các", "trong", "cho", "với", "được", "một", "có", "để",
     "khi", "này", "đó", "từ", "theo", "sau", "đây", "về", "hay", "hoặc", "như",
@@ -229,16 +394,24 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
-def _get_point_map() -> dict[str, float]:
-    """Đọc thang điểm chuẩn 2025-2026 trực tiếp từ data/ma_tran_de.json."""
+def _get_point_map(point_overrides: dict[str, float] | None = None) -> dict[str, float]:
+    """
+    Đọc thang điểm chuẩn từ data/ma_tran_de.json, hỗ trợ ghi đè theo `diem_theo_loai` của từng Preset
+    (CV 7991 45p / TT 22 15p / QĐ 764 TN THPT) để mọi cấu trúc đề đều cộng tròn 10.0 điểm.
+    """
     matrix = get_exam_matrix()
     cfg = matrix.get("cau_truc_va_thang_diem_2025_2026", {})
-    return {
+    base = {
         "MCQ": float(cfg.get("MCQ", {}).get("diem_moi_cau", 0.25)),
         "TRUE_FALSE": float(cfg.get("TRUE_FALSE", {}).get("diem_toi_da_moi_cau", 1.0)),
         "SHORT_ANSWER": float(cfg.get("SHORT_ANSWER", {}).get("diem_moi_cau", 0.5)),
         "ESSAY_CODE": float(cfg.get("ESSAY_CODE", {}).get("diem_moi_cau", 1.0)),
     }
+    if isinstance(point_overrides, dict):
+        for k in ("MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE"):
+            if k in point_overrides and point_overrides[k] is not None:
+                base[k] = float(point_overrides[k])
+    return base
 
 
 def _extract_item_text(item: dict) -> str:
@@ -339,15 +512,15 @@ def _get_item_stem_hash(item: dict) -> str:
     return hashlib.md5(norm.encode("utf-8")).hexdigest()
 
 
-def exam_critic(draft_items: list[dict]) -> dict[str, Any]:
+def exam_critic(draft_items: list[dict], point_overrides: dict[str, float] | None = None) -> dict[str, Any]:
     """
     Phản biện toàn bộ đề dự thảo:
       1. Loại bỏ các câu hỏi bị trùng lặp ý/nội dung (Jaccard >= 0.62 hoặc câu dẫn trùng nhau).
       2. Chống trùng mô-típ thuật toán trên toàn đề ('tính tổng các số chẵn', 'chế độ gõ lệnh trực tiếp', 'lệnh gán đúng cú pháp').
       3. Phát hiện & loại bỏ trường hợp câu này làm lộ trực tiếp đáp án dài của câu kia trong cùng bài học.
-      4. Tính tổng điểm & bảng phân bổ điểm chuẩn theo cấu trúc 2025-2026 từ data/ma_tran_de.json.
+      4. Tính tổng điểm & bảng phân bổ điểm chuẩn theo cấu trúc 2025-2026 từ data/ma_tran_de.json (hoặc point_overrides).
     """
-    point_map = _get_point_map()
+    point_map = _get_point_map(point_overrides)
     kept_items: list[dict] = []
     removed_items: list[dict] = []
     critic_notes: list[str] = []
@@ -510,11 +683,13 @@ def _unload_embedding_vram() -> bool:
     Giải phóng 100% VRAM của mô hình embedding (nomic-embed-text) trên Ollama
     trước khi bước vào Pha 2 sinh câu hỏi trên llama3.2_tinhoc10 (an toàn tuyệt đối cho 4GB VRAM).
     """
+    if is_ollama_temporarily_down():
+        return False
     try:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/embed",
             json={"model": "nomic-embed-text", "keep_alive": 0},
-            timeout=15,
+            timeout=(1.5, 10.0),
         )
         ok = resp.status_code == 200
         print(
@@ -522,6 +697,10 @@ def _unload_embedding_vram() -> bool:
             flush=True,
         )
         return ok
+    except (requests.ConnectTimeout, requests.ConnectionError) as e:
+        mark_ollama_temporarily_down(5.0)
+        print(f"[VRAM CLEANUP] Cảnh báo không thể giải phóng embedding VRAM: {e}", flush=True)
+        return False
     except Exception as e:
         print(f"[VRAM CLEANUP] Cảnh báo không thể giải phóng embedding VRAM: {e}", flush=True)
         return False
@@ -529,11 +708,13 @@ def _unload_embedding_vram() -> bool:
 
 def _unload_llm_vram(model_name: str = MODEL_NAME) -> bool:
     """Giải phóng tức thì 100% VRAM/RAM của mô hình sinh đề (llama3.2_tinhoc10) sau khi ghép xong đề."""
+    if is_ollama_temporarily_down():
+        return False
     try:
         resp = requests.post(
             f"{OLLAMA_BASE_URL}/api/generate",
             json={"model": model_name, "keep_alive": 0},
-            timeout=15,
+            timeout=(1.5, 10.0),
         )
         ok = resp.status_code == 200
         print(
@@ -541,6 +722,10 @@ def _unload_llm_vram(model_name: str = MODEL_NAME) -> bool:
             flush=True,
         )
         return ok
+    except (requests.ConnectTimeout, requests.ConnectionError) as e:
+        mark_ollama_temporarily_down(5.0)
+        print(f"[VRAM CLEANUP] Cảnh báo không thể giải phóng LLM VRAM ({model_name}): {e}", flush=True)
+        return False
     except Exception as e:
         print(f"[VRAM CLEANUP] Cảnh báo không thể giải phóng LLM VRAM ({model_name}): {e}", flush=True)
         return False
@@ -578,6 +763,7 @@ def assemble_exam(
     progress_callback=None,
     max_backfill_rounds: int = 2,
     use_neuro_symbolic: bool = True,
+    point_overrides: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """
     Ghép một đề kiểm tra hoàn chỉnh theo danh sách yêu cầu (specs) theo kiến trúc 2 PHA tối ưu 4GB VRAM:
@@ -585,7 +771,7 @@ def assemble_exam(
         cho tất cả ô ma trận, sau đó giải phóng 100% VRAM embedding (`nomic-embed-text`, `keep_alive=0`).
       - PHA 2 (Sinh & Kiểm định tuần tự): Ghim trọn `llama3.2_tinhoc10` trên 4GB VRAM, dùng ngữ cảnh
         tiền truy xuất (kèm Hạt giống dữ liệu tươi riêng cho từng ô & Backfill), chạy `exam_critic`
-        và Backfill tối đa 2 vòng đảm bảo đề 18/21 câu đủ 100% số câu / trọn vẹn 10.0 điểm.
+        và Backfill tối đa 2 vòng đảm bảo đề đủ 100% số câu / trọn vẹn 10.0 điểm.
       - CUỐI PHIÊN (`finally:`): Luôn giải phóng tức thì `llama3.2_tinhoc10` (`keep_alive=0`) để không chạy ngầm VRAM/RAM.
     """
     try:
@@ -595,6 +781,7 @@ def assemble_exam(
             progress_callback=progress_callback,
             max_backfill_rounds=max_backfill_rounds,
             use_neuro_symbolic=use_neuro_symbolic,
+            point_overrides=point_overrides,
         )
     finally:
         _unload_llm_vram()
@@ -607,14 +794,18 @@ def _assemble_exam_core(
     progress_callback=None,
     max_backfill_rounds: int = 2,
     use_neuro_symbolic: bool = True,
+    point_overrides: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    exam_specs = _rotate_topic_f_specs(specs if specs else DEFAULT_MINI_EXAM_SPECS)
-    target_count = len(exam_specs)
     t0 = time.time()
-
     recent_blueprints = _load_recent_blueprints()
     if recent_blueprints:
         print(f"[CROSS-EXAM] Đã nạp {len(recent_blueprints)} blueprint_id gần nhất từ data/recent_blueprints.json để chống lặp xuyên đề.", flush=True)
+
+    exam_specs = _rotate_topic_f_specs(
+        specs if specs else DEFAULT_MINI_EXAM_SPECS,
+        recent_blueprint_ids=recent_blueprints,
+    )
+    target_count = len(exam_specs)
 
     # ==========================================================================
     # PHA 1: TIỀN TRUY XUẤT THEO LÔ (BATCH PRE-RETRIEVAL) & GIẢI PHÓNG VRAM EMBEDDING
@@ -706,6 +897,9 @@ def _assemble_exam_core(
             "muc_do": res["muc_do"],
             "chi_bao_NLc": res.get("chi_bao_NLc", []),
             "chu_de_chi_tiet": chi_tiet,
+            "phan_bo_y_abcd": spec.get("phan_bo_y_abcd"),
+            "phan_nhanh": spec.get("phan_nhanh"),
+            "yeu_cau_can_dat": spec.get("yeu_cau_can_dat"),
             "blueprint_id": bp_id,
             "question_json": res.get("question_json", {}),
             "validation_result": val_res,
@@ -740,7 +934,7 @@ def _assemble_exam_core(
             failed_specs_queue.append(item_record)
 
     print("\n[EXAM_CRITIC] Đang phản biện toàn đề (chống trùng lặp & lộ đáp án chéo)...", flush=True)
-    reviewed = exam_critic(draft_items)
+    reviewed = exam_critic(draft_items, point_overrides=point_overrides)
     all_removed_history: list[dict] = list(failed_specs_queue) + list(reviewed.get("removed_items", []))
     backfill_notes: list[str] = []
     if failed_specs_queue:
@@ -825,6 +1019,9 @@ def _assemble_exam_core(
                 "muc_do": res["muc_do"],
                 "chi_bao_NLc": res.get("chi_bao_NLc", []),
                 "chu_de_chi_tiet": base_detail,
+                "phan_bo_y_abcd": dropped.get("phan_bo_y_abcd"),
+                "phan_nhanh": dropped.get("phan_nhanh"),
+                "yeu_cau_can_dat": dropped.get("yeu_cau_can_dat"),
                 "blueprint_id": bp_id,
                 "question_json": res.get("question_json", {}),
                 "validation_result": bf_val,
@@ -857,7 +1054,7 @@ def _assemble_exam_core(
                 )
                 round_still_failed.append(new_rec)
 
-        reviewed = exam_critic(kept_pool)
+        reviewed = exam_critic(kept_pool, point_overrides=point_overrides)
         all_removed_history.extend(round_still_failed)
         all_removed_history.extend(reviewed.get("removed_items", []))
         pending_backfill = round_still_failed + list(reviewed.get("removed_items", []))
@@ -901,6 +1098,9 @@ def _assemble_exam_core(
                         "muc_do": res["muc_do"],
                         "chi_bao_NLc": res.get("chi_bao_NLc", []),
                         "chu_de_chi_tiet": base_detail,
+                        "phan_bo_y_abcd": dropped.get("phan_bo_y_abcd"),
+                        "phan_nhanh": dropped.get("phan_nhanh"),
+                        "yeu_cau_can_dat": dropped.get("yeu_cau_can_dat"),
                         "blueprint_id": bp_id,
                         "question_json": res.get("question_json", {}),
                         "validation_result": bf_val,
@@ -910,7 +1110,7 @@ def _assemble_exam_core(
                         "latency_sec": res.get("latency_sec", 0.0),
                         "log_timestamp": res.get("log_timestamp", ""),
                     }
-                    cand_review = exam_critic(kept_pool + [new_rec])
+                    cand_review = exam_critic(kept_pool + [new_rec], point_overrides=point_overrides)
                     if cand_review["tong_so_cau"] > len(kept_pool):
                         kept_pool = list(cand_review["items"])
                         reviewed = cand_review
@@ -938,7 +1138,7 @@ def _assemble_exam_core(
                     used_in_current_exam.add(b)
                 used_question_hashes.add(_get_item_stem_hash(it))
             reviewed["removed_items"] = [it for it in reviewed.get("removed_items", []) if it not in restored]
-            breakdown, tong_diem = _recompute_exam_summary(reviewed["items"], _get_point_map())
+            breakdown, tong_diem = _recompute_exam_summary(reviewed["items"], _get_point_map(point_overrides))
             reviewed["bang_diem_chi_tiet"] = breakdown
             reviewed["tong_so_cau"] = len(reviewed["items"])
             reviewed["tong_diem"] = tong_diem
@@ -951,6 +1151,7 @@ def _assemble_exam_core(
             )
 
     phase2_sec = round(time.time() - t_p2, 2)
+    point_map = _get_point_map(point_overrides)
     if backfill_notes:
         reviewed["critic_notes"] = list(reviewed.get("critic_notes", [])) + backfill_notes
     reviewed["backfill_rounds_used"] = backfill_rounds_used
@@ -959,7 +1160,12 @@ def _assemble_exam_core(
     reviewed["phase1_retrieve_sec"] = phase1_sec
     reviewed["phase2_generate_sec"] = phase2_sec
     reviewed["tong_thoi_gian_sec"] = round(time.time() - t0, 2)
-    reviewed["thang_diem_ap_dung"] = "Cấu trúc đề thi 2025-2026 (MCQ 0.25đ | Đ/S bậc thang 0.1-0.25-0.5-1.0đ | TLN 0.5đ | Code 1.0đ)"
+    reviewed["point_overrides"] = dict(point_overrides) if isinstance(point_overrides, dict) else None
+    reviewed["thang_diem_ap_dung"] = (
+        f"Cấu trúc chuẩn 2025-2026 (MCQ {point_map['MCQ']:g}đ | "
+        f"Đ/S tối đa {point_map['TRUE_FALSE']:g}đ | "
+        f"TLN {point_map['SHORT_ANSWER']:g}đ | Code {point_map['ESSAY_CODE']:g}đ)"
+    )
 
     # Xáo trộn ngẫu nhiên thứ tự các câu hỏi bên trong từng phần (Phần I, II, III, IV)
     final_items = reviewed.get("items", [])
@@ -975,7 +1181,6 @@ def _assemble_exam_core(
         random.shuffle(ec_list)
 
         shuffled_all = mcq_list + tf_list + sa_list + ec_list
-        point_map = _get_point_map()
         for new_idx, it in enumerate(shuffled_all, 1):
             it["so_thu_tu"] = new_idx
             it["diem_toi_da"] = point_map.get(it.get("loai_cau_hoi", ""), 0.25)
@@ -1224,11 +1429,18 @@ def export_exam_to_docx(
     sa_items = [x for x in items if x.get("loai_cau_hoi") == "SHORT_ANSWER"]
     ec_items = [x for x in items if x.get("loai_cau_hoi") == "ESSAY_CODE"]
 
+    doc_point_map = _get_point_map(exam_pkg.get("point_overrides"))
+    p_mcq = float(bang_diem.get("MCQ", {}).get("diem_moi_cau", doc_point_map["MCQ"]))
+    p_tf = float(bang_diem.get("TRUE_FALSE", {}).get("diem_moi_cau", doc_point_map["TRUE_FALSE"]))
+    p_sa = float(bang_diem.get("SHORT_ANSWER", {}).get("diem_moi_cau", doc_point_map["SHORT_ANSWER"]))
+    p_ec = float(bang_diem.get("ESSAY_CODE", {}).get("diem_moi_cau", doc_point_map["ESSAY_CODE"]))
+    tf_scale = round(p_tf / 1.0, 4)
+
     # PHẦN I: MCQ
     if mcq_items:
         _add_styled_paragraph(
             doc,
-            f"PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn ({len(mcq_items)} câu – 0.25 điểm/câu). "
+            f"PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn ({len(mcq_items)} câu – {p_mcq:g} điểm/câu). "
             "Thí sinh chỉ chọn một phương án đúng nhất.",
             size_pt=12,
             bold=True,
@@ -1278,15 +1490,21 @@ def export_exam_to_docx(
     if tf_items:
         _add_styled_paragraph(
             doc,
-            f"\nPHẦN II. Câu trắc nghiệm Đúng/Sai ({len(tf_items)} câu – tối đa 1.0 điểm/câu; chấm bậc thang: "
-            "đúng 1 ý 0.1đ, 2 ý 0.25đ, 3 ý 0.5đ, 4 ý 1.0đ).",
+            f"\nPHẦN II. Câu trắc nghiệm Đúng/Sai ({len(tf_items)} câu – tối đa {p_tf:g} điểm/câu; chấm bậc thang: "
+            f"đúng 1 ý {0.1 * tf_scale:g}đ, 2 ý {0.25 * tf_scale:g}đ, 3 ý {0.5 * tf_scale:g}đ, 4 ý {1.0 * tf_scale:g}đ).",
             size_pt=12,
             bold=True,
             space_after=6,
         )
         for idx, item in enumerate(tf_items, 1):
             q = item.get("question_json", {})
-            _add_mixed_content_docx(doc, q.get("cau_hoi_chung", ""), prefix_bold=f"Câu {idx}. ")
+            nhanh = str(item.get("phan_nhanh") or "").strip()
+            nhanh_prefix = ""
+            if nhanh == "PHAN_CHUNG":
+                nhanh_prefix = "[Phần chung] "
+            elif nhanh == "DINH_HUONG_CS_ICT":
+                nhanh_prefix = "[Phần định hướng CS/ICT] "
+            _add_mixed_content_docx(doc, q.get("cau_hoi_chung", ""), prefix_bold=f"Câu {idx}. {nhanh_prefix}")
             for letter in ("a", "b", "c", "d"):
                 obj = q.get(letter) or {}
                 md = obj.get("menh_de", "") if isinstance(obj, dict) else str(obj)
@@ -1300,7 +1518,7 @@ def export_exam_to_docx(
     if sa_items:
         _add_styled_paragraph(
             doc,
-            f"\nPHẦN III. Câu trắc nghiệm Trả lời ngắn ({len(sa_items)} câu – 0.5 điểm/câu).",
+            f"\nPHẦN III. Câu trắc nghiệm Trả lời ngắn ({len(sa_items)} câu – {p_sa:g} điểm/câu).",
             size_pt=12,
             bold=True,
             space_after=6,
@@ -1314,7 +1532,7 @@ def export_exam_to_docx(
     if ec_items:
         _add_styled_paragraph(
             doc,
-            f"\nPHẦN IV. Tự luận lập trình Python ({len(ec_items)} câu – 1.0 điểm/câu).",
+            f"\nPHẦN IV. Tự luận lập trình Python ({len(ec_items)} câu – {p_ec:g} điểm/câu).",
             size_pt=12,
             bold=True,
             space_after=6,
@@ -1380,30 +1598,73 @@ def export_exam_to_docx(
                     _set_run_font(row_cells[i].paragraphs[0].add_run(v), size_pt=10.5)
             _add_styled_paragraph(doc, "", space_after=4)
 
-        # Bảng ma trận đặc tả chi tiết Chỉ báo năng lực (NLc) & Rubric 9 tiêu chí
+        # Bảng ma trận đặc tả chi tiết Yêu cầu cần đạt (YCCĐ), phân rã a/b/c/d, Chỉ báo năng lực (NLc) & Rubric 9 tiêu chí
         if items:
-            _add_styled_paragraph(doc, "BẢNG MA TRẬN ĐẶC TẢ CÂU HỎI & CHỈ BÁO NĂNG LỰC (NLc)", size_pt=11, bold=True, space_after=3)
-            spec_tbl = doc.add_table(rows=1, cols=6)
+            _add_styled_paragraph(
+                doc,
+                "BẢNG MA TRẬN ĐẶC TẢ CÂU HỎI, YÊU CẦU CẦN ĐẠT (YCCĐ) & CHỈ BÁO NĂNG LỰC (NLc)",
+                size_pt=11,
+                bold=True,
+                space_after=3,
+            )
+            spec_tbl = doc.add_table(rows=1, cols=7)
             spec_tbl.style = "Table Grid"
             spec_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-            spec_headers = ["Câu", "Bài học", "Dạng", "Mức độ", "Chỉ báo năng lực (NLc)", "Rubric 9TC"]
+            spec_headers = [
+                "Câu",
+                "Bài học",
+                "Dạng",
+                "Mức độ (chi tiết a/b/c/d)",
+                "Yêu cầu cần đạt (YCCĐ)",
+                "Chỉ báo NLc",
+                "Rubric 9TC",
+            ]
             for i, h in enumerate(spec_headers):
-                _set_run_font(spec_tbl.rows[0].cells[i].paragraphs[0].add_run(h), size_pt=10, bold=True)
+                _set_run_font(spec_tbl.rows[0].cells[i].paragraphs[0].add_run(h), size_pt=9.5, bold=True)
             for stt_i, it in enumerate(items, 1):
                 rc = spec_tbl.add_row().cells
+                bh_raw = str(it.get("bai_hoc", "")).strip()
+                bh_short = bh_raw.split(":")[0].strip()
+                loai_it = str(it.get("loai_cau_hoi", "")).strip()
+                md_base = str(it.get("muc_do", "TH")).strip().upper()
+                if loai_it == "TRUE_FALSE":
+                    q_tf = it.get("question_json") or {}
+                    abcd_map = it.get("phan_bo_y_abcd")
+                    if not isinstance(abcd_map, dict):
+                        default_abcd = (
+                            {"a": "NB", "b": "NB", "c": "TH", "d": "VD"}
+                            if md_base != "VD"
+                            else {"a": "NB", "b": "TH", "c": "TH", "d": "VD"}
+                        )
+                        abcd_map = {
+                            k: str((q_tf.get(k) or {}).get("muc_do") or default_abcd[k]).upper()
+                            if isinstance(q_tf.get(k), dict)
+                            else default_abcd[k]
+                            for k in ("a", "b", "c", "d")
+                        }
+                    abcd_str = ", ".join(f"{k}:{abcd_map.get(k, 'TH')}" for k in ("a", "b", "c", "d"))
+                    md_display = f"{md_base} ({abcd_str})"
+                else:
+                    md_display = md_base
+
+                yccd_txt = str(
+                    it.get("yeu_cau_can_dat")
+                    or _LESSON_YCCD_MAP.get(bh_short, "Vận dụng kiến thức lập trình Python Chủ đề F giải quyết bài toán.")
+                )
                 nlc_str = ", ".join(it.get("chi_bao_NLc") or []) or "CC4"
                 r9 = it.get("rubric_9_criteria") or (it.get("validation_result") or {}).get("rubric_9_criteria") or {}
                 r9_txt = f"{r9.get('so_tieu_chi_dat', 9)}/9" if r9 else "9/9"
                 vals = [
                     str(it.get("so_thu_tu", stt_i)),
-                    str(it.get("bai_hoc", "")),
-                    str(it.get("loai_cau_hoi", "")),
-                    str(it.get("muc_do", "")),
+                    bh_short or bh_raw,
+                    loai_it,
+                    md_display,
+                    yccd_txt,
                     nlc_str,
                     r9_txt,
                 ]
                 for i, v in enumerate(vals):
-                    _set_run_font(rc[i].paragraphs[0].add_run(v), size_pt=10)
+                    _set_run_font(rc[i].paragraphs[0].add_run(v), size_pt=9.5)
             _add_styled_paragraph(doc, "", space_after=4)
 
         # Chi tiết đáp án từng phần
@@ -1415,18 +1676,20 @@ def export_exam_to_docx(
             return f" – NLc: {', '.join(codes)}" if codes else ""
 
         if mcq_items:
-            _add_answer_header("I. ĐÁP ÁN PHẦN I – TRẮC NGHIỆM NHIỀU LỰA CHỌN (0.25đ/câu)")
+            _add_answer_header(f"I. ĐÁP ÁN PHẦN I – TRẮC NGHIỆM NHIỀU LỰA CHỌN ({p_mcq:g}đ/câu)")
             for idx, item in enumerate(mcq_items, 1):
                 q = item.get("question_json", {})
                 ans = str(q.get("dap_an", "A")).strip().upper()
                 p = doc.add_paragraph()
                 p.paragraph_format.space_after = Pt(2)
-                _set_run_font(p.add_run(f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}): Đáp án {ans} (0.25đ). "), size_pt=11.5, bold=True)
+                _set_run_font(p.add_run(f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}): Đáp án {ans} ({p_mcq:g}đ). "), size_pt=11.5, bold=True)
                 _set_run_font(p.add_run(f"Giải thích: {q.get('giai_thich', '')}"), size_pt=11.5)
                 _add_styled_paragraph(doc, f"   Bằng chứng SGK: \"{q.get('trich_dan_sgk', '')}\"", size_pt=10.5, italic=True, space_after=4)
 
         if tf_items:
-            _add_answer_header("II. ĐÁP ÁN PHẦN II – TRẮC NGHIỆM ĐÚNG/SAI (Bậc thang: 1ý 0.1đ | 2ý 0.25đ | 3ý 0.5đ | 4ý 1.0đ)")
+            _add_answer_header(
+                f"II. ĐÁP ÁN PHẦN II – TRẮC NGHIỆM ĐÚNG/SAI (Bậc thang: 1ý {0.1 * tf_scale:g}đ | 2ý {0.25 * tf_scale:g}đ | 3ý {0.5 * tf_scale:g}đ | 4ý {1.0 * tf_scale:g}đ)"
+            )
             for idx, item in enumerate(tf_items, 1):
                 q = item.get("question_json", {})
                 _add_styled_paragraph(doc, f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}):", size_pt=11.5, bold=True, space_after=2)
@@ -1442,17 +1705,17 @@ def export_exam_to_docx(
                 _add_styled_paragraph(doc, f"   Bằng chứng SGK: \"{q.get('trich_dan_sgk', '')}\"", size_pt=10.5, italic=True, space_after=4)
 
         if sa_items:
-            _add_answer_header("III. ĐÁP ÁN PHẦN III – TRẢ LỜI NGẮN (0.5đ/câu)")
+            _add_answer_header(f"III. ĐÁP ÁN PHẦN III – TRẢ LỜI NGẮN ({p_sa:g}đ/câu)")
             for idx, item in enumerate(sa_items, 1):
                 q = item.get("question_json", {})
                 p = doc.add_paragraph()
                 p.paragraph_format.space_after = Pt(2)
-                _set_run_font(p.add_run(f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}): Đáp án = {q.get('dap_an_ngan', '')} (0.5đ). "), size_pt=11.5, bold=True)
+                _set_run_font(p.add_run(f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}): Đáp án = {q.get('dap_an_ngan', '')} ({p_sa:g}đ). "), size_pt=11.5, bold=True)
                 _set_run_font(p.add_run(f"Giải thích: {q.get('giai_thich', '')}"), size_pt=11.5)
                 _add_styled_paragraph(doc, f"   Bằng chứng SGK: \"{q.get('trich_dan_sgk', '')}\"", size_pt=10.5, italic=True, space_after=4)
 
         if ec_items:
-            _add_answer_header("IV. ĐÁP ÁN & RUBRIC PHẦN IV – TỰ LUẬN LẬP TRÌNH PYTHON (1.0đ/câu)")
+            _add_answer_header(f"IV. ĐÁP ÁN & RUBRIC PHẦN IV – TỰ LUẬN LẬP TRÌNH PYTHON ({p_ec:g}đ/câu)")
             for idx, item in enumerate(ec_items, 1):
                 q = item.get("question_json", {})
                 _add_styled_paragraph(doc, f"Câu {idx} ({item.get('bai_hoc', '')} – {item.get('muc_do', '')}{_fmt_nlc(item)}) – Mã Python mẫu:", size_pt=11.5, bold=True, space_after=2)

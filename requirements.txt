@@ -1,6 +1,8 @@
 # ========================================================
-# NCKH_A.I_Sinhde_Auto: Core Dependencies
-# Neuro-Symbolic Agentic RAG for Exam Generation & Audit
+# NCKH_A.I_Sinhde_Auto: Core Dependencies (Teacher + Student App)
+# Neuro-Symbolic Agentic RAG for Exam Generation & Socratic Tutor
+# Note: When deploying ONLY the standalone Student Module (`student_module/app_student.py`),
+# use the lightweight manifest: `pip install -r student_module/requirements-student.txt`
 # ========================================================
 
 # Local LLM & Multi-Agent Framework

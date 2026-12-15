@@ -19,8 +19,18 @@ tools/cloudflared.exe
 tools/*.part
 *.exe
 
-# Streamlit secrets & local runtime
+# Streamlit secrets & local runtime (.env never committed)
 .streamlit/secrets.toml
+.env
+student_module/.env
+
+# Runtime cross-process locks, queues & mutable student runtime dir
+data/.gpu_vram.lock
+data/.gpu_vram.lock.queue/
+*.lock
+*.tmp
+experiments/system_logs_pending_merge.jsonl
+student_module_data/
 
 # OS generated files
 Thumbs.db
