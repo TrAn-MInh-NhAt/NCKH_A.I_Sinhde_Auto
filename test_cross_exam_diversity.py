@@ -102,10 +102,18 @@ def _verify_single_preset(preset: dict, recent_path: str) -> None:
         f"[{preset_id}] Tỷ lệ trùng blueprint vượt quá 15%: {overlap_rate:.1%} ({len(overlap)} câu)"
     )
 
-    # 4. KIỂM TRA LỜI GIẢI THÍCH VÀ TRÍCH DẪN SGK
+    # 4. KIỂM TRA LỜI GIẢI THÍCH, TRÍCH DẪN SGK & THỨ TỰ PHẦN CHUNG / ĐỊNH HƯỚNG (QĐ 764)
     prompt_leak_cues = ["chép nguyên văn", "bằng chứng sgk ở trên", "câu hỏi:", "bằng chứng sgk:"]
 
     for exam_idx, items in [(1, items_1), (2, items_2)]:
+        if preset_id == "PRESET_3_TN_THPT_QD764":
+            tf_tracks = [it.get("phan_nhanh") for it in items if it.get("loai_cau_hoi") == "TRUE_FALSE"]
+            assert tf_tracks == [
+                "PHAN_CHUNG",
+                "PHAN_CHUNG",
+                "DINH_HUONG_CS_ICT",
+                "DINH_HUONG_CS_ICT",
+            ], f"[{preset_id}] Đề {exam_idx}: Thứ tự Phần chung / Phần định hướng CS-ICT bị xáo trộn: {tf_tracks}"
         for i, it in enumerate(items, 1):
             q = it.get("question_json", {})
             loai = it.get("loai_cau_hoi")

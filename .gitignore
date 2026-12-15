@@ -27,6 +27,11 @@ student_module/.env
 # Runtime cross-process locks, queues & mutable student runtime dir
 data/.gpu_vram.lock
 data/.gpu_vram.lock.queue/
+data/student_telemetry.db*
+data/practice_vault.json
+data/exam_vault.json
+data/practice_recent_blueprints.json
+data/redaction_audit.jsonl
 *.lock
 *.tmp
 experiments/system_logs_pending_merge.jsonl

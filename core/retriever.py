@@ -291,11 +291,12 @@ def _get_nlc_and_scoring(lesson: str, loai_cau_hoi: str) -> tuple[list[dict], di
     """Tra bảng ánh xạ chỉ báo năng lực NLc (đủ 4–5 chỉ báo, không cắt [:3]) và thang điểm từ data/ma_tran_de.json."""
     matrix = get_exam_matrix()
     chi_bao_map = matrix.get("chi_bao_nang_luc_NLc", {}).get("chi_bao", {})
+    norm_lesson = normalize_lesson_name(lesson)
     norm_loai = str(loai_cau_hoi or "").strip().upper()
     nlc_list = []
     lesson_only_fallback = []
     for code, info in chi_bao_map.items():
-        if lesson in info.get("bai_hoc_anh_xa", []):
+        if norm_lesson in info.get("bai_hoc_anh_xa", []):
             entry = {
                 "ma": code,
                 "bieu_hien": info.get("bieu_hien_chuan", ""),

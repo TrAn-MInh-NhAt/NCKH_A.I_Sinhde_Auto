@@ -1,5 +1,6 @@
 import os
 import sys
+import csv
 import json
 import time
 import argparse
@@ -9,18 +10,30 @@ from typing import Any
 
 os.environ["ANONYMIZED_TELEMETRY"] = "False"
 
-# Đảm bảo import được từ thư mục gốc dự án D:\AI_Agent_NCKH
+# Đảm bảo import được từ thư mục gốc dự án (tương đối theo vị trí repo)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
-from openpyxl.utils import get_column_letter
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
+try:
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+    _HAS_OPENPYXL = True
+except ImportError:
+    openpyxl = None  # type: ignore[assignment]
+    _HAS_OPENPYXL = False
+
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    _HAS_MATPLOTLIB = True
+except ImportError:
+    plt = None  # type: ignore[assignment]
+    np = None  # type: ignore[assignment]
+    _HAS_MATPLOTLIB = False
 
 from core.retriever import (
     retrieve_evidence_package,
@@ -43,6 +56,7 @@ from experiments.logger import log_generation_event
 
 EXP_DIR = os.path.join(BASE_DIR, "experiments")
 XLSX_OUT = os.path.join(EXP_DIR, "ablation_results.xlsx")
+CSV_SPSS_OUT = os.path.join(EXP_DIR, "ablation_spss_results.csv")
 CHART_OUT = os.path.join(EXP_DIR, "ablation_charts.png")
 RAW_JSON_OUT = os.path.join(EXP_DIR, "ablation_raw_results.json")
 
@@ -89,10 +103,12 @@ def _run_config_1_llm_only(task: dict, eval_ev: dict) -> dict:
         f"dạng {loai}, mức độ {task['muc_do']}.\n"
         f"Chỉ xuất duy nhất 1 khối JSON hợp lệ theo mẫu:\n{schema}"
     )
+    provider = "local_ollama"
     try:
         raw = call_ollama_json(prompt, temperature=0.15)
         q_json = _parse_llm_json(raw)
     except Exception as e:
+        provider = "local_ollama_error"
         print(f"      ⚠️ Lỗi LLM Config 1: {e}", flush=True)
         q_json = {}
 
@@ -103,6 +119,7 @@ def _run_config_1_llm_only(task: dict, eval_ev: dict) -> dict:
         "retry_count": 0,
         "latency_sec": round(time.time() - t0, 2),
         "prompt_tokens": estimate_tokens(prompt),
+        "inference_provider": provider,
     }
 
 
@@ -117,10 +134,12 @@ def _run_config_2_naive_rag(task: dict, naive_ctx: str, eval_ev: dict) -> dict:
         f"dạng {loai}, mức độ {task['muc_do']}.\n"
         f"Xuất duy nhất 1 khối JSON hợp lệ theo mẫu (kèm trich_dan_sgk):\n{schema}"
     )
+    provider = "local_ollama"
     try:
         raw = call_ollama_json(prompt, temperature=0.15)
         q_json = _parse_llm_json(raw)
     except Exception as e:
+        provider = "local_ollama_error"
         print(f"      ⚠️ Lỗi LLM Config 2: {e}", flush=True)
         q_json = {}
 
@@ -131,6 +150,7 @@ def _run_config_2_naive_rag(task: dict, naive_ctx: str, eval_ev: dict) -> dict:
         "retry_count": 0,
         "latency_sec": round(time.time() - t0, 2),
         "prompt_tokens": estimate_tokens(prompt),
+        "inference_provider": provider,
     }
 
 
@@ -147,10 +167,12 @@ def _run_config_3_rag_glossary(task: dict, eval_ev: dict) -> dict:
         "retry_count": 0,
     }
     prompt, prompt_tokens = _build_prompt(dummy_state)
+    provider = "local_ollama"
     try:
         raw = call_ollama_json(prompt, temperature=0.15)
         q_json = _parse_llm_json(raw)
     except Exception as e:
+        provider = "local_ollama_error"
         print(f"      ⚠️ Lỗi LLM Config 3: {e}", flush=True)
         q_json = {}
 
@@ -161,11 +183,12 @@ def _run_config_3_rag_glossary(task: dict, eval_ev: dict) -> dict:
         "retry_count": 0,
         "latency_sec": round(time.time() - t0, 2),
         "prompt_tokens": prompt_tokens,
+        "inference_provider": provider,
     }
 
 
 def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
-    """Config 4: Full Agentic RAG (Strict RAG + Glossary + 1-shot + Kiểm định 2 tầng + Sandbox + Tự sửa <= 3 lần)."""
+    """Config 4: Full Agentic RAG (Strict RAG + Glossary + 1-shot + Kiểm định 2 tầng + Sandbox + Tự sửa <= 2 vòng)."""
     t0 = time.time()
     loai = task["loai_cau_hoi"]
     feedback = ""
@@ -174,6 +197,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
     best_score = -1.0
     retries_used = 0
     last_tokens = 0
+    any_ok = False
 
     for attempt in range(MAX_RETRIES + 1):
         temp = min(0.35, 0.15 + 0.08 * attempt)
@@ -189,6 +213,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
         try:
             raw = call_ollama_json(prompt, temperature=temp)
             q_json = _parse_llm_json(raw)
+            any_ok = True
         except Exception as e:
             print(f"      ⚠️ Lỗi LLM Config 4 lần {attempt + 1}: {e}", flush=True)
             q_json = {}
@@ -209,6 +234,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
 
     latency = round(time.time() - t0, 2)
     final_val = best_val or validate_question({}, loai, eval_ev)
+    provider = "local_ollama" if any_ok else "local_ollama_error"
 
     # Tự động ghi nhận lượt sinh chuẩn vào experiments/system_logs.csv
     log_generation_event(
@@ -221,7 +247,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
         retry_count=retries_used,
         latency_sec=latency,
         trang_thai_duyet="ABLATION_TEST",
-        inference_provider="local_ollama",
+        inference_provider=provider,
     )
 
     return {
@@ -230,7 +256,7 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
         "retry_count": retries_used,
         "latency_sec": latency,
         "prompt_tokens": last_tokens,
-        "inference_provider": "local_ollama",
+        "inference_provider": provider,
     }
 
 
@@ -261,6 +287,7 @@ def _run_config_5_neuro_symbolic_v3(task: dict, eval_ev: dict) -> dict:
     )
     return {
         "question_json": res.get("question_json", {}),
+        "blueprint_id": str(res.get("blueprint_id", "")),
         "validation": final_val,
         "retry_count": int(res.get("retry_count", 0)),
         "latency_sec": float(res.get("latency_sec", 0.0)),
@@ -269,8 +296,89 @@ def _run_config_5_neuro_symbolic_v3(task: dict, eval_ev: dict) -> dict:
     }
 
 
+def _evaluate_independent_external_oracle(
+    q_json: dict,
+    loai: str,
+    bai_hoc: str,
+    muc_do: str = "TH",
+    blueprint_id: str = "",
+) -> bool:
+    """
+    Đánh giá chuẩn đối chứng ngoài (External Oracle — độc lập với `core/validator.py`, `NCKH-07`):
+    kiểm chứng cấu trúc chuẩn hóa qua `SchemaNormalizer` và thực thi thật qua `AutoGrader(SubprocessSandbox)`
+    + `PoolBuildOracle` (với `ESSAY_CODE`).
+    """
+    if not isinstance(q_json, dict) or not q_json:
+        return False
+    try:
+        from student_module.config import load_config
+        from student_module.data_access.pool_build_oracle import PoolBuildOracle
+        from student_module.sandbox.auto_grader import AutoGrader
+        from student_module.sandbox.executor import SubprocessSandbox
+        from student_module.schemas.normalizer import SchemaNormalizer
+
+        cfg = load_config(repo_root=BASE_DIR)
+        normalizer = SchemaNormalizer(cfg.ma_tran_path, cfg.glossary_path)
+        raw_pack = {
+            "bai_hoc": bai_hoc,
+            "muc_do": muc_do,
+            "loai_cau_hoi": loai,
+            "blueprint_id": blueprint_id,
+            "question_json": q_json,
+        }
+        canonical = normalizer.normalize_item(raw_pack, usage_scope="PRACTICE")
+        if canonical.quarantined or not canonical.public.stem.strip():
+            return False
+        grader = AutoGrader(sandbox=SubprocessSandbox())
+        if loai == "ESSAY_CODE":
+            oracle = PoolBuildOracle()
+            enriched = oracle.attach_tests_to_canonical(canonical, normalizer=normalizer)
+            if enriched is None:
+                return False
+            diag = grader.grade_submission(enriched, enriched.secret.dap_an_mau)
+            return diag.status == "PASS" and diag.raw_score == 1.0
+        if loai == "MCQ":
+            if sum(1 for v in canonical.public.choices.values() if str(v).strip()) < 4:
+                return False
+            diag = grader.grade_submission(canonical, canonical.secret.dap_an)
+            return diag.status == "PASS" and diag.raw_score == 1.0
+        if loai == "TRUE_FALSE":
+            if len(canonical.secret.tf_truth_map) < 4:
+                return False
+            diag = grader.grade_submission(canonical, dict(canonical.secret.tf_truth_map))
+            return diag.status == "PASS" and diag.raw_score == 1.0
+        if loai == "SHORT_ANSWER":
+            if not str(canonical.secret.dap_an_ngan).strip():
+                return False
+            diag = grader.grade_submission(canonical, canonical.secret.dap_an_ngan)
+            return diag.status == "PASS" and diag.raw_score == 1.0
+        return False
+    except Exception:
+        return False
+
+
+def _build_gold_standard_24_tasks() -> list[dict]:
+    """Bộ chuẩn đối chứng ngoài 24 tác vụ phủ đủ 17 bài học Chủ đề F (Bài 16–32) và đủ 4 dạng đề (`NCKH-07`)."""
+    try:
+        from student_module.experiments.exp5_ragas_ablation import build_external_gold_standard_specs
+
+        specs = build_external_gold_standard_specs()
+        return [
+            {
+                "id": sp["gold_id"],
+                "bai_hoc": sp["bai_hoc"],
+                "loai_cau_hoi": sp["loai_cau_hoi"],
+                "muc_do": "VD" if sp["loai_cau_hoi"] == "ESSAY_CODE" else "TH",
+                "chu_de_chi_tiet": f"Chuẩn đối chứng ngoài {sp['bai_hoc']} ({sp['loai_cau_hoi']})",
+            }
+            for sp in specs
+        ]
+    except Exception:
+        return list(BENCHMARK_TASKS_12)
+
+
 # ==============================================================================
-# TỔNG HỢP THỐNG KÊ, XUẤT EXCEL (.XLSX) VÀ VẼ BIỂU ĐỒ (.PNG)
+# TỔNG HỢP THỐNG KÊ, XUẤT CSV SPSS (.CSV), EXCEL (.XLSX) VÀ VẼ BIỂU ĐỒ (.PNG)
 # ==============================================================================
 
 def _compute_summary(rows: list[dict]) -> list[dict]:
@@ -280,6 +388,7 @@ def _compute_summary(rows: list[dict]) -> list[dict]:
         n = len(sub) or 1
         rule_rate = round(100.0 * sum(1 for r in sub if r["Rule_Pass"]) / n, 1)
         dat_rate = round(100.0 * sum(1 for r in sub if r["Xep_Loai"] == "ĐẠT") / n, 1)
+        ext_rate = round(100.0 * sum(1 for r in sub if r.get("External_Oracle_Pass")) / n, 1)
         sb_rate = round(100.0 * sum(1 for r in sub if r["Sandbox_Verified"]) / n, 1)
         avg_fuzzy = round(sum(r["Fuzzy_Score"] for r in sub) / n, 3)
         avg_sgk = round(sum(r["SGK_Grounding"] for r in sub) / n, 3)
@@ -290,6 +399,7 @@ def _compute_summary(rows: list[dict]) -> list[dict]:
         summary.append({
             "Config": cfg,
             "So_Cau": len(sub),
+            "External_Oracle_Pass_%": ext_rate,
             "Rule_Pass_Rate_%": rule_rate,
             "Dat_Rate_%": dat_rate,
             "Sandbox_Verified_%": sb_rate,
@@ -303,7 +413,43 @@ def _compute_summary(rows: list[dict]) -> list[dict]:
     return summary
 
 
+def export_spss_csv(rows: list[dict]) -> None:
+    """Xuất bảng CSV sạch chuẩn SPSS có tách bạch cột `inference_provider` (`NCKH-08`)."""
+    if not rows:
+        return
+    os.makedirs(EXP_DIR, exist_ok=True)
+    cols = [
+        "Task_ID",
+        "Config",
+        "Bai_Hoc",
+        "Loai_Cau_Hoi",
+        "Muc_Do",
+        "External_Oracle_Pass",
+        "Rule_Pass",
+        "Sandbox_Verified",
+        "Fuzzy_Score",
+        "Xep_Loai",
+        "SGK_Grounding",
+        "Cognitive_Score",
+        "Distractor_Score",
+        "Retry_Count",
+        "Prompt_Tokens",
+        "Latency_Sec",
+        "inference_provider",
+        "Ghi_Chu",
+    ]
+    with open(CSV_SPSS_OUT, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=cols)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({c: r.get(c, "") for c in cols})
+    print(f"📄 Đã xuất bảng SPSS CSV (có cột inference_provider) tại: {CSV_SPSS_OUT}", flush=True)
+
+
 def export_excel(rows: list[dict], summary: list[dict]) -> None:
+    if not _HAS_OPENPYXL:
+        print("⚠️ Môi trường chưa cài openpyxl -> bỏ qua xuất .xlsx (đã xuất đủ CSV SPSS & JSON).", flush=True)
+        return
     os.makedirs(EXP_DIR, exist_ok=True)
     wb = openpyxl.Workbook()
 
@@ -320,9 +466,9 @@ def export_excel(rows: list[dict], summary: list[dict]) -> None:
             max_len = max(len(str(c.value or "")) for c in col)
             ws.column_dimensions[get_column_letter(col[0].column)].width = min(46, max(13, max_len + 3))
 
-    # Sheet 1: Bảng tổng hợp 4 cấu hình
+    # Sheet 1: Bảng tổng hợp 5 cấu hình
     ws1 = wb.active
-    ws1.title = "Tong_Hop_4_Cau_Hinh"
+    ws1.title = f"Tong_Hop_{len(CONFIG_NAMES)}_Cau_Hinh"
     s_cols = list(summary[0].keys())
     ws1.append(s_cols)
     for row in summary:
@@ -335,9 +481,9 @@ def export_excel(rows: list[dict], summary: list[dict]) -> None:
     ws2 = wb.create_sheet("Chi_Tiet_Tung_Cau")
     d_cols = [
         "Task_ID", "Config", "Bai_Hoc", "Loai_Cau_Hoi", "Muc_Do",
-        "Rule_Pass", "Sandbox_Verified", "Fuzzy_Score", "Xep_Loai",
+        "External_Oracle_Pass", "Rule_Pass", "Sandbox_Verified", "Fuzzy_Score", "Xep_Loai",
         "SGK_Grounding", "Cognitive_Score", "Distractor_Score",
-        "Retry_Count", "Prompt_Tokens", "Latency_Sec", "Ghi_Chu",
+        "Retry_Count", "Prompt_Tokens", "Latency_Sec", "inference_provider", "Ghi_Chu",
     ]
     ws2.append(d_cols)
     for r in rows:
@@ -368,6 +514,9 @@ def export_excel(rows: list[dict], summary: list[dict]) -> None:
 
 
 def export_charts(rows: list[dict], summary: list[dict]) -> None:
+    if not _HAS_MATPLOTLIB:
+        print("⚠️ Môi trường chưa cài matplotlib/numpy -> bỏ qua xuất biểu đồ .png.", flush=True)
+        return
     os.makedirs(EXP_DIR, exist_ok=True)
     short_labels = [
         "C1: LLM\nOnly",
@@ -449,30 +598,36 @@ def export_charts(rows: list[dict], summary: list[dict]) -> None:
 
 
 def print_summary_table(summary: list[dict]) -> None:
-    print("\n" + "=" * 114, flush=True)
-    print("BẢNG KẾT QUẢ THỰC NGHIỆM ĐỐI SÁNH 4 CẤU HÌNH (ABLATION STUDY - CHỦ ĐỀ F TIN HỌC 10)", flush=True)
-    print("=" * 114, flush=True)
+    n_cfg = len(CONFIG_NAMES)
+    print("\n" + "=" * 126, flush=True)
+    print(f"BẢNG KẾT QUẢ THỰC NGHIỆM ĐỐI SÁNH {n_cfg} CẤU HÌNH (ABLATION STUDY - CHỦ ĐỀ F TIN HỌC 10)", flush=True)
+    print("=" * 126, flush=True)
     header = (
-        f"{'Cấu hình':<26} | {'N':>2} | {'Rule Pass':>9} | {'ĐẠT>=0.75':>9} | "
+        f"{'Cấu hình':<26} | {'N':>2} | {'ExtOracle':>9} | {'Rule Pass':>9} | {'ĐẠT>=0.75':>9} | "
         f"{'Sandbox':>7} | {'Fuzzy TB':>8} | {'SGK TB':>6} | {'Retries':>7} | {'Latency':>8}"
     )
     print(header, flush=True)
-    print("-" * 114, flush=True)
+    print("-" * 126, flush=True)
     for s in summary:
         print(
-            f"{s['Config']:<26} | {s['So_Cau']:>2} | {s['Rule_Pass_Rate_%']:>8.1f}% | "
+            f"{s['Config']:<26} | {s['So_Cau']:>2} | {s['External_Oracle_Pass_%']:>8.1f}% | {s['Rule_Pass_Rate_%']:>8.1f}% | "
             f"{s['Dat_Rate_%']:>8.1f}% | {s['Sandbox_Verified_%']:>6.1f}% | "
             f"{s['Avg_Fuzzy_Score']:>8.3f} | {s['Avg_SGK_Grounding']:>6.3f} | "
             f"{s['Avg_Retries']:>7.2f} | {s['Avg_Latency_Sec']:>7.2f}s",
             flush=True,
         )
-    print("=" * 114, flush=True)
+    print("=" * 126, flush=True)
 
 
-def run_ablation(quick: bool = False) -> None:
-    tasks = [t for t in BENCHMARK_TASKS_12 if t["id"] in QUICK_TASK_IDS] if quick else BENCHMARK_TASKS_12
-    mode_lbl = f"NHANH ({len(tasks)} câu x 4 cấu hình = {len(tasks)*4} lượt)" if quick else f"ĐẦY ĐỦ ({len(tasks)} câu x 4 cấu hình = {len(tasks)*4} lượt)"
-    print(f"=== BẮT ĐẦU THỰC NGHIỆM ĐỐI SÁNH 4 CẤU HÌNH - CHẾ ĐỘ {mode_lbl} ===", flush=True)
+def run_ablation(quick: bool = False, gold_standard_24: bool = False) -> None:
+    if gold_standard_24:
+        tasks = _build_gold_standard_24_tasks()
+    else:
+        tasks = [t for t in BENCHMARK_TASKS_12 if t["id"] in QUICK_TASK_IDS] if quick else BENCHMARK_TASKS_12
+    n_cfg = len(CONFIG_NAMES)
+    tag = "GOLD-24" if gold_standard_24 else ("NHANH" if quick else "ĐẦY ĐỦ")
+    mode_lbl = f"{tag} ({len(tasks)} câu x {n_cfg} cấu hình = {len(tasks) * n_cfg} lượt)"
+    print(f"=== BẮT ĐẦU THỰC NGHIỆM ĐỐI SÁNH {n_cfg} CẤU HÌNH - CHẾ ĐỘ {mode_lbl} ===", flush=True)
     t_start = time.time()
 
     # PHA 1: Tiền truy xuất toàn bộ Evidence Package & Naive RAG trước (tránh tráo model nomic <-> llama3.2 trên 4GB VRAM)
@@ -506,7 +661,12 @@ def run_ablation(quick: bool = False) -> None:
 
     # Giải phóng hoàn toàn nomic-embed-text khỏi VRAM trước khi nạp llama3.2_tinhoc10 (tránh nghẽn 4GB VRAM)
     try:
-        requests.post(f"{OLLAMA_BASE_URL}/api/embed", json={"model": "nomic-embed-text", "keep_alive": 0}, timeout=(1.5, 10.0))
+        with reentrant_vram_guard():
+            requests.post(
+                f"{OLLAMA_BASE_URL}/api/embed",
+                json={"model": "nomic-embed-text", "keep_alive": 0},
+                timeout=(1.5, 10.0),
+            )
         time.sleep(1.0)
         print("   🧹 Đã giải phóng VRAM của nomic-embed-text (keep_alive=0) trước khi chạy LLM.\n", flush=True)
     except Exception:
@@ -534,6 +694,13 @@ def run_ablation(quick: bool = False) -> None:
         for cfg_name, fn in runners:
             out = fn()
             val = out["validation"]
+            ext_ok = _evaluate_independent_external_oracle(
+                out.get("question_json", {}),
+                task["loai_cau_hoi"],
+                task["bai_hoc"],
+                muc_do=task["muc_do"],
+                blueprint_id=str(out.get("blueprint_id", "")),
+            )
             t1_pass = bool(val.get("tier1", {}).get("passed", False))
             sb_ok = bool(val.get("sandbox_verified", False))
             fuzzy = float(val.get("diem_chat_luong", 0.0))
@@ -543,6 +710,7 @@ def run_ablation(quick: bool = False) -> None:
             cog_s = float(t2_detail.get("nhan_thuc_su_pham", 0.0))
             dis_s = float(t2_detail.get("chat_luong_nhieu", 0.0))
             note = "; ".join(val.get("tier1", {}).get("errors", []))[:180] if not t1_pass else xep_loai
+            provider = str(out.get("inference_provider") or "local_ollama")
 
             row = {
                 "Task_ID": tid,
@@ -550,6 +718,7 @@ def run_ablation(quick: bool = False) -> None:
                 "Bai_Hoc": task["bai_hoc"],
                 "Loai_Cau_Hoi": task["loai_cau_hoi"],
                 "Muc_Do": task["muc_do"],
+                "External_Oracle_Pass": ext_ok,
                 "Rule_Pass": t1_pass,
                 "Sandbox_Verified": sb_ok,
                 "Fuzzy_Score": fuzzy,
@@ -560,20 +729,23 @@ def run_ablation(quick: bool = False) -> None:
                 "Retry_Count": out["retry_count"],
                 "Prompt_Tokens": out["prompt_tokens"],
                 "Latency_Sec": out["latency_sec"],
+                "inference_provider": provider,
                 "Ghi_Chu": note,
             }
             all_rows.append(row)
             raw_dump.append({**row, "question_json": out["question_json"]})
 
             print(
-                f"   • {cfg_name:<26}: Rule={'PASS' if t1_pass else 'FAIL'} | "
+                f"   • {cfg_name:<26}: ExtOracle={'PASS' if ext_ok else 'FAIL'} | "
+                f"Rule={'PASS' if t1_pass else 'FAIL'} | "
                 f"SB={'OK' if sb_ok else '--'} | Fuzzy={fuzzy:.3f} ({xep_loai:<9}) | "
-                f"Retry={out['retry_count']} | {out['latency_sec']:>5.1f}s",
+                f"Provider={provider} | Retry={out['retry_count']} | {out['latency_sec']:>5.1f}s",
                 flush=True,
             )
 
     summary = _compute_summary(all_rows)
     print_summary_table(summary)
+    export_spss_csv(all_rows)
     export_excel(all_rows, summary)
     export_charts(all_rows, summary)
 
@@ -589,7 +761,12 @@ def run_ablation(quick: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Thực nghiệm đối sánh 4 cấu hình Agentic RAG Tin học 10")
+    parser = argparse.ArgumentParser(description="Thực nghiệm đối sánh 5 cấu hình Agentic RAG & Neuro-Symbolic Tin học 10")
     parser.add_argument("--quick", action="store_true", help="Chạy thử nghiệm nhanh 4 câu mẫu (đủ 4 dạng)")
+    parser.add_argument(
+        "--gold-standard-24",
+        action="store_true",
+        help="Đánh giá trên bộ chuẩn đối chứng ngoài 24 mục phủ đủ 17 bài Chủ đề F (NCKH-07)",
+    )
     args = parser.parse_args()
-    run_ablation(quick=args.quick)
+    run_ablation(quick=args.quick, gold_standard_24=args.gold_standard_24)

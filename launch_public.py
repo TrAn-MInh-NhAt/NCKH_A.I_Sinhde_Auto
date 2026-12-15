@@ -189,6 +189,8 @@ def start_streamlit() -> subprocess.Popen | None:
         str(STREAMLIT_PORT),
         "--server.headless",
         "true",
+        "--server.enableXsrfProtection",
+        "true",
         "--browser.gatherUsageStats",
         "false",
     ]

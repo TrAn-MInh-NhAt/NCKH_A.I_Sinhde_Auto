@@ -329,6 +329,7 @@ def import_sample_exams() -> Dict[str, Any]:
     questions_added = 0
     duplicates_skipped = 0
     errors = []
+    newly_added_records: List[Dict[str, Any]] = []
 
     next_id = _next_bank_seq_id(bank)
 
@@ -381,11 +382,29 @@ def import_sample_exams() -> Dict[str, Any]:
                 "source_file": fname,
             }
             bank.append(record)
+            newly_added_records.append(record)
             next_id += 1
             questions_added += 1
 
     if questions_added > 0:
         _save_bank(bank)
+        try:
+            from student_module.config import load_config as _load_student_cfg
+            from student_module.data_access.question_vault import QuestionVault as _QuestionVault
+            from student_module.schemas.normalizer import SchemaNormalizer as _SchemaNormalizer
+
+            _cfg = _load_student_cfg(repo_root=BASE_DIR)
+            _vault = _QuestionVault(
+                config=_cfg,
+                normalizer=_SchemaNormalizer(_cfg.ma_tran_path, _cfg.glossary_path),
+            )
+            for _rec in newly_added_records:
+                try:
+                    _vault.register_exam_vault_item(_rec)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     return {
         "files_processed": total_files,

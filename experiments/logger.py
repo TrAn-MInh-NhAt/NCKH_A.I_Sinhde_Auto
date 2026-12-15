@@ -194,8 +194,8 @@ def log_generation_event(
         "inference_provider": str(inference_provider or "local_ollama"),
     }
     with _LOGGER_LOCK:
-        try:
-            with _cross_process_csv_lock(LOG_CSV_PATH):
+        with _cross_process_csv_lock(LOG_CSV_PATH):
+            try:
                 existing: list[dict[str, Any]] = [
                     dict(r) for r in _read_existing_rows_unlocked(LOG_CSV_PATH)
                 ]
@@ -207,20 +207,20 @@ def log_generation_event(
                         os.remove(PENDING_MERGE_PATH)
                     except OSError:
                         pass
-        except PermissionError:
-            _enqueue_pending_action({"op": "append", "row": row})
-            print(
-                f"   ⚠️ system_logs.csv đang bị khóa (Excel đang mở) -> đã xếp hàng chờ tự gộp tại {PENDING_MERGE_PATH}",
-                flush=True,
-            )
+            except PermissionError:
+                _enqueue_pending_action({"op": "append", "row": row})
+                print(
+                    f"   ⚠️ system_logs.csv đang bị khóa (Excel đang mở) -> đã xếp hàng chờ tự gộp tại {PENDING_MERGE_PATH}",
+                    flush=True,
+                )
     return row
 
 
 def update_approval_status(timestamp: str, trang_thai_duyet: str = "DA_DUYET") -> bool:
     """Cập nhật nguyên tử trạng thái phê duyệt của dòng log theo timestamp (khi Giáo viên bấm Phê duyệt)."""
     with _LOGGER_LOCK:
-        try:
-            with _cross_process_csv_lock(LOG_CSV_PATH):
+        with _cross_process_csv_lock(LOG_CSV_PATH):
+            try:
                 if not os.path.exists(LOG_CSV_PATH) and not os.path.exists(PENDING_MERGE_PATH):
                     return False
                 rows: list[dict[str, Any]] = [
@@ -241,33 +241,36 @@ def update_approval_status(timestamp: str, trang_thai_duyet: str = "DA_DUYET") -
                         except OSError:
                             pass
                 return updated
-        except PermissionError:
-            _enqueue_pending_action(
-                {
-                    "op": "update_status",
-                    "timestamp": timestamp,
-                    "trang_thai_duyet": trang_thai_duyet,
-                }
-            )
-            return True
+            except PermissionError:
+                _enqueue_pending_action(
+                    {
+                        "op": "update_status",
+                        "timestamp": timestamp,
+                        "trang_thai_duyet": trang_thai_duyet,
+                    }
+                )
+                return True
 
 
 def read_logs() -> list[dict[str, str]]:
-    """Đọc toàn bộ lịch sử log thực nghiệm (kèm các bản ghi đang chờ gộp nếu có)."""
+    """Đọc toàn bộ lịch sử log thực nghiệm (kèm gộp nguyên tử không mất bản ghi nếu có hàng đợi chờ)."""
     with _LOGGER_LOCK:
-        rows: list[dict[str, Any]] = [
-            dict(r) for r in _read_existing_rows_unlocked(LOG_CSV_PATH)
-        ]
-        rows, drained = _drain_pending_into_rows(rows)
-        if drained:
+        with _cross_process_csv_lock(LOG_CSV_PATH):
             try:
-                with _cross_process_csv_lock(LOG_CSV_PATH):
+                rows: list[dict[str, Any]] = [
+                    dict(r) for r in _read_existing_rows_unlocked(LOG_CSV_PATH)
+                ]
+            except PermissionError:
+                rows = []
+            rows, drained = _drain_pending_into_rows(rows)
+            if drained:
+                try:
                     _atomic_write_csv_rows(LOG_CSV_PATH, rows)
                     if os.path.exists(PENDING_MERGE_PATH):
                         os.remove(PENDING_MERGE_PATH)
-            except OSError:
-                pass
-        return [{k: str(v) for k, v in _normalize_row(r).items()} for r in rows]
+                except OSError:
+                    pass
+            return [{k: str(v) for k, v in _normalize_row(r).items()} for r in rows]
 
 
 if __name__ == "__main__":

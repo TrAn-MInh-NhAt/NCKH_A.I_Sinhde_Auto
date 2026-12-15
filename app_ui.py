@@ -34,25 +34,30 @@ def _get_gpu_vram_lock() -> threading.Lock:
 def _acquire_vram_slot():
     """
     Đảm bảo tại mỗi thời điểm chỉ có 1 yêu cầu gọi Ollama/Embedding chạy trên GPU 4GB VRAM:
-    kết hợp khóa nội tiến trình `threading.Lock` với hàng đợi vé FIFO liên tiến trình
-    `VRAMCoordinator` (`data/.gpu_vram.lock`, re-entrant theo luồng).
+    tuân thủ đúng thứ tự khóa `VRAMCoordinator` FIFO (`data/.gpu_vram.lock`, re-entrant theo luồng)
+    trước `threading.Lock` nội tiến trình để không bao giờ đảo thứ tự khóa với Tab 2 Học sinh.
     """
-    from core.retriever import reentrant_vram_guard
+    from core.retriever import get_shared_vram_coordinator, reentrant_vram_guard
 
     lock = _get_gpu_vram_lock()
-    acquired = lock.acquire(blocking=False)
-    if not acquired:
+    coord = get_shared_vram_coordinator()
+    is_busy = lock.locked() or (
+        coord is not None and hasattr(coord, "is_busy") and bool(coord.is_busy())
+    )
+    wait_box = None
+    if is_busy:
         wait_box = st.empty()
         wait_box.warning(
             "⏳ Hệ thống đang xử lý lượt yêu cầu trước đó trên GPU 4GB VRAM, vui lòng đợi trong giây lát..."
         )
+    with reentrant_vram_guard():
         lock.acquire(blocking=True)
-        wait_box.empty()
-    try:
-        with reentrant_vram_guard():
+        try:
+            if wait_box is not None:
+                wait_box.empty()
             yield
-    finally:
-        lock.release()
+        finally:
+            lock.release()
 
 # --- TỰ ĐỘNG NẠP LẠI MODULE CORE NẾU TIẾN TRÌNH STREAMLIT CŨ ĐANG CACHE BẢN THUẦN LLM ---
 def _ensure_neuro_symbolic_modules_loaded() -> None:
@@ -588,10 +593,17 @@ def _build_exam_html_preview(
         """
     )
 
+    preview_point_map = _get_point_map(exam_pkg.get("point_overrides"))
+    p_mcq = float(bang_diem.get("MCQ", {}).get("diem_moi_cau", preview_point_map["MCQ"]))
+    p_tf = float(bang_diem.get("TRUE_FALSE", {}).get("diem_moi_cau", preview_point_map["TRUE_FALSE"]))
+    p_sa = float(bang_diem.get("SHORT_ANSWER", {}).get("diem_moi_cau", preview_point_map["SHORT_ANSWER"]))
+    p_ec = float(bang_diem.get("ESSAY_CODE", {}).get("diem_moi_cau", preview_point_map["ESSAY_CODE"]))
+    tf_scale = round(p_tf / 1.0, 4)
+
     if mcq_items:
         body.append(
             f'<div class="sec-title">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn '
-            f'({len(mcq_items)} câu – 0.25 điểm/câu). Thí sinh chỉ chọn một phương án đúng nhất.</div>'
+            f'({len(mcq_items)} câu – {p_mcq:g} điểm/câu). Thí sinh chỉ chọn một phương án đúng nhất.</div>'
         )
         for idx, item in enumerate(mcq_items, 1):
             q = item.get("question_json", {})
@@ -608,12 +620,18 @@ def _build_exam_html_preview(
 
     if tf_items:
         body.append(
-            f'<div class="sec-title">PHẦN II. Câu trắc nghiệm Đúng/Sai ({len(tf_items)} câu – tối đa 1.0 điểm/câu; '
-            f'chấm bậc thang: đúng 1 ý 0.1đ, 2 ý 0.25đ, 3 ý 0.5đ, 4 ý 1.0đ).</div>'
+            f'<div class="sec-title">PHẦN II. Câu trắc nghiệm Đúng/Sai ({len(tf_items)} câu – tối đa {p_tf:g} điểm/câu; '
+            f'chấm bậc thang: đúng 1 ý {0.1 * tf_scale:g}đ, 2 ý {0.25 * tf_scale:g}đ, 3 ý {0.5 * tf_scale:g}đ, 4 ý {1.0 * tf_scale:g}đ).</div>'
         )
         for idx, item in enumerate(tf_items, 1):
             q = item.get("question_json", {})
-            body.append(_format_mixed_html(q.get("cau_hoi_chung", ""), prefix_bold=f"Câu {idx}. "))
+            nhanh = str(item.get("phan_nhanh") or "").strip()
+            nhanh_prefix = ""
+            if nhanh == "PHAN_CHUNG":
+                nhanh_prefix = "[Phần chung] "
+            elif nhanh == "DINH_HUONG_CS_ICT":
+                nhanh_prefix = "[Phần định hướng CS/ICT] "
+            body.append(_format_mixed_html(q.get("cau_hoi_chung", ""), prefix_bold=f"Câu {idx}. {nhanh_prefix}"))
             for letter in ("a", "b", "c", "d"):
                 obj = q.get(letter) or {}
                 md = obj.get("menh_de", "") if isinstance(obj, dict) else str(obj)
@@ -621,7 +639,7 @@ def _build_exam_html_preview(
 
     if sa_items:
         body.append(
-            f'<div class="sec-title">PHẦN III. Câu trắc nghiệm Trả lời ngắn ({len(sa_items)} câu – 0.5 điểm/câu).</div>'
+            f'<div class="sec-title">PHẦN III. Câu trắc nghiệm Trả lời ngắn ({len(sa_items)} câu – {p_sa:g} điểm/câu).</div>'
         )
         for idx, item in enumerate(sa_items, 1):
             q = item.get("question_json", {})
@@ -630,7 +648,7 @@ def _build_exam_html_preview(
 
     if ec_items:
         body.append(
-            f'<div class="sec-title">PHẦN IV. Tự luận lập trình Python ({len(ec_items)} câu – 1.0 điểm/câu).</div>'
+            f'<div class="sec-title">PHẦN IV. Tự luận lập trình Python ({len(ec_items)} câu – {p_ec:g} điểm/câu).</div>'
         )
         for idx, item in enumerate(ec_items, 1):
             q = item.get("question_json", {})
@@ -666,18 +684,21 @@ def _build_exam_html_preview(
         )
 
     if mcq_items:
-        body.append('<div class="sec-title">I. ĐÁP ÁN PHẦN I – TRẮC NGHIỆM NHIỀU LỰA CHỌN (0.25đ/câu)</div>')
+        body.append(f'<div class="sec-title">I. ĐÁP ÁN PHẦN I – TRẮC NGHIỆM NHIỀU LỰA CHỌN ({p_mcq:g}đ/câu)</div>')
         for idx, item in enumerate(mcq_items, 1):
             q = item.get("question_json", {})
             ans = str(q.get("dap_an", "A")).strip().upper()
             body.append(
                 f'<p class="q-line"><b>Câu {idx} ({html.escape(str(item.get("bai_hoc", "")))} – '
-                f'{html.escape(str(item.get("muc_do", "")))}): Đáp án {html.escape(ans)} (0.25đ).</b> '
+                f'{html.escape(str(item.get("muc_do", "")))}): Đáp án {html.escape(ans)} ({p_mcq:g}đ).</b> '
                 f'Giải thích: {html.escape(str(q.get("giai_thich", "")))}</p>'
             )
 
     if tf_items:
-        body.append('<div class="sec-title">II. ĐÁP ÁN PHẦN II – TRẮC NGHIỆM ĐÚNG/SAI (Bậc thang 0.1–0.25–0.5–1.0đ)</div>')
+        body.append(
+            f'<div class="sec-title">II. ĐÁP ÁN PHẦN II – TRẮC NGHIỆM ĐÚNG/SAI '
+            f'(Bậc thang {0.1 * tf_scale:g}–{0.25 * tf_scale:g}–{0.5 * tf_scale:g}–{1.0 * tf_scale:g}đ)</div>'
+        )
         for idx, item in enumerate(tf_items, 1):
             q = item.get("question_json", {})
             body.append(
@@ -691,17 +712,17 @@ def _build_exam_html_preview(
                 body.append(f'<div class="opt-line"><b>{letter}) {html.escape(str(da))}:</b> {html.escape(str(gt))}</div>')
 
     if sa_items:
-        body.append('<div class="sec-title">III. ĐÁP ÁN PHẦN III – TRẢ LỜI NGẮN (0.5đ/câu)</div>')
+        body.append(f'<div class="sec-title">III. ĐÁP ÁN PHẦN III – TRẢ LỜI NGẮN ({p_sa:g}đ/câu)</div>')
         for idx, item in enumerate(sa_items, 1):
             q = item.get("question_json", {})
             body.append(
                 f'<p class="q-line"><b>Câu {idx} ({html.escape(str(item.get("bai_hoc", "")))} – '
-                f'{html.escape(str(item.get("muc_do", "")))}): Đáp án = {html.escape(str(q.get("dap_an_ngan", "")))} (0.5đ).</b> '
+                f'{html.escape(str(item.get("muc_do", "")))}): Đáp án = {html.escape(str(q.get("dap_an_ngan", "")))} ({p_sa:g}đ).</b> '
                 f'Giải thích: {html.escape(str(q.get("giai_thich", "")))}</p>'
             )
 
     if ec_items:
-        body.append('<div class="sec-title">IV. ĐÁP ÁN &amp; RUBRIC PHẦN IV – TỰ LUẬN LẬP TRÌNH PYTHON (1.0đ/câu)</div>')
+        body.append(f'<div class="sec-title">IV. ĐÁP ÁN &amp; RUBRIC PHẦN IV – TỰ LUẬN LẬP TRÌNH PYTHON ({p_ec:g}đ/câu)</div>')
         for idx, item in enumerate(ec_items, 1):
             q = item.get("question_json", {})
             body.append(

@@ -28,6 +28,7 @@ from core.retriever import (
     generate_problem_seed,
     normalize_lesson_name,
     estimate_tokens,
+    reentrant_vram_guard,
 )
 from core.symbolic_engine import _build_registry
 
@@ -686,11 +687,12 @@ def _unload_embedding_vram() -> bool:
     if is_ollama_temporarily_down():
         return False
     try:
-        resp = requests.post(
-            f"{OLLAMA_BASE_URL}/api/embed",
-            json={"model": "nomic-embed-text", "keep_alive": 0},
-            timeout=(1.5, 10.0),
-        )
+        with reentrant_vram_guard():
+            resp = requests.post(
+                f"{OLLAMA_BASE_URL}/api/embed",
+                json={"model": "nomic-embed-text", "keep_alive": 0},
+                timeout=(1.5, 10.0),
+            )
         ok = resp.status_code == 200
         print(
             f"[VRAM CLEANUP] Giải phóng nomic-embed-text (keep_alive=0): {'OK' if ok else f'HTTP {resp.status_code}'}",
@@ -711,11 +713,12 @@ def _unload_llm_vram(model_name: str = MODEL_NAME) -> bool:
     if is_ollama_temporarily_down():
         return False
     try:
-        resp = requests.post(
-            f"{OLLAMA_BASE_URL}/api/generate",
-            json={"model": model_name, "keep_alive": 0},
-            timeout=(1.5, 10.0),
-        )
+        with reentrant_vram_guard():
+            resp = requests.post(
+                f"{OLLAMA_BASE_URL}/api/generate",
+                json={"model": model_name, "keep_alive": 0},
+                timeout=(1.5, 10.0),
+            )
         ok = resp.status_code == 200
         print(
             f"[VRAM CLEANUP] Giải phóng {model_name} (keep_alive=0): {'OK' if ok else f'HTTP {resp.status_code}'}",
@@ -1167,16 +1170,27 @@ def _assemble_exam_core(
         f"TLN {point_map['SHORT_ANSWER']:g}đ | Code {point_map['ESSAY_CODE']:g}đ)"
     )
 
-    # Xáo trộn ngẫu nhiên thứ tự các câu hỏi bên trong từng phần (Phần I, II, III, IV)
+    # Xáo trộn ngẫu nhiên thứ tự các câu hỏi bên trong từng phần (Phần I, II, III, IV),
+    # bảo toàn nghiêm ngặt thứ tự Phần chung -> Phần định hướng CS/ICT cho đề QĐ 764
     final_items = reviewed.get("items", [])
     if final_items:
         mcq_list = [x for x in final_items if x.get("loai_cau_hoi") == "MCQ"]
-        tf_list = [x for x in final_items if x.get("loai_cau_hoi") == "TRUE_FALSE"]
+        tf_raw = [x for x in final_items if x.get("loai_cau_hoi") == "TRUE_FALSE"]
         sa_list = [x for x in final_items if x.get("loai_cau_hoi") == "SHORT_ANSWER"]
         ec_list = [x for x in final_items if x.get("loai_cau_hoi") == "ESSAY_CODE"]
 
         random.shuffle(mcq_list)
-        random.shuffle(tf_list)
+        tf_common = [x for x in tf_raw if str(x.get("phan_nhanh") or "").strip() == "PHAN_CHUNG"]
+        tf_untagged = [x for x in tf_raw if not str(x.get("phan_nhanh") or "").strip()]
+        tf_branch = [
+            x
+            for x in tf_raw
+            if str(x.get("phan_nhanh") or "").strip() not in ("", "PHAN_CHUNG")
+        ]
+        random.shuffle(tf_common)
+        random.shuffle(tf_untagged)
+        random.shuffle(tf_branch)
+        tf_list = tf_common + tf_untagged + tf_branch
         random.shuffle(sa_list)
         random.shuffle(ec_list)
 
