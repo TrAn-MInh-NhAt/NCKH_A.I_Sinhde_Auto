@@ -980,11 +980,21 @@ class SchemaNormalizer:
         loai = normalize_question_type(item.public.loai_cau_hoi)
         muc_do = normalize_difficulty(item.public.muc_do, loai_cau_hoi=loai)
 
-        norm_stem = item.norm_stem or normalize_stem_text(
-            item.public.stem
-            or "\n".join(p for p in (item.public.tinh_huong, item.public.yeu_cau_hoc_sinh) if p)
+        effective_stem = item.public.stem.strip()
+        if not effective_stem and loai == "ESSAY_CODE":
+            effective_stem = "\n".join(
+                p.strip()
+                for p in (item.public.tinh_huong, item.public.yeu_cau_hoc_sinh)
+                if p and p.strip()
+            )
+        recomputed_norm_stem = normalize_stem_text(effective_stem)
+        norm_stem = recomputed_norm_stem or item.norm_stem
+        stem_changed = bool(item.norm_stem and recomputed_norm_stem and recomputed_norm_stem != item.norm_stem)
+        content_uid = (
+            compute_content_uid(bai_hoc, loai, norm_stem)
+            if (not item.public.content_uid or stem_changed)
+            else item.public.content_uid
         )
-        content_uid = item.public.content_uid or compute_content_uid(bai_hoc, loai, norm_stem)
         item_id = self._disambiguate_item_id(item.public.item_id, content_uid, seen_item_ids)
         chi_bao_nlc = (
             item.public.chi_bao_NLc
@@ -1012,9 +1022,10 @@ class SchemaNormalizer:
         extra_parts = list(item.public.choices.values()) + list(
             item.public.tf_statements.values()
         )
-        param_fp = item.param_fingerprint or compute_param_fingerprint(
-            bai_hoc, loai, item.public.stem, extra_text="\n".join(extra_parts)
+        recomputed_fp = compute_param_fingerprint(
+            bai_hoc, loai, effective_stem, extra_text="\n".join(extra_parts)
         )
+        param_fp = recomputed_fp if (not item.param_fingerprint or stem_changed) else item.param_fingerprint
 
         has_exec = item.has_executable_oracle
         quarantined = item.quarantined
@@ -1025,6 +1036,8 @@ class SchemaNormalizer:
                 has_exec = False
                 quarantined = True
                 q_reason = q_reason or stub_reason
+            else:
+                has_exec = True
 
         pub_dict = item.public.to_dict()
         pub_dict.update(
@@ -1034,6 +1047,7 @@ class SchemaNormalizer:
                 "bai_hoc": bai_hoc,
                 "loai_cau_hoi": loai,
                 "muc_do": muc_do,
+                "stem": effective_stem,
                 "chi_bao_NLc": list(chi_bao_nlc),
                 "usage_scope": scope,
                 "public_rubric_summary": list(public_rubric_summary),

@@ -25,7 +25,7 @@ from student_module.adaptive import AdaptiveRecommender, MasteryEngine
 from student_module.config import VALID_LESSONS, StudentModuleConfig, default_repo_root
 from student_module.data_access import QuestionVault, SGKStore, TelemetryStorage
 from student_module.inference import DeterministicTemplateAdapter
-from student_module.schemas.models import ATTEMPT_COLUMNS
+from student_module.schemas.models import ATTEMPT_COLUMNS, ATTEMPT_EXTENDED_COLUMNS
 from student_module.tutoring import (
     ExamSessionService,
     S0_UNATTEMPTED,
@@ -405,6 +405,402 @@ render_student_portal(config=cfg, embedded=True)
         self.assertFalse(verify_teacher_access(self.config, self.storage, ""))
         self.assertFalse(verify_teacher_access(self.config, self.storage, "123456"))
         self.assertTrue(verify_teacher_access(self.config, self.storage, "PIN_GV_E2E_2026"))
+
+    def test_streamlit_apptest_teacher_pin_unlock_create_pretest_and_exam_tab_flow(self) -> None:
+        """
+        AppTest E2E thực tế:
+        1. Nhập sai PIN -> bị từ chối, không mở bảng quản trị.
+        2. Nhập đúng `STUDENT_TEACHER_PIN` -> mở khóa Tab Quản trị Giáo viên, render trọn vẹn
+           0 lỗi (bao gồm `export_spss_csv_bytes(extended=False)`, `extended=True`, `export_db_bytes`).
+        3. Tạo 1 bài kiểm tra `PRE_TEST` ngay trên Tab Quản trị Giáo viên (không làm hao hụt Vault B).
+        4. Chuyển sang Tab Kiểm tra Độc lập (`at.tabs[1]`), hiển thị đề thi 4 dạng (MCQ, TRUE_FALSE,
+           SHORT_ANSWER, ESSAY_CODE), khóa 100% gợi ý Socratic, lưu nháp, nộp bài đạt 10.00/10.00
+           và bảo toàn 0.000000 nhiễu Elo luyện tập.
+        """
+        import json as _json
+        from streamlit.testing.v1 import AppTest
+
+        sid = "HS_10A1_05"
+        prac_path = self.tmp_dir / "adm_practice_vault.json"
+        exam_path = self.tmp_dir / "adm_exam_vault.json"
+        recent_path = self.tmp_dir / "adm_practice_recent.json"
+        db_path = self.tmp_dir / "adm_telemetry.db"
+        red_path = self.tmp_dir / "adm_redaction.jsonl"
+        lock_path = self.tmp_dir / ".adm_vram.lock"
+
+        app_script = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, r"{self.repo_root}")
+import streamlit as st
+from student_module.config import StudentModuleConfig
+from student_module.ui.streamlit_views import render_student_portal, _k
+
+cfg = StudentModuleConfig(
+    repo_root=Path(r"{self.repo_root}"),
+    deployment_env="dev",
+    inference_mode="deterministic_offline",
+    teacher_pin="PIN_GV_E2E_2026",
+    practice_vault_path=Path(r"{prac_path}"),
+    exam_vault_path=Path(r"{exam_path}"),
+    practice_recent_path=Path(r"{recent_path}"),
+    legacy_question_bank_path=Path(r"{self.tmp_dir / 'empty_legacy_bank.json'}"),
+    telemetry_db_path=Path(r"{db_path}"),
+    redaction_audit_path=Path(r"{red_path}"),
+    vram_lock_path=Path(r"{lock_path}"),
+)
+st.session_state.setdefault(_k("student_id"), "{sid}")
+render_student_portal(config=cfg)
+"""
+        at = AppTest.from_string(app_script, default_timeout=30)
+        at.run()
+        self.assertEqual(len(at.exception), 0, f"Initial render exceptions: {at.exception}")
+        self.assertEqual(len(at.tabs), 4)
+
+        # Ghi nhận số câu Vault B ban đầu trước khi tạo đề Vault A
+        check_cfg = StudentModuleConfig(
+            repo_root=self.repo_root,
+            inference_mode="deterministic_offline",
+            practice_vault_path=prac_path,
+            exam_vault_path=exam_path,
+            practice_recent_path=recent_path,
+            legacy_question_bank_path=self.tmp_dir / "empty_legacy_bank.json",
+            telemetry_db_path=db_path,
+        )
+        vault_before = QuestionVault(check_cfg)
+        initial_vault_b_count = vault_before.practice_count
+        self.assertGreaterEqual(initial_vault_b_count, 60)
+
+        # 1. Nhập sai PIN -> bị chặn, không mở khóa
+        at.text_input(key=_k("teacher_pin_input")).set_value("WRONG_PIN_000").run()
+        at.button(key=_k("teacher_pin_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertFalse(
+            at.session_state[_k("teacher_authenticated")]
+            if _k("teacher_authenticated") in at.session_state
+            else False
+        )
+        self.assertTrue(
+            any("Từ chối truy cập" in e.value for e in at.tabs[3].error),
+            f"Phải báo lỗi từ chối PIN sai: {at.tabs[3].error}",
+        )
+
+        # 2. Nhập đúng STUDENT_TEACHER_PIN -> mở khóa Tab Quản trị Giáo viên & render 0 lỗi
+        at.text_input(key=_k("teacher_pin_input")).set_value("PIN_GV_E2E_2026").run()
+        at.button(key=_k("teacher_pin_btn")).click().run()
+        self.assertEqual(
+            len(at.exception),
+            0,
+            f"Admin unlock render exceptions: {at.exception}",
+        )
+        self.assertTrue(at.session_state[_k("teacher_authenticated")])
+        self.assertTrue(
+            any("Đã xác thực quyền Quản trị Giáo viên" in s.value for s in at.tabs[3].success)
+        )
+
+        # 3. Tạo 1 bài kiểm tra PRE_TEST ngay trên Tab Quản trị Giáo viên
+        pre_aid = "PRE_TIN10_APPTEST"
+        at.selectbox(key=_k("admin_exam_mode")).select("PRE_TEST").run()
+        at.text_input(key=_k("admin_exam_id")).set_value(pre_aid).run()
+        at.text_input(key=_k("admin_exam_title")).set_value("Đề Pre-test Chủ đề F (AppTest)").run()
+        at.number_input(key=_k("admin_exam_minutes")).set_value(25).run()
+        at.number_input(key=_k("admin_exam_qcount")).set_value(4).run()
+        at.button(key=_k("admin_create_exam_btn")).click().run()
+        self.assertEqual(
+            len(at.exception),
+            0,
+            f"Create PRE_TEST exceptions: {at.exception}",
+        )
+        self.assertTrue(
+            any(pre_aid in s.value for s in at.tabs[3].success),
+            f"Phải xác nhận tạo thành công {pre_aid}: {at.tabs[3].success}",
+        )
+
+        # Kiểm chứng Vault B không mất bất kỳ câu luyện tập nào sau khi khởi tạo đề Vault A
+        vault_after = QuestionVault(check_cfg)
+        self.assertEqual(vault_after.practice_count, initial_vault_b_count)
+        self.assertEqual(len(vault_after.list_exam_vault_canonical_items()), 4)
+
+        # 4. Chuyển sang Tab Kiểm tra Độc lập (`at.tabs[1]`): thấy đề PRE_TEST & bấm Bắt đầu làm bài
+        exam_tab = at.tabs[1]
+        sel_widget = at.selectbox(key=_sk(sid, "exam_select_aid"))
+        self.assertTrue(
+            any("Đề Pre-test Chủ đề F (AppTest)" in str(opt) for opt in sel_widget.options),
+            f"Selectbox Tab Thi phải hiển thị đề vừa tạo: {sel_widget.options}",
+        )
+        self.assertEqual(sel_widget.value, pre_aid)
+
+        start_btn_key = _sk(sid, f"start_exam_{pre_aid}")
+        at.button(key=start_btn_key).click().run()
+        self.assertEqual(
+            len(at.exception),
+            0,
+            f"Start PRE_TEST in exam tab exceptions: {at.exception}",
+        )
+
+        # Kiểm chứng Tab Kiểm tra Độc lập hiển thị đầy đủ đồng hồ Server, khóa Socratic và 4 câu đề thi
+        exam_tab = at.tabs[1]
+        self.assertTrue(
+            any("Gợi ý Socratic: **ĐÃ KHÓA**" in w.value for w in exam_tab.warning),
+            f"Phải hiển thị banner khóa Socratic trong Tab Thi: {exam_tab.warning}",
+        )
+        exam_markdown_blob = "\n".join(m.value for m in exam_tab.markdown)
+        for q_idx in (1, 2, 3, 4):
+            self.assertIn(f"**Câu {q_idx} (", exam_markdown_blob)
+        exam_button_keys = [b.key for b in exam_tab.button]
+        self.assertFalse(
+            any("hint_t" in (k or "") for k in exam_button_keys),
+            f"Tab Kiểm tra Độc lập tuyệt đối không được có nút gợi ý Socratic: {exam_button_keys}",
+        )
+
+        # Điền đáp án đúng cho cả 4 dạng câu hỏi (MCQ, TRUE_FALSE, SHORT_ANSWER, ESSAY_CODE) trên giao diện Thi
+        for exam_item in vault_after.list_exam_vault_canonical_items():
+            uid = exam_item.public.content_uid
+            qtype = exam_item.public.loai_cau_hoi
+            if qtype == "MCQ":
+                at.radio(key=_sk(sid, f"exam_ans_{pre_aid}_{uid}")).set_value(
+                    exam_item.secret.dap_an
+                ).run()
+            elif qtype == "TRUE_FALSE":
+                for sub_k, truth_val in sorted(exam_item.secret.tf_truth_map.items()):
+                    at.radio(
+                        key=_sk(sid, f"exam_ans_{pre_aid}_{uid}_{sub_k}")
+                    ).set_value("Đúng" if truth_val else "Sai").run()
+            elif qtype == "SHORT_ANSWER":
+                at.text_input(key=_sk(sid, f"exam_ans_{pre_aid}_{uid}")).set_value(
+                    exam_item.secret.dap_an_ngan
+                ).run()
+            elif qtype == "ESSAY_CODE":
+                at.text_area(key=_sk(sid, f"exam_ans_{pre_aid}_{uid}")).set_value(
+                    exam_item.secret.dap_an_mau
+                ).run()
+
+        # Bấm Lưu nháp rồi Nộp bài kiểm tra chính thức
+        at.button(key=_sk(sid, f"exam_save_{pre_aid}")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Save draft exceptions: {at.exception}")
+        self.assertTrue(
+            any("Đã lưu nháp" in s.value for s in at.tabs[1].success)
+        )
+
+        at.button(key=_sk(sid, f"exam_submit_{pre_aid}")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Submit exam exceptions: {at.exception}")
+        self.assertTrue(
+            any("10.00 / 10.00" in s.value for s in at.tabs[1].success),
+            f"Phải chấm đạt 10.00 / 10.00 cho 4 dạng câu hỏi: {at.tabs[1].success}",
+        )
+
+        # Kiểm chứng file CSV SPSS 25 cột & 29 cột mở rộng + 0.000000 nhiễm Elo luyện tập
+        live_storage = TelemetryStorage(db_path)
+        try:
+            rows_25 = list(
+                csv.reader(
+                    io.StringIO(
+                        live_storage.export_spss_csv_bytes(extended=False).decode("utf-8-sig")
+                    )
+                )
+            )
+            self.assertEqual(tuple(rows_25[0]), ATTEMPT_COLUMNS)
+            self.assertEqual(len(rows_25), 5)  # header + 4 câu PRE_TEST
+
+            rows_29 = list(
+                csv.DictReader(
+                    io.StringIO(
+                        live_storage.export_spss_csv_bytes(extended=True).decode("utf-8-sig")
+                    )
+                )
+            )
+            self.assertEqual(tuple(rows_29[0].keys()), ATTEMPT_EXTENDED_COLUMNS)
+            self.assertTrue(all(r["assessment_mode"] == "PRE_TEST" for r in rows_29))
+            self.assertTrue(all(r["assignment_id"] == pre_aid for r in rows_29))
+
+            prof = MasteryEngine(live_storage).get_student_profile(sid, refresh=True)
+            self.assertTrue(all(s.n_items == 0 for s in prof["lessons"]))
+        finally:
+            live_storage.close()
+
+    def test_streamlit_apptest_admin_release_quarantine_mastery_and_logout(self) -> None:
+        """
+        AppTest kiểm thử trọn vẹn các nút còn lại sau khi mở khóa Quản trị Giáo viên:
+        - Hàng đợi Kiểm dịch (`quarantined_items`): sửa JSON câu `ESSAY_CODE` lỗi stub `pass` -> duyệt vào Vault B.
+        - Form Phát hành Câu hỏi mới vào Vault B (`teacher_release_form_v2`).
+        - Tab Hồ sơ Năng lực: tạo bộ bài bù lỗ hổng `60/20/20` (`btn_remediate_from_tab2`).
+        - Tab Luyện tập: tạo Bộ Chẩn đoán 8 câu (`btn_diag_pack`) & Bộ Ôn tập Thích ứng (`btn_adapt_pack`).
+        - Nút `Đăng xuất GV` (`teacher_logout_btn`).
+        """
+        import json as _json
+        from streamlit.testing.v1 import AppTest
+
+        sid = "HS_10A1_06"
+        prac_path = self.tmp_dir / "q_practice_vault.json"
+        exam_path = self.tmp_dir / "q_exam_vault.json"
+        recent_path = self.tmp_dir / "q_practice_recent.json"
+        db_path = self.tmp_dir / "q_telemetry.db"
+        red_path = self.tmp_dir / "q_redaction.jsonl"
+        lock_path = self.tmp_dir / ".q_vram.lock"
+
+        prep_cfg = StudentModuleConfig(
+            repo_root=self.repo_root,
+            deployment_env="dev",
+            inference_mode="deterministic_offline",
+            teacher_pin="PIN_GV_E2E_2026",
+            practice_vault_path=prac_path,
+            exam_vault_path=exam_path,
+            practice_recent_path=recent_path,
+            legacy_question_bank_path=self.tmp_dir / "empty_legacy_q.json",
+            telemetry_db_path=db_path,
+            redaction_audit_path=red_path,
+            vram_lock_path=lock_path,
+        )
+        prep_vault = QuestionVault(prep_cfg)
+        base_count = prep_vault.practice_count
+
+        # Đưa 1 câu ESSAY_CODE stub `pass` vào hàng đợi kiểm dịch trước khi mở AppTest
+        quarantined_raw = {
+            "id": "QUAR_STUB_EC_01",
+            "bai_hoc": "Bài 20",
+            "muc_do": "TH",
+            "loai_cau_hoi": "ESSAY_CODE",
+            "question_json": {
+                "tinh_huong": "Cho danh sách doanh_thu_ngay = [10, 25, 30].",
+                "yeu_cau_hoc_sinh": "Tính và in tổng các phần tử trong danh sách doanh_thu_ngay.",
+                "dap_an_mau": "pass",
+            },
+        }
+        with self.assertRaises(ValueError):
+            prep_vault.release_teacher_item_to_practice(quarantined_raw)
+        q_list = prep_vault.list_quarantined_items()
+        self.assertEqual(len(q_list), 1)
+        q_uid = q_list[0].public.content_uid
+
+        app_script = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, r"{self.repo_root}")
+import streamlit as st
+from student_module.config import StudentModuleConfig
+from student_module.ui.streamlit_views import render_student_portal, _k
+
+cfg = StudentModuleConfig(
+    repo_root=Path(r"{self.repo_root}"),
+    deployment_env="dev",
+    inference_mode="deterministic_offline",
+    teacher_pin="PIN_GV_E2E_2026",
+    practice_vault_path=Path(r"{prac_path}"),
+    exam_vault_path=Path(r"{exam_path}"),
+    practice_recent_path=Path(r"{recent_path}"),
+    legacy_question_bank_path=Path(r"{self.tmp_dir / 'empty_legacy_q.json'}"),
+    telemetry_db_path=Path(r"{db_path}"),
+    redaction_audit_path=Path(r"{red_path}"),
+    vram_lock_path=Path(r"{lock_path}"),
+)
+st.session_state.setdefault(_k("student_id"), "{sid}")
+render_student_portal(config=cfg)
+"""
+        at = AppTest.from_string(app_script, default_timeout=30)
+        at.run()
+        self.assertEqual(len(at.exception), 0)
+
+        # Mở khóa Quản trị Giáo viên
+        at.text_input(key=_k("teacher_pin_input")).set_value("PIN_GV_E2E_2026").run()
+        at.button(key=_k("teacher_pin_btn")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Admin unlock exceptions: {at.exception}")
+
+        # 1. Sửa JSON câu hỏi trong Hàng đợi Kiểm dịch & bấm Duyệt vào Vault B
+        fixed_dict = _json.loads(at.text_area(key=_k(f"quar_edit_{q_uid}")).value)
+        fixed_dict["secret"]["dap_an_mau"] = (
+            "doanh_thu_ngay = [10, 25, 30]\n"
+            "tong_dt = 0\n"
+            "for v in doanh_thu_ngay:\n"
+            "    tong_dt += v\n"
+            "print(tong_dt)\n"
+        )
+        fixed_dict["public"]["visible_tests"] = [
+            {
+                "name": "vis_1",
+                "is_hidden": False,
+                "var_overrides": {"doanh_thu_ngay": [10, 25, 30]},
+                "expected_stdout": "65",
+            }
+        ]
+        fixed_dict["secret"]["hidden_tests"] = [
+            {
+                "name": "hid_1",
+                "is_hidden": True,
+                "var_overrides": {"doanh_thu_ngay": [1, 2, 3]},
+                "expected_stdout": "6",
+            },
+            {
+                "name": "hid_2",
+                "is_hidden": True,
+                "var_overrides": {"doanh_thu_ngay": [0, 100]},
+                "expected_stdout": "100",
+            },
+        ]
+        at.text_area(key=_k(f"quar_edit_{q_uid}")).set_value(
+            _json.dumps(fixed_dict, ensure_ascii=False, indent=2)
+        ).run()
+        at.button(key=_k(f"quar_approve_{q_uid}")).click().run()
+        self.assertEqual(len(at.exception), 0, f"Quarantine approve exceptions: {at.exception}")
+
+        vault_reloaded = QuestionVault(prep_cfg)
+        self.assertEqual(len(vault_reloaded.list_quarantined_items()), 0)
+        self.assertEqual(vault_reloaded.practice_count, base_count + 1)
+
+        # 2. Kiểm tra báo lỗi khi tạo bài kiểm tra với Mã bài rỗng (edge case đầu vào rỗng)
+        at.text_input(key=_k("admin_exam_id")).set_value("   ").run()
+        at.button(key=_k("admin_create_exam_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertTrue(
+            any("Vui lòng nhập đầy đủ" in e.value for e in at.tabs[3].error),
+            f"Phải báo lỗi khi Mã bài kiểm tra rỗng: {at.tabs[3].error}",
+        )
+
+        # 3. Phát hành đủ cả 4 dạng câu hỏi (MCQ, TRUE_FALSE, SHORT_ANSWER, ESSAY_CODE) từ Form Giáo viên vào Vault B
+        for idx_t, qtype in enumerate(("MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE"), start=1):
+            at.selectbox(key=_k("rel_qtype_select")).select(qtype).run()
+            self.assertEqual(len(at.exception), 0, f"Select {qtype} exceptions: {at.exception}")
+            release_submit_btns = [
+                b for b in at.tabs[3].button if "Kiểm chứng & Phát hành vào Vault B" in b.label
+            ]
+            self.assertEqual(len(release_submit_btns), 1)
+            release_submit_btns[0].click().run()
+            self.assertEqual(len(at.exception), 0, f"Release {qtype} exceptions: {at.exception}")
+
+        vault_after_rel = QuestionVault(prep_cfg)
+        self.assertEqual(vault_after_rel.practice_count, base_count + 1 + 4)
+
+        # 4. Kiểm thử toàn bộ các nút ở Tab Hồ sơ Năng lực & 3 chế độ ở Tab Luyện tập (kể cả lọc rỗng & chuyển câu)
+        at.button(key=_sk(sid, "btn_remediate_from_tab2")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertGreater(len(at.session_state[_sk(sid, "active_queue")]), 1)
+
+        at.button(key=_sk(sid, "nav_next")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertEqual(at.session_state[_sk(sid, "active_index")], 1)
+        at.button(key=_sk(sid, "nav_prev")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertEqual(at.session_state[_sk(sid, "active_index")], 0)
+
+        at.radio(key=_sk(sid, "practice_mode_radio")).set_value(
+            "Bộ Chẩn đoán Khởi đầu (8 câu)"
+        ).run()
+        at.button(key=_sk(sid, "btn_diag_pack")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertEqual(len(at.session_state[_sk(sid, "active_queue")]), 8)
+
+        at.radio(key=_sk(sid, "practice_mode_radio")).set_value(
+            "Lọc tự do theo Bài 16–32 / Dạng câu / Mức độ"
+        ).run()
+        at.selectbox(key=_sk(sid, "filter_lesson")).select("Bài 32").run()
+        at.selectbox(key=_sk(sid, "filter_type")).select("TRUE_FALSE").run()
+        at.selectbox(key=_sk(sid, "filter_diff")).select("VD").run()
+        at.button(key=_sk(sid, "btn_filter_load")).click().run()
+        self.assertEqual(len(at.exception), 0)
+
+        # 5. Đăng xuất Giáo viên
+        at.button(key=_k("teacher_logout_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertFalse(at.session_state[_k("teacher_authenticated")])
 
     def test_upstream_v300_safety_git_status_and_branch_boundary(self) -> None:
         """Kiểm tra cả git status --porcelain (kể cả untracked) lẫn git diff 2f44e1e trên nhánh student_module."""

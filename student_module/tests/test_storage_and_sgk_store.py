@@ -34,7 +34,11 @@ from student_module.data_access.storage import (
     SlidingWindowRateLimiter,
     TelemetryStorage,
 )
-from student_module.schemas.models import ATTEMPT_COLUMNS
+from student_module.schemas.models import (
+    ATTEMPT_COLUMNS,
+    ATTEMPT_EXTENDED_COLUMNS,
+    AttemptRecord,
+)
 from student_module.tutoring.tutor_service import TutorService
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -271,6 +275,130 @@ class TestTelemetryStorageV2AndConcurrency(unittest.TestCase):
         )
         with self.assertRaises(RateLimitExceededError):
             limiter_2.enforce("HS_10A1_20")
+
+    def test_export_spss_csv_bytes_supports_extended_flag_25_and_29_columns(self) -> None:
+        """Đồng bộ chữ ký `export_spss_csv_bytes(extended=False/True)` và `include_extended=True`."""
+        # CSDL rỗng vẫn xuất header chuẩn UTF-8-SIG 25 cột và 29 cột
+        empty_25 = self.storage.export_spss_csv_bytes(extended=False).decode("utf-8-sig")
+        empty_29 = self.storage.export_spss_csv_bytes(extended=True).decode("utf-8-sig")
+        import csv as _csv
+        import io as _io
+
+        self.assertEqual(tuple(next(_csv.reader(_io.StringIO(empty_25)))), ATTEMPT_COLUMNS)
+        self.assertEqual(tuple(next(_csv.reader(_io.StringIO(empty_29)))), ATTEMPT_EXTENDED_COLUMNS)
+
+        rec_practice = AttemptRecord(
+            attempt_id="ATT_PRAC_01",
+            student_pseudonym_id="HS_10A1_01",
+            content_uid="UID_PRAC_1",
+            item_id="SEED_MCQ_1",
+            blueprint_id="BP_B16_MCQ",
+            bai_hoc="Bài 16",
+            chi_bao_NLc_json='["CC1"]',
+            muc_do="NB",
+            loai_cau_hoi="MCQ",
+            attempt_seq=1,
+            ast_delta=1,
+            tier_unlocked=0,
+            sandbox_status="PASS",
+            error_type="",
+            error_line=None,
+            raw_score=1.0,
+            hint_adjusted_mastery=1.0,
+            hdi=0.0,
+            gaming_suspected=0,
+            dwell_sec=12.5,
+            latency_ms=3.2,
+            vram_lock_wait_ms=0.0,
+            leak_filter_triggered=0,
+            inference_provider="grader_only",
+            created_at="2026-12-15T08:00:00Z",
+            session_id="SES_PRAC_01",
+            assessment_mode="PRACTICE",
+            assignment_id="",
+            exam_code="",
+        )
+        rec_pretest = AttemptRecord(
+            attempt_id="EXA_PRE_01",
+            student_pseudonym_id="HS_10A1_01",
+            content_uid="UID_EXAM_1",
+            item_id="VAULTA_Q1",
+            blueprint_id="BP_B17_MCQ",
+            bai_hoc="Bài 17",
+            chi_bao_NLc_json='["CC1"]',
+            muc_do="TH",
+            loai_cau_hoi="MCQ",
+            attempt_seq=1,
+            ast_delta=1,
+            tier_unlocked=0,
+            sandbox_status="PASS",
+            error_type="",
+            error_line=None,
+            raw_score=1.0,
+            hint_adjusted_mastery=1.0,
+            hdi=0.0,
+            gaming_suspected=0,
+            dwell_sec=20.0,
+            latency_ms=1.5,
+            vram_lock_wait_ms=0.0,
+            leak_filter_triggered=0,
+            inference_provider="exam_grader_only",
+            created_at="2026-12-15T08:05:00Z",
+            session_id="EXS_PRE_01",
+            assessment_mode="PRE_TEST",
+            assignment_id="PRE_CHUDE_F_01",
+            exam_code="PRE_CHUDE_F_01-321",
+        )
+        self.storage.record_attempt(rec_practice)
+        self.storage.record_attempt(rec_pretest)
+
+        bytes_default = self.storage.export_spss_csv_bytes()
+        bytes_ext_false = self.storage.export_spss_csv_bytes(extended=False)
+        self.assertTrue(bytes_ext_false.startswith(b"\xef\xbb\xbf"))
+        self.assertEqual(bytes_default, bytes_ext_false)
+
+        rows_25 = list(_csv.reader(_io.StringIO(bytes_ext_false.decode("utf-8-sig"))))
+        self.assertEqual(len(rows_25[0]), 25)
+        self.assertEqual(tuple(rows_25[0]), ATTEMPT_COLUMNS)
+        self.assertEqual(len(rows_25), 3)
+
+        bytes_ext_true = self.storage.export_spss_csv_bytes(extended=True)
+        bytes_inc_ext = self.storage.export_spss_csv_bytes(include_extended=True)
+        self.assertEqual(bytes_ext_true, bytes_inc_ext)
+
+        dict_rows_29 = list(_csv.DictReader(_io.StringIO(bytes_ext_true.decode("utf-8-sig"))))
+        self.assertEqual(len(dict_rows_29), 2)
+        self.assertEqual(tuple(dict_rows_29[0].keys()), ATTEMPT_EXTENDED_COLUMNS)
+        self.assertEqual(len(dict_rows_29[0]), 29)
+        self.assertEqual(dict_rows_29[0]["assessment_mode"], "PRACTICE")
+        self.assertEqual(dict_rows_29[1]["session_id"], "EXS_PRE_01")
+        self.assertEqual(dict_rows_29[1]["assessment_mode"], "PRE_TEST")
+        self.assertEqual(dict_rows_29[1]["assignment_id"], "PRE_CHUDE_F_01")
+        self.assertEqual(dict_rows_29[1]["exam_code"], "PRE_CHUDE_F_01-321")
+
+        # Lọc riêng PRE_TEST và học sinh chưa có bản ghi
+        pre_only = list(
+            _csv.DictReader(
+                _io.StringIO(
+                    self.storage.export_spss_csv_bytes(
+                        extended=True, assessment_mode="PRE_TEST"
+                    ).decode("utf-8-sig")
+                )
+            )
+        )
+        self.assertEqual(len(pre_only), 1)
+        self.assertEqual(pre_only[0]["attempt_id"], "EXA_PRE_01")
+
+        unknown_hs = list(
+            _csv.DictReader(
+                _io.StringIO(
+                    self.storage.export_spss_csv_bytes(
+                        student_pseudonym_id="HS_10A9_99", extended=True
+                    ).decode("utf-8-sig")
+                )
+            )
+        )
+        self.assertEqual(unknown_hs, [])
 
 
 class TestSGKStoreReadOnlyAndGrounding(unittest.TestCase):

@@ -1090,8 +1090,17 @@ class AttemptRecord:
         """Trả về bộ 29 giá trị đúng thứ tự ATTEMPT_EXTENDED_COLUMNS cho SQLite v2."""
         return tuple(getattr(self, col) for col in ATTEMPT_EXTENDED_COLUMNS)
 
-    def to_dict(self, include_extended: bool = False) -> dict[str, Any]:
-        cols = ATTEMPT_EXTENDED_COLUMNS if include_extended else ATTEMPT_COLUMNS
+    def to_dict(
+        self,
+        include_extended: bool = False,
+        *,
+        extended: bool = False,
+    ) -> dict[str, Any]:
+        cols = (
+            ATTEMPT_EXTENDED_COLUMNS
+            if bool(include_extended or extended)
+            else ATTEMPT_COLUMNS
+        )
         return {col: getattr(self, col) for col in cols}
 
     @classmethod

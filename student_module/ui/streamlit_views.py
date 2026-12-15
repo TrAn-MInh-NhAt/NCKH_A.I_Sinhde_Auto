@@ -41,6 +41,7 @@ from student_module.data_access import (
     SGKStore,
     TelemetryStorage,
 )
+from student_module.data_access.storage import RateLimitExceededError
 from student_module.inference import VRAMCoordinator, create_inference_adapter
 from student_module.schemas.models import (
     DeterministicErrorDiagnosisPacket,
@@ -326,12 +327,19 @@ def _build_services(
         config.api_base_url,
         config.api_model,
         config.ollama_model,
+        config.classroom_passcode,
+        config.teacher_pin,
+        config.teacher_pin_hash,
+        config.rate_limit_per_min,
         str(config.telemetry_db_path),
         str(config.practice_vault_path),
         str(config.exam_vault_path),
+        str(config.legacy_question_bank_path),
+        str(config.redaction_audit_path),
     )
     if cache_key in st.session_state and st.session_state.get(sig_key) == sig:
         cached = st.session_state[cache_key]
+        cached["config"] = config
         cached["vault"].reload_if_changed()
         cached["nlc_labels"] = load_nlc_labels(config.ma_tran_path)
         return cached
@@ -793,19 +801,22 @@ def _render_question_workspace(
                     _sk(student_id, "item_start_ts"), {}
                 ).get(uid, time.monotonic())
                 dwell = max(0.0, time.monotonic() - start_ts)
-                with st.spinner("Đang chấm bài và phân tích AST..."):
-                    updated_sess, diag, gate_msg = tutor_service.submit_attempt(
-                        session=session,
-                        submission_payload=submitted_payload,
-                        dwell_sec=dwell,
+                try:
+                    with st.spinner("Đang chấm bài và phân tích AST..."):
+                        updated_sess, diag, gate_msg = tutor_service.submit_attempt(
+                            session=session,
+                            submission_payload=submitted_payload,
+                            dwell_sec=dwell,
+                        )
+                    st.session_state[_sk(student_id, "hint_sessions")][uid] = updated_sess
+                    st.session_state[_sk(student_id, f"last_gate_msg_{uid}")] = gate_msg
+                    st.session_state[_sk(student_id, f"last_gate_rejected_{uid}")] = (
+                        diag.status in ("GATE_REJECTED", "NON_CODE_REJECTED", "PING_PONG_REJECTED")
                     )
-                st.session_state[_sk(student_id, "hint_sessions")][uid] = updated_sess
-                st.session_state[_sk(student_id, f"last_gate_msg_{uid}")] = gate_msg
-                st.session_state[_sk(student_id, f"last_gate_rejected_{uid}")] = (
-                    diag.status in ("GATE_REJECTED", "NON_CODE_REJECTED", "PING_PONG_REJECTED")
-                )
-                st.session_state[_sk(student_id, "profile_needs_refresh")] = True
-                st.rerun()
+                    st.session_state[_sk(student_id, "profile_needs_refresh")] = True
+                    st.rerun()
+                except RateLimitExceededError as exc:
+                    st.warning(f"⏳ {exc}")
 
         gate_note = st.session_state.get(_sk(student_id, f"last_gate_msg_{uid}"))
         if gate_note:
@@ -896,7 +907,7 @@ def _render_question_workspace(
                         st.session_state[_sk(student_id, "hint_sessions")][uid] = updated_sess
                         st.session_state[_sk(student_id, "profile_needs_refresh")] = True
                         st.rerun()
-                    except (StateTransitionError, PermissionError) as exc:
+                    except (StateTransitionError, PermissionError, RateLimitExceededError) as exc:
                         st.warning(str(exc))
 
         next_tier = min(3, session.highest_tier_unlocked + 1)
@@ -940,7 +951,12 @@ def _render_question_workspace(
                             )
                         st.session_state[_sk(student_id, "hint_sessions")][uid] = updated_sess
                         st.rerun()
-                    except (StateTransitionError, PermissionError) as exc:
+                    except (
+                        StateTransitionError,
+                        PermissionError,
+                        RateLimitExceededError,
+                        ValueError,
+                    ) as exc:
                         st.warning(str(exc))
 
 
@@ -1194,8 +1210,10 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
             st.session_state[auth_key] = False
             st.rerun()
 
+    vault.reload_if_changed()
     practice_items = vault.get_public_items()
     quarantined_items = vault.list_quarantined_items()
+    vault_a_items = vault.list_exam_vault_canonical_items()
     audit_count = _count_redaction_audit_lines(config.redaction_audit_path)
 
     c1, c2, c3, c4 = st.columns(4)
@@ -1240,6 +1258,112 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
             key=_k("dl_sqlite_db"),
             use_container_width=True,
         )
+
+    exam_service = services.get("exam_service")
+    if exam_service is not None:
+        st.divider()
+        st.markdown("#### 🧪 Quản lý & Giao Bài Kiểm tra Độc lập (Pre-test / Post-test)")
+        st.caption(
+            f"Kho Thi Độc lập (Vault A) hiện có **{len(vault_a_items)} câu hỏi** đã chuẩn hóa. "
+            "Nếu Kho Thi đang trống, hệ thống sẽ tự động khởi tạo bộ câu hỏi định chuẩn độc lập "
+            "(đủ 4 dạng chuẩn Bộ GD&ĐT, 0% nhiễm chéo Kho Luyện tập Vault B) khi tạo bài kiểm tra."
+        )
+        exam_notice = st.session_state.pop(_k("admin_exam_created_notice"), None)
+        if exam_notice:
+            st.success(exam_notice)
+
+        with st.container(border=True):
+            ex_c1, ex_c2, ex_c3 = st.columns([1, 1.4, 2.2])
+            with ex_c1:
+                adm_exam_mode = st.selectbox(
+                    "Chế độ khảo thí:",
+                    options=["PRE_TEST", "POST_TEST"],
+                    key=_k("admin_exam_mode"),
+                )
+            with ex_c2:
+                adm_exam_id = st.text_input(
+                    "Mã bài kiểm tra (Assignment ID):",
+                    value="PRE_CHUDE_F_01",
+                    key=_k("admin_exam_id"),
+                )
+            with ex_c3:
+                adm_exam_title = st.text_input(
+                    "Tiêu đề bài kiểm tra:",
+                    value="Kiểm tra Đầu vào (Pre-test) Chủ đề F — Tin học 10",
+                    key=_k("admin_exam_title"),
+                )
+
+            ex_c4, ex_c5, ex_c6 = st.columns([1.2, 1.2, 2.2])
+            with ex_c4:
+                adm_exam_minutes = st.number_input(
+                    "Thời lượng (phút):",
+                    min_value=1,
+                    max_value=180,
+                    value=30,
+                    step=5,
+                    key=_k("admin_exam_minutes"),
+                )
+            with ex_c5:
+                default_q_cnt = min(10, len(vault_a_items)) if vault_a_items else 4
+                adm_exam_qcount = st.number_input(
+                    "Số câu hỏi tối đa:",
+                    min_value=1,
+                    max_value=50,
+                    value=max(1, default_q_cnt),
+                    step=1,
+                    key=_k("admin_exam_qcount"),
+                )
+            with ex_c6:
+                st.write("")
+                if st.button(
+                    "➕ Tạo & Mở Bài kiểm tra Độc lập",
+                    type="primary",
+                    key=_k("admin_create_exam_btn"),
+                    use_container_width=True,
+                ):
+                    clean_aid = str(adm_exam_id or "").strip()
+                    clean_title = str(adm_exam_title or "").strip()
+                    if not clean_aid or not clean_title:
+                        st.error("Vui lòng nhập đầy đủ Mã bài kiểm tra và Tiêu đề bài kiểm tra.")
+                    else:
+                        try:
+                            created_asg = exam_service.create_exam_assignment(
+                                assignment_id=clean_aid,
+                                title=clean_title,
+                                assessment_mode=adm_exam_mode,
+                                time_limit_sec=int(adm_exam_minutes) * 60,
+                                max_items=int(adm_exam_qcount),
+                                auto_bootstrap_vault_a=True,
+                            )
+                            st.session_state[_k("admin_exam_created_notice")] = (
+                                f"✅ Đã tạo và mở bài kiểm tra `{created_asg['assignment_id']}` "
+                                f"(`{created_asg['assessment_mode']}`, {len(created_asg['item_uids'])} câu, "
+                                f"{int(adm_exam_minutes)} phút)! Học sinh có thể làm bài ngay tại "
+                                "**Tab Kiểm tra Độc lập (Pre-test / Post-test)**."
+                            )
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Không thể tạo bài kiểm tra: {exc}")
+
+        existing_exams = [
+            a
+            for a in storage.list_assignments(active_only=False)
+            if a["assessment_mode"] in ("PRE_TEST", "POST_TEST")
+        ]
+        if existing_exams:
+            asg_rows = [
+                {
+                    "Mã bài kiểm tra": a["assignment_id"],
+                    "Chế độ": a["assessment_mode"],
+                    "Tiêu đề": a["title"],
+                    "Số câu": len(a["item_uids"]),
+                    "Thời lượng (phút)": max(1, int(a["time_limit_sec"]) // 60),
+                    "Mã đề gốc": a["exam_code"],
+                    "Trạng thái": "🟢 Đang mở" if a["active"] else "⚪ Đã đóng",
+                }
+                for a in existing_exams
+            ]
+            st.dataframe(asg_rows, use_container_width=True, hide_index=True)
 
     st.divider()
     st.markdown("#### 📤 Phát hành Câu hỏi vào Kho Luyện tập (Vault B — Hỗ trợ đủ 4 dạng)")

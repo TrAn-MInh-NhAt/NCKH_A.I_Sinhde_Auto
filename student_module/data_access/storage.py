@@ -1149,6 +1149,18 @@ class TelemetryStorage:
             "created_at": str(row[8]),
         }
 
+    def set_assignment_active(self, assignment_id: str, active: bool) -> bool:
+        """Đóng hoặc mở lại một bài kiểm tra `PRE_TEST`/`POST_TEST` cho lớp học."""
+        aid = str(assignment_id or "").strip()
+        if not aid:
+            return False
+        with self._write_tx() as conn:
+            cur = conn.execute(
+                "UPDATE assignments SET active = ? WHERE assignment_id = ?;",
+                (1 if active else 0, aid),
+            )
+            return bool(cur.rowcount and cur.rowcount > 0)
+
     def list_assignments(
         self,
         *,
@@ -1725,15 +1737,18 @@ class TelemetryStorage:
         self,
         student_pseudonym_id: Optional[str] = None,
         *,
+        extended: bool = False,
         include_extended: bool = False,
         assessment_mode: Optional[str] = None,
     ) -> bytes:
         """
         Xuất tệp CSV chuẩn UTF-8-SIG sạch PII nạp trực tiếp vào SPSS / Excel / pandas:
-        - Mặc định `include_extended=False`: xuất đúng 25 cột `ATTEMPT_COLUMNS` chuẩn SPSS.
-        - Khi `include_extended=True`: xuất đủ 29 cột `ATTEMPT_EXTENDED_COLUMNS` (gồm `session_id`, `assessment_mode`, `assignment_id`, `exam_code`).
+        - Mặc định `extended=False` (`include_extended=False`): xuất đúng 25 cột `ATTEMPT_COLUMNS` chuẩn SPSS.
+        - Khi `extended=True` (hoặc `include_extended=True`): xuất đủ 29 cột `ATTEMPT_EXTENDED_COLUMNS`
+          (gồm 25 cột chuẩn + `session_id`, `assessment_mode`, `assignment_id`, `exam_code`).
         """
-        export_cols = ATTEMPT_EXTENDED_COLUMNS if include_extended else ATTEMPT_COLUMNS
+        use_extended = bool(extended or include_extended)
+        export_cols = ATTEMPT_EXTENDED_COLUMNS if use_extended else ATTEMPT_COLUMNS
         cols_sql = ", ".join(export_cols)
         sql = f"SELECT {cols_sql} FROM attempts WHERE sandbox_status <> 'TIER3_REVEAL'"
         params: list[Any] = []

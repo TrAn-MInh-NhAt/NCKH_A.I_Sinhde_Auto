@@ -35,6 +35,143 @@ from student_module.schemas.models import (
 EXAM_GRACE_PERIOD_SEC: float = 5.0
 VALID_EXAM_MODES: frozenset[str] = frozenset({"PRE_TEST", "POST_TEST"})
 
+_DEFAULT_SUMMATIVE_VAULT_A_ITEMS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "VAULTA_STD_MCQ_B17",
+        "bai_hoc": "Bài 17",
+        "muc_do": "NB",
+        "loai_cau_hoi": "MCQ",
+        "chi_bao_NLc": ["CC1"],
+        "question_json": {
+            "cau_hoi": (
+                "Trong buổi quan trắc khí tượng học đường, trạm đo ghi nhận lượng mưa "
+                "là 24.75 milimét bằng câu lệnh `luong_mua = 24.75`. "
+                "Lời gọi hàm `type(luong_mua)` trong Python trả về kiểu dữ liệu nào?"
+            ),
+            "choices": {
+                "A": "<class 'float'>",
+                "B": "<class 'int'>",
+                "C": "<class 'str'>",
+                "D": "<class 'bool'>",
+            },
+            "dap_an": "A",
+            "giai_thich": "Số thực có phần thập phân trong Python thuộc kiểu float (SGK Tin học 10 KNTT Bài 17).",
+        },
+    },
+    {
+        "id": "VAULTA_STD_TF_B22",
+        "bai_hoc": "Bài 22",
+        "muc_do": "TH",
+        "loai_cau_hoi": "TRUE_FALSE",
+        "chi_bao_NLc": ["CC1", "CS2"],
+        "tf_answers_verified": True,
+        "question_json": {
+            "cau_hoi_chung": (
+                "Phòng y tế trường lưu số nhịp tim mỗi phút của bốn vận động viên điền kinh "
+                "trong danh sách `nhip_tim = [76, 82, 79, 85]`. Xét các nhận định sau:"
+            ),
+            "tf_statements": {
+                "a": "Biểu thức nhip_tim[1] truy xuất giá trị 82 của phần tử đứng thứ hai.",
+                "b": "Biểu thức len(nhip_tim) trả về tổng số phần tử hiện có là 4.",
+                "c": "Chỉ số đánh dấu phần tử đầu tiên của danh sách nhip_tim bắt đầu từ 1.",
+                "d": "Lệnh nhip_tim.pop(0) làm tăng chiều dài danh sách thêm một phần tử.",
+            },
+            "tf_truth_map": {
+                "a": True,
+                "b": True,
+                "c": False,
+                "d": False,
+            },
+            "giai_thich": "Danh sách đánh chỉ số từ 0, len() đếm số phần tử và pop(0) xóa phần tử đầu (SGK Bài 22–23).",
+        },
+    },
+    {
+        "id": "VAULTA_STD_SA_B20",
+        "bai_hoc": "Bài 20",
+        "muc_do": "TH",
+        "loai_cau_hoi": "SHORT_ANSWER",
+        "chi_bao_NLc": ["CC2", "CC4"],
+        "question_json": {
+            "cau_hoi": (
+                "Câu lạc bộ thiên văn mô phỏng độ lệch quỹ đạo bằng đoạn lệnh: "
+                "`quy_dao = 3` rồi lặp `for buoc in range(1, 5): quy_dao = quy_dao + 2 * buoc`. "
+                "Sau khi kết thúc vòng lặp, biến `quy_dao` có giá trị bằng bao nhiêu?"
+            ),
+            "dap_an_ngan": "23",
+            "giai_thich": "range(1, 5) duyệt buoc = 1, 2, 3, 4 nên quy_dao = 3 + 2*(1+2+3+4) = 23 (SGK Bài 20).",
+        },
+    },
+    {
+        "id": "VAULTA_STD_EC_B26",
+        "bai_hoc": "Bài 26",
+        "muc_do": "VD",
+        "loai_cau_hoi": "ESSAY_CODE",
+        "chi_bao_NLc": ["CC4", "CS1", "CS3"],
+        "grading_mode": "function_call",
+        "entry_function": "dem_tuan_vuot_muc",
+        "question_json": {
+            "tinh_huong": (
+                "Thư viện số của trường thống kê số lượt mượn sách theo từng tuần "
+                "trong danh sách `luot_muon` và ngưỡng mục tiêu `dinh_muc`."
+            ),
+            "yeu_cau_hoc_sinh": (
+                "Viết hàm `dem_tuan_vuot_muc(luot_muon, dinh_muc)` nhận danh sách số nguyên "
+                "`luot_muon` và số nguyên `dinh_muc`, trả về (`return`) số tuần có lượt mượn "
+                "lớn hơn hoặc bằng `dinh_muc`."
+            ),
+            "dap_an_mau": (
+                "def dem_tuan_vuot_muc(luot_muon, dinh_muc):\n"
+                "    so_tuan = 0\n"
+                "    for x in luot_muon:\n"
+                "        if x >= dinh_muc:\n"
+                "            so_tuan += 1\n"
+                "    return so_tuan\n"
+            ),
+            "giai_thich": "Định nghĩa hàm có tham số, duyệt danh sách bằng for và trả kết quả bằng return (SGK Bài 26–27).",
+        },
+        "visible_tests": [
+            {
+                "name": "vis_1",
+                "is_hidden": False,
+                "call_args": [[12, 25, 18, 30], 20],
+                "expected_return": 2,
+            },
+            {
+                "name": "vis_2",
+                "is_hidden": False,
+                "call_args": [[15, 15, 19], 20],
+                "expected_return": 0,
+            },
+        ],
+        "hidden_tests": [
+            {
+                "name": "hid_1",
+                "is_hidden": True,
+                "call_args": [[20, 20, 20], 20],
+                "expected_return": 3,
+            },
+            {
+                "name": "hid_2",
+                "is_hidden": True,
+                "call_args": [[], 10],
+                "expected_return": 0,
+            },
+            {
+                "name": "hid_3",
+                "is_hidden": True,
+                "call_args": [[5, 40, 12, 55, 60], 35],
+                "expected_return": 3,
+            },
+            {
+                "name": "hid_4",
+                "is_hidden": True,
+                "call_args": [[100], 50],
+                "expected_return": 1,
+            },
+        ],
+    },
+)
+
 
 def _to_iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -92,6 +229,21 @@ class ExamSessionService:
     # ------------------------------------------------------------------
     # QUẢN LÝ ĐỀ THI / BÀI GIAO PRE-TEST & POST-TEST
     # ------------------------------------------------------------------
+    def bootstrap_default_exam_items(self) -> list[CanonicalQuestion]:
+        """
+        Khởi tạo gói 4 câu đề kiểm tra định chuẩn độc lập (đủ 4 dạng MCQ, TRUE_FALSE,
+        SHORT_ANSWER, ESSAY_CODE chuẩn Chủ đề F SGK Tin 10 KNTT, 0% trùng lặp Vault B)
+        vào Kho Thi Vault A khi giáo viên tạo Pre/Post-test trên kho mới chưa phê duyệt đề.
+        """
+        self.vault.reload_if_changed()
+        existing = self.vault.list_exam_vault_canonical_items()
+        if existing:
+            return existing
+        registered: list[CanonicalQuestion] = []
+        for raw_spec in _DEFAULT_SUMMATIVE_VAULT_A_ITEMS:
+            registered.append(self.vault.register_exam_vault_item(raw_spec))
+        return registered
+
     def create_exam_assignment(
         self,
         assignment_id: str,
@@ -102,17 +254,24 @@ class ExamSessionService:
         time_limit_sec: int = 1800,
         exam_code: str = "",
         class_id: str = "",
+        max_items: Optional[int] = None,
+        auto_bootstrap_vault_a: bool = False,
     ) -> dict[str, Any]:
         mode = str(assessment_mode or "PRE_TEST").strip().upper()
         if mode not in VALID_EXAM_MODES:
             raise ValueError(
                 f"ExamSessionService chỉ hỗ trợ {sorted(VALID_EXAM_MODES)}, nhận '{assessment_mode}'."
             )
+        self.vault.reload_if_changed()
         if item_uids is not None:
             resolved_uids = [str(u).strip() for u in item_uids if str(u).strip()]
         else:
             vault_a_items = self.vault.list_exam_vault_canonical_items()
+            if not vault_a_items and auto_bootstrap_vault_a:
+                vault_a_items = self.bootstrap_default_exam_items()
             resolved_uids = [it.public.content_uid for it in vault_a_items]
+        if max_items is not None and int(max_items) > 0:
+            resolved_uids = resolved_uids[: int(max_items)]
         if not resolved_uids:
             raise ValueError(
                 "Không có câu hỏi nào trong Vault A (exam_vault.json) để tạo bài kiểm tra."
@@ -129,14 +288,29 @@ class ExamSessionService:
         )
 
     def _resolve_exam_canonical(self, content_uid: str) -> CanonicalQuestion:
+        self.vault.reload_if_changed()
         item = self.vault.get_exam_vault_canonical_item(content_uid)
-        if item is not None:
-            return item
-        # Fallback an toàn nếu GV chỉ định câu hỏi kiểm tra riêng đã nạp qua storage/vault
-        prac = self.vault.get_canonical_item(content_uid)
-        if prac is not None:
-            return prac
-        raise KeyError(f"Không tìm thấy câu hỏi kiểm tra '{content_uid}' trong Vault A.")
+        if item is None:
+            # Fallback an toàn nếu GV chỉ định câu hỏi kiểm tra riêng đã nạp qua storage/vault
+            item = self.vault.get_canonical_item(content_uid)
+        if item is None:
+            raise KeyError(f"Không tìm thấy câu hỏi kiểm tra '{content_uid}' trong Vault A.")
+        if (
+            item.public.loai_cau_hoi == "ESSAY_CODE"
+            and (len(item.public.visible_tests) + len(item.secret.hidden_tests)) == 0
+            and item.has_executable_oracle
+        ):
+            try:
+                from student_module.data_access.pool_build_oracle import PoolBuildOracle
+
+                enriched = PoolBuildOracle().attach_tests_to_canonical(
+                    item, normalizer=self.vault.normalizer
+                )
+                if enriched is not None:
+                    item = enriched
+            except Exception:
+                pass
+        return item
 
     def _public_exam_dto_list(self, uids: Sequence[str]) -> list[PublicItemDTO]:
         out: list[PublicItemDTO] = []
@@ -371,6 +545,7 @@ class ExamSessionService:
         """Hiển thị giao diện Kiểm tra Định chuẩn Pre-test / Post-test trên Streamlit."""
         import streamlit as st
 
+        self.vault.reload_if_changed()
         st.markdown("### 🧪 Kiểm tra Định chuẩn Độc lập (Pre-test / Post-test)")
         st.caption(
             "Chế độ thi khóa 100% gợi ý Socratic & lời giải, sử dụng đồng hồ Server và tách biệt "
@@ -389,7 +564,7 @@ class ExamSessionService:
             "Chọn bài kiểm tra:",
             options=[a["assignment_id"] for a in assignments],
             format_func=lambda aid: next(
-                f"[{a['assessment_mode']}] {a['title']} ({a['time_limit_sec'] // 60} phút)"
+                f"[{a['assessment_mode']}] {a['title']} ({max(1, a['time_limit_sec'] // 60)} phút · {len(a['item_uids'])} câu)"
                 for a in assignments
                 if a["assignment_id"] == aid
             ),
@@ -397,6 +572,15 @@ class ExamSessionService:
         )
         existing = self.storage.get_exam_session(student_id, selected_aid)
         if existing is None:
+            sel_meta = next(
+                (a for a in assignments if a["assignment_id"] == selected_aid), None
+            )
+            if sel_meta is not None:
+                st.info(
+                    f"📋 **{sel_meta['title']}** · Chế độ: `{sel_meta['assessment_mode']}` "
+                    f"· Số lượng: **{len(sel_meta['item_uids'])} câu** "
+                    f"· Thời gian: **{max(1, sel_meta['time_limit_sec'] // 60)} phút**."
+                )
             if st.button(
                 "▶️ Bắt đầu làm bài kiểm tra",
                 type="primary",
@@ -421,9 +605,50 @@ class ExamSessionService:
             f"**{rem_min:02d}:{rem_sec:02d}** · Gợi ý Socratic: **ĐÃ KHÓA**"
         )
 
-        draft_answers: dict[str, Any] = dict(state.get("answers") or {})
+        saved_answers: dict[str, Any] = dict(state.get("answers") or {})
+        draft_answers: dict[str, Any] = dict(saved_answers)
         for idx, pub in enumerate(state.get("public_items", []), start=1):
-            st.markdown(f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):** {pub.stem}")
+            if pub.loai_cau_hoi == "ESSAY_CODE":
+                st.markdown(f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):**")
+                if pub.tinh_huong:
+                    st.info(f"**Tình huống:** {pub.tinh_huong}")
+                if pub.yeu_cau_hoc_sinh:
+                    st.markdown(f"**Yêu cầu:** {pub.yeu_cau_hoc_sinh}")
+                elif pub.stem:
+                    st.markdown(pub.stem)
+                if pub.entry_function:
+                    st.caption(f"Tên hàm bắt buộc: `{pub.entry_function}`")
+                if pub.input_var_names:
+                    st.caption(f"Biến đầu vào kiểm thử: `{', '.join(pub.input_var_names)}`")
+                if pub.visible_tests:
+                    vis_rows = []
+                    for tc in pub.visible_tests:
+                        if tc.stdin:
+                            inp_str = tc.stdin.replace("\n", " | ")
+                        elif tc.call_args or tc.call_kwargs:
+                            inp_str = f"args={list(tc.call_args)}, kwargs={tc.call_kwargs}"
+                        elif tc.var_overrides:
+                            inp_str = str(tc.var_overrides)
+                        else:
+                            inp_str = "(không có)"
+                        exp_str = (
+                            tc.expected_stdout
+                            if tc.expected_stdout is not None
+                            else str(tc.expected_return)
+                        )
+                        vis_rows.append(
+                            {
+                                "Test mẫu": tc.name,
+                                "Đầu vào mẫu": inp_str,
+                                "Đầu ra kỳ vọng": exp_str,
+                            }
+                        )
+                    st.dataframe(vis_rows, use_container_width=True, hide_index=True)
+            else:
+                st.markdown(
+                    f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):** {pub.stem}"
+                )
+
             if pub.loai_cau_hoi == "MCQ":
                 opts = sorted(pub.choices.keys())
                 prev = draft_answers.get(pub.content_uid)
@@ -436,6 +661,36 @@ class ExamSessionService:
                 )
                 if val is not None:
                     draft_answers[pub.content_uid] = val
+
+            elif pub.loai_cau_hoi == "TRUE_FALSE":
+                st.caption(
+                    "Quy chế 2025: 1 ý đúng = 0.10đ | 2 ý = 0.25đ | 3 ý = 0.50đ | 4 ý = 1.00đ"
+                )
+                prev_raw = draft_answers.get(pub.content_uid)
+                prev_tf = dict(prev_raw) if isinstance(prev_raw, Mapping) else {}
+                cur_tf: dict[str, bool] = {}
+                for sub_key in sorted(pub.tf_statements.keys()):
+                    st.markdown(f"**{sub_key})** {pub.tf_statements[sub_key]}")
+                    prev_sub = prev_tf.get(sub_key)
+                    default_idx = (
+                        0 if prev_sub is True else (1 if prev_sub is False else None)
+                    )
+                    sub_val = st.radio(
+                        f"Nhận định câu {idx}.{sub_key}",
+                        options=["Đúng", "Sai"],
+                        horizontal=True,
+                        index=default_idx,
+                        label_visibility="collapsed",
+                        key=key_fn(
+                            student_id,
+                            f"exam_ans_{selected_aid}_{pub.content_uid}_{sub_key}",
+                        ),
+                    )
+                    if sub_val is not None:
+                        cur_tf[sub_key] = sub_val == "Đúng"
+                if cur_tf:
+                    draft_answers[pub.content_uid] = cur_tf
+
             elif pub.loai_cau_hoi == "SHORT_ANSWER":
                 val = st.text_input(
                     f"Trả lời ngắn câu {idx}:",
@@ -444,6 +699,9 @@ class ExamSessionService:
                 )
                 if val.strip():
                     draft_answers[pub.content_uid] = val.strip()
+                elif pub.content_uid in saved_answers:
+                    draft_answers[pub.content_uid] = ""
+
             elif pub.loai_cau_hoi == "ESSAY_CODE":
                 val = st.text_area(
                     f"Mã Python câu {idx}:",
@@ -453,6 +711,13 @@ class ExamSessionService:
                 )
                 if val.strip():
                     draft_answers[pub.content_uid] = val
+                elif pub.content_uid in saved_answers:
+                    draft_answers[pub.content_uid] = ""
+
+        draft_notice_key = key_fn(student_id, f"exam_saved_notice_{selected_aid}")
+        saved_notice = st.session_state.pop(draft_notice_key, None)
+        if saved_notice:
+            st.success(saved_notice)
 
         c_save, c_sub = st.columns(2)
         with c_save:
@@ -463,7 +728,8 @@ class ExamSessionService:
             ):
                 for uid_k, ans_v in draft_answers.items():
                     self.save_draft_answer(student_id, selected_aid, uid_k, ans_v)
-                st.toast("Đã lưu nháp bài kiểm tra!")
+                st.session_state[draft_notice_key] = "💾 Đã lưu nháp bài kiểm tra thành công."
+                st.rerun()
         with c_sub:
             if st.button(
                 "📤 Nộp bài kiểm tra chính thức",

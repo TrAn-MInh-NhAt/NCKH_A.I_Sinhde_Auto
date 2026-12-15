@@ -446,6 +446,27 @@ class QuestionVault:
         Không bao giờ đưa vào Vault B.
         """
         canonical = self._coerce_canonical(raw_item, usage_scope="SUMMATIVE")
+        if (
+            canonical.public.loai_cau_hoi == "ESSAY_CODE"
+            and (len(canonical.public.visible_tests) + len(canonical.secret.hidden_tests)) == 0
+            and canonical.has_executable_oracle
+        ):
+            try:
+                from student_module.data_access.pool_build_oracle import PoolBuildOracle
+
+                oracle = getattr(self, "_pool_oracle", None)
+                if oracle is None:
+                    oracle = PoolBuildOracle()
+                    self._pool_oracle = oracle
+                enriched = oracle.attach_tests_to_canonical(
+                    canonical, normalizer=self.normalizer
+                )
+                if enriched is not None:
+                    canonical = self.normalizer.normalize_item(
+                        enriched.to_dict(), usage_scope="SUMMATIVE"
+                    )
+            except Exception:
+                pass
         if canonical.public.usage_scope != "SUMMATIVE":
             canonical = self.normalizer.normalize_item(
                 canonical.to_dict(), usage_scope="SUMMATIVE"
