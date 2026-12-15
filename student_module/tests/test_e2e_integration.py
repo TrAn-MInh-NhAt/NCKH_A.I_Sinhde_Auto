@@ -213,6 +213,22 @@ class TestE2EIntegration(unittest.TestCase):
             assert variant is not None
             self.assertNotEqual(variant.public.content_uid, first.content_uid)
 
+        # Kiểm thử cạn kiệt biến thể EC_WHILE_LIMIT (Bài 21: TH vs VD): liên tiếp 5 lần gọi vẫn khác None
+        b21_items = self.vault.get_public_items(bai_hoc="Bài 21", loai_cau_hoi="ESSAY_CODE")
+        seen_b21 = {b21_items[0].content_uid}
+        for step_idx in range(5):
+            next_var = self.vault.get_isomorphic_variant(
+                blueprint_id="EC_WHILE_LIMIT",
+                exclude_uids=seen_b21,
+                bai_hoc="Bài 21",
+                loai_cau_hoi="ESSAY_CODE",
+                muc_do=b21_items[0].muc_do,
+            )
+            self.assertIsNotNone(next_var, f"Bài 21 (EC_WHILE_LIMIT) trả None ở lượt chuyển giao #{step_idx + 1}")
+            assert next_var is not None
+            self.assertNotIn(next_var.public.content_uid, seen_b21)
+            seen_b21.add(next_var.public.content_uid)
+
     def test_end_to_end_pretest_practice_posttest_pipeline(self) -> None:
         """Luồng thực nghiệm khép kín Pre-test -> Luyện tập Thích ứng -> Post-test với 0.000000 nhiễu Elo."""
         pid = "HS_10A1_02"

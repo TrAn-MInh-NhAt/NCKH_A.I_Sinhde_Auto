@@ -856,11 +856,26 @@ class QuestionVault:
                     return oracle.attach_tests_and_verify(raw_pack, self.normalizer)
             return self.normalizer.normalize_item(raw_pack, usage_scope="PRACTICE")
 
+        def _raw_pack_signature(raw_pack: Mapping[str, Any]) -> str:
+            q_obj = raw_pack.get("question_json")
+            if not isinstance(q_obj, Mapping):
+                q_obj = raw_pack
+            return "|".join(
+                (
+                    str(raw_pack.get("blueprint_id") or "").strip().upper(),
+                    str(q_obj.get("cau_hoi") or "").strip(),
+                    str(q_obj.get("cau_hoi_chung") or "").strip(),
+                    str(q_obj.get("tinh_huong") or "").strip(),
+                    str(q_obj.get("dap_an_mau") or "").strip(),
+                )
+            )
+
         # Lưu trạng thái RNG toàn cục để không ảnh hưởng luồng sinh đề Giáo viên
         saved_state = random.getstate()
         try:
             practice_seed = int.from_bytes(os.urandom(8), "big")
             random.seed(practice_seed)
+            tried_raw_sigs: set[str] = set()
 
             matched_fn = None
             if target_bp:
@@ -869,6 +884,7 @@ class QuestionVault:
                         sample = fn()
                         if str(sample.get("blueprint_id", "")).strip().upper() == target_bp:
                             matched_fn = fn
+                            tried_raw_sigs.add(_raw_pack_signature(sample))
                             cand = _normalize_symbolic_pack(sample)
                             if (
                                 self._is_student_eligible(cand)
@@ -883,7 +899,11 @@ class QuestionVault:
                     return None
 
             fns_to_try = [matched_fn] if matched_fn is not None else candidate_fns
-            for _ in range(max(1, max_attempts)):
+            sampling_budget = max(24, max(1, max_attempts) * 3)
+            normalized_tries = 0
+            for _ in range(sampling_budget):
+                if normalized_tries >= max(1, max_attempts):
+                    break
                 fn = random.choice(fns_to_try)
                 try:
                     raw_pack = fn()
@@ -895,6 +915,11 @@ class QuestionVault:
                     and str(raw_pack.get("blueprint_id", "")).strip().upper() != target_bp
                 ):
                     continue
+                sig = _raw_pack_signature(raw_pack)
+                if sig in tried_raw_sigs:
+                    continue
+                tried_raw_sigs.add(sig)
+                normalized_tries += 1
                 try:
                     cand = _normalize_symbolic_pack(raw_pack)
                 except Exception:
@@ -924,7 +949,8 @@ class QuestionVault:
         Tìm hoặc sinh mới 1 biến thể đẳng cấu không trùng `exclude_uids` và không nhiễm chéo Vault A:
         1. Tìm trong Vault B câu hợp lệ cùng `blueprint_id` chưa nằm trong `exclude_uids`.
         2. Nếu chưa có sẵn, sinh biến thể mới từ 157 Neuro-Symbolic Blueprints với RNG riêng.
-        3. Fallback sang câu cùng `(bai_hoc, loai_cau_hoi)` khác trong Vault B nếu vẫn chưa tìm được.
+        3. Fallback sang câu cùng `(bai_hoc, loai_cau_hoi)` khác trong Vault B nếu vẫn chưa tìm được
+           (ưu tiên cùng `muc_do`, sau đó nới `muc_do` trong cùng bài học & dạng câu hỏi).
         """
         excl = set(exclude_uids or ())
         target_bp = str(blueprint_id or "").strip().upper()
@@ -973,18 +999,20 @@ class QuestionVault:
         norm_lesson = normalize_lesson(inferred_lesson) if inferred_lesson else None
         norm_type = normalize_question_type(inferred_type) if inferred_type else None
         norm_diff = str(muc_do).strip().upper() if muc_do else None
-        for uid in self._practice_order:
-            item = self._practice_items.get(uid)
-            if item is None or uid in excl or not self._is_student_eligible(item):
-                continue
-            if norm_lesson and item.public.bai_hoc != norm_lesson:
-                continue
-            if norm_type and item.public.loai_cau_hoi != norm_type:
-                continue
-            if norm_diff and item.public.muc_do != norm_diff:
-                continue
-            if not self.is_contaminated(item, threshold):
-                return item
+        diff_passes = (norm_diff, None) if norm_diff else (None,)
+        for diff_filter in diff_passes:
+            for uid in self._practice_order:
+                item = self._practice_items.get(uid)
+                if item is None or uid in excl or not self._is_student_eligible(item):
+                    continue
+                if norm_lesson and item.public.bai_hoc != norm_lesson:
+                    continue
+                if norm_type and item.public.loai_cau_hoi != norm_type:
+                    continue
+                if diff_filter and item.public.muc_do != diff_filter:
+                    continue
+                if not self.is_contaminated(item, threshold):
+                    return item
 
         return None
 
