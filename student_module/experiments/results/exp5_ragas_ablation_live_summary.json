@@ -1,0 +1,17 @@
+{
+  "experiment": "E5_Config5_NeuroSymbolic_v3_ExternalGold_And_RAGAs",
+  "mode": "LIVE",
+  "seed": 20260505,
+  "gold_items_evaluated": 24,
+  "lessons_covered": 17,
+  "oracle_pass_rate_pct": 100.0,
+  "leak_free_rate_pct": 100.0,
+  "mean_faithfulness": 0.9583,
+  "mean_answer_relevance": 0.9646,
+  "inference_providers_logged": [
+    "openai_compatible_redacted"
+  ],
+  "ready_for_live_rtx3050_and_cloud_judge": true,
+  "elapsed_sec": 392.128,
+  "csv_output": "student_module/experiments/results/exp5_spss_ablation_live.csv"
+}
