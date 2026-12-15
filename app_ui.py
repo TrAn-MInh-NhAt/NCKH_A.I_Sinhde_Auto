@@ -282,12 +282,18 @@ def release_entries_to_practice_vault(entries: list[dict]) -> tuple[int, list[st
 
 
 def delete_from_question_bank(qid: str) -> bool:
-    """Xóa 1 câu hỏi khỏi data/question_bank.json theo mã ID (ghi nguyên tử)."""
+    """Xóa 1 câu hỏi khỏi data/question_bank.json và đồng bộ xóa khỏi Vault A (exam_vault.json)."""
     bank = load_question_bank()
     new_bank = [x for x in bank if x.get("id") != qid]
     if len(new_bank) == len(bank):
         return False
     _atomic_write_bank_json(BANK_PATH, new_bank)
+    vault = _open_dual_vault()
+    if vault is not None and hasattr(vault, "delete_exam_vault_item"):
+        try:
+            vault.delete_exam_vault_item(qid)
+        except Exception:
+            pass
     return True
 
 

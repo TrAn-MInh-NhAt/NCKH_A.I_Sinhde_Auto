@@ -37,7 +37,7 @@ STEM_TF_LEADINS = [
 
 def _run_code_get_stdout(code: str) -> str:
     """Thực thi đoạn mã Python thuần lớp 10 trên core/sandbox.py để lấy stdout chính xác 100%."""
-    sb = cham_code_python(code, test_input="", timeout_sec=2.0)
+    sb = cham_code_python(code, test_input="", timeout_sec=4.0)
     if sb.get("trang_thai") != "THÀNH CÔNG":
         raise RuntimeError(f"Symbolic blueprint code error: {sb.get('loi_he_thong') or sb.get('trang_thai')}\n{code}")
     return str(sb.get("ket_qua_in_ra", "")).strip()
