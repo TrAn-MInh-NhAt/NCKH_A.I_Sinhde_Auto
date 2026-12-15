@@ -297,10 +297,53 @@ if os.name == "nt":
     _CloseHandle.argtypes = [ctypes.c_void_p]
     _CloseHandle.restype = ctypes.c_int
 
+    class _FILETIME(ctypes.Structure):
+        _fields_ = [
+            ("dwLowDateTime", ctypes.c_uint32),
+            ("dwHighDateTime", ctypes.c_uint32),
+        ]
+
+    _GetProcessTimes = _kernel32.GetProcessTimes
+    _GetProcessTimes.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+        ctypes.POINTER(_FILETIME),
+    ]
+    _GetProcessTimes.restype = ctypes.c_int
+
     _ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
     _NtResumeProcess = _ntdll.NtResumeProcess
     _NtResumeProcess.argtypes = [ctypes.c_void_p]
     _NtResumeProcess.restype = ctypes.c_int32
+
+
+def _get_win32_process_cpu_sec(proc: subprocess.Popen[bytes]) -> Optional[float]:
+    """Đọc tổng thời gian CPU (User + Kernel) thực tế của tiến trình con trên Windows."""
+    if os.name != "nt":
+        return None
+    proc_handle = getattr(proc, "_handle", None)
+    if not proc_handle:
+        return None
+    ct = _FILETIME()
+    et = _FILETIME()
+    kt = _FILETIME()
+    ut = _FILETIME()
+    try:
+        if not _GetProcessTimes(
+            int(proc_handle),
+            ctypes.byref(ct),
+            ctypes.byref(et),
+            ctypes.byref(kt),
+            ctypes.byref(ut),
+        ):
+            return None
+        k_ticks = (int(kt.dwHighDateTime) << 32) | int(kt.dwLowDateTime)
+        u_ticks = (int(ut.dwHighDateTime) << 32) | int(ut.dwLowDateTime)
+        return (k_ticks + u_ticks) / 10_000_000.0
+    except Exception:
+        return None
 
 
 def _resume_suspended_win32_process(proc: subprocess.Popen[bytes]) -> bool:
@@ -755,11 +798,19 @@ class SubprocessSandbox(SandboxExecutor):
 
                 deadline = time.monotonic() + timeout_val
                 timed_out = False
+                startup_grace_granted = False
                 while proc.poll() is None:
                     if overflow_event.is_set():
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        if not startup_grace_granted and os.name == "nt":
+                            cpu_used = _get_win32_process_cpu_sec(proc)
+                            if cpu_used is not None and cpu_used < 0.15:
+                                # Bù trễ khởi tạo CreateProcess / Defender scan khi tiến trình con chưa tiêu thụ CPU
+                                startup_grace_granted = True
+                                deadline = time.monotonic() + min(2.5, timeout_val)
+                                continue
                         timed_out = True
                         _trigger_kill()
                         break
@@ -1009,11 +1060,19 @@ class SubprocessSandbox(SandboxExecutor):
 
                 deadline = time.monotonic() + timeout_val
                 timed_out = False
+                startup_grace_granted = False
                 while proc.poll() is None:
                     if overflow_event.is_set():
                         break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
+                        if not startup_grace_granted and os.name == "nt":
+                            cpu_used = _get_win32_process_cpu_sec(proc)
+                            if cpu_used is not None and cpu_used < 0.15:
+                                # Bù trễ khởi tạo CreateProcess / Defender scan khi tiến trình con chưa tiêu thụ CPU
+                                startup_grace_granted = True
+                                deadline = time.monotonic() + min(2.5, timeout_val)
+                                continue
                         timed_out = True
                         _trigger_kill()
                         break

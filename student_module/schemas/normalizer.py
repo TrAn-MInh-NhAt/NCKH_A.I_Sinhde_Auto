@@ -1030,6 +1030,8 @@ class SchemaNormalizer:
         has_exec = item.has_executable_oracle
         quarantined = item.quarantined
         q_reason = item.quarantine_reason
+        inferred_ec: Optional[dict[str, Any]] = None
+        all_ec_tests = list(item.public.visible_tests) + list(item.secret.hidden_tests)
         if loai == "ESSAY_CODE":
             is_stub, stub_reason = _is_pass_only_or_invalid_code(item.secret.dap_an_mau)
             if is_stub:
@@ -1038,6 +1040,13 @@ class SchemaNormalizer:
                 q_reason = q_reason or stub_reason
             else:
                 has_exec = True
+                inferred_ec = _analyze_reference_code(
+                    item.secret.dap_an_mau,
+                    bai_hoc,
+                    item.public.blueprint_id,
+                    item.public.yeu_cau_hoc_sinh or effective_stem,
+                    tests=all_ec_tests,
+                )
 
         pub_dict = item.public.to_dict()
         pub_dict.update(
@@ -1056,6 +1065,30 @@ class SchemaNormalizer:
         )
         sec_dict = item.secret.to_dict()
         sec_dict["content_uid"] = content_uid
+
+        if inferred_ec is not None:
+            if not str(pub_dict.get("entry_function") or "").strip() and inferred_ec["entry_function"]:
+                pub_dict["entry_function"] = inferred_ec["entry_function"]
+            cur_mode = str(pub_dict.get("grading_mode") or "").strip()
+            if not cur_mode or (
+                cur_mode == "stdin_stdout"
+                and all_ec_tests
+                and inferred_ec["grading_mode"] != "stdin_stdout"
+            ):
+                pub_dict["grading_mode"] = inferred_ec["grading_mode"]
+            if not pub_dict.get("input_var_names"):
+                override_vars = list(
+                    dict.fromkeys(
+                        str(k)
+                        for tc in all_ec_tests
+                        for k in (tc.var_overrides or {}).keys()
+                    )
+                )
+                inferred_vars = list(inferred_ec["input_var_names"]) or override_vars
+                if inferred_vars:
+                    pub_dict["input_var_names"] = inferred_vars
+            if not sec_dict.get("ast_rubric_checks") and inferred_ec["ast_rubric_checks"]:
+                sec_dict["ast_rubric_checks"] = dict(inferred_ec["ast_rubric_checks"])
 
         return CanonicalQuestion(
             public=PublicItemDTO.from_dict(pub_dict),

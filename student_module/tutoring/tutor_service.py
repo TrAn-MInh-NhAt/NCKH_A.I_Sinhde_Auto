@@ -801,8 +801,16 @@ class TutorService:
         """
         Cấp 1 biến thể đẳng cấu mới (chỉ `PublicItemDTO`, không trùng 10 câu gần nhất)
         sau `S6` hoặc khi giải xong để kiểm chứng chuyển giao (*transfer*).
+        Nếu phiên `S6` đã gán `transfer_variant_uid` còn hợp lệ trong Vault B, luôn trả về
+        đúng biến thể đó để học sinh hoàn tất chuyển giao chính xác (`SOC-02`).
         """
         canonical = self._require_practice_canonical(session.content_uid)
+        assigned_uid = str(getattr(session, "transfer_variant_uid", "") or "").strip()
+        if assigned_uid and assigned_uid != session.content_uid:
+            assigned_pub = self.vault.get_public_item(assigned_uid)
+            if assigned_pub is not None:
+                return assigned_pub
+
         recent_uids = set(
             self.storage.get_recent_content_uids(session.student_pseudonym_id, limit=10)
         )
@@ -815,6 +823,10 @@ class TutorService:
             loai_cau_hoi=canonical.public.loai_cau_hoi,
             muc_do=canonical.public.muc_do,
         )
+        if variant is not None and session.transfer_required:
+            if session.transfer_variant_uid != variant.public.content_uid:
+                session.transfer_variant_uid = variant.public.content_uid
+                self.storage.save_session_state(session)
         return variant.public if variant is not None else None
 
     def get_verified_solution(

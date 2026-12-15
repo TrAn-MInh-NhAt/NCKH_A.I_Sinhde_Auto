@@ -1189,6 +1189,118 @@ class TestPhase4VaultAndPoolBuildOracle(unittest.TestCase):
         self.assertTrue(vault_legacy.reload_if_changed())
         self.assertTrue(vault_legacy.is_contaminated(imported_item))
 
+    def test_legacy_bank_does_not_clobber_exam_vault_oracle_tests_and_delete_syncs(self) -> None:
+        """Vault A exam_vault.json giữ nguyên bộ test PoolBuildOracle dù legacy question_bank.json chứa bản thô 0-test."""
+        legacy_bank = self.tmp / "coexist_question_bank.json"
+        raw_ec_exam = {
+            "id": "Q0101_ec01",
+            "blueprint_id": "EC_BMI_CALC",
+            "bai_hoc": "Bài 18",
+            "muc_do": "VD",
+            "loai_cau_hoi": "ESSAY_CODE",
+            "question_json": {
+                "tinh_huong": "Trạm y tế học đường tính chỉ số khối cơ thể của học sinh.",
+                "yeu_cau_hoc_sinh": "Viết chương trình tính BMI = can_nang / (chieu_cao * chieu_cao) làm tròn 2 chữ số.",
+                "dap_an_mau": (
+                    "can_nang = 54.0\n"
+                    "chieu_cao = 1.65\n"
+                    "bmi = round(can_nang / (chieu_cao * chieu_cao), 2)\n"
+                    "print(bmi)\n"
+                ),
+            },
+        }
+        atomic_write_json(legacy_bank, [raw_ec_exam])
+        cfg_coexist = self.config.with_overrides(legacy_question_bank_path=legacy_bank)
+        vault_1 = QuestionVault(cfg_coexist, self.normalizer)
+        registered = vault_1.register_exam_vault_item(raw_ec_exam)
+        self.assertGreaterEqual(len(registered.public.visible_tests), 2)
+        self.assertGreaterEqual(len(registered.secret.hidden_tests), 4)
+
+        # Khởi tạo phiên Vault mới đọc đồng thời cả legacy_question_bank.json (0 test) và exam_vault.json (có test)
+        vault_reloaded = QuestionVault(cfg_coexist, self.normalizer)
+        reloaded_ec = vault_reloaded.get_exam_vault_canonical_item(registered.public.content_uid)
+        self.assertIsNotNone(reloaded_ec)
+        assert reloaded_ec is not None
+        self.assertGreaterEqual(len(reloaded_ec.public.visible_tests), 2)
+        self.assertGreaterEqual(len(reloaded_ec.secret.hidden_tests), 4)
+
+        # Xóa khỏi legacy bank + exam_vault.json theo item_id
+        atomic_write_json(legacy_bank, [])
+        self.assertTrue(vault_reloaded.delete_exam_vault_item("Q0101_ec01"))
+        self.assertIsNone(vault_reloaded.get_exam_vault_canonical_item(registered.public.content_uid))
+
+    def test_teacher_release_verifies_sandbox_oracle_and_quarantine_reinfers_function_contract(self) -> None:
+        """Chặn phát hành câu ESSAY_CODE có dap_an_mau lệch test trên Sandbox & tự suy luận lại entry_function khi duyệt Quarantine."""
+        from student_module.sandbox.auto_grader import AutoGrader
+        from student_module.ui.streamlit_views import build_teacher_release_payload
+
+        broken_ec = build_teacher_release_payload(
+            bai_hoc="Bài 18",
+            muc_do="TH",
+            loai_cau_hoi="ESSAY_CODE",
+            tinh_huong="Tính bình phương số nguyên n.",
+            yeu_cau_hoc_sinh="Nhập n và in ra n * n.",
+            dap_an_mau="n = int(input())\nprint(n + 999)\n",
+            visible_tests=[{"name": "v1", "stdin": "4\n", "expected_stdout": "16"}],
+            hidden_tests=[{"name": "h1", "stdin": "5\n", "expected_stdout": "25"}],
+        )
+        with self.assertRaises(ValueError):
+            self.vault.release_teacher_item_to_practice(broken_ec)
+
+        empty_sa = build_teacher_release_payload(
+            bai_hoc="Bài 17",
+            muc_do="NB",
+            loai_cau_hoi="SHORT_ANSWER",
+            stem="Giá trị của 2 + 3 là bao nhiêu?",
+            dap_an_ngan="   ",
+        )
+        with self.assertRaises(ValueError):
+            self.vault.release_teacher_item_to_practice(empty_sa)
+
+        # Đưa câu ESSAY_CODE hàm với stub `pass` vào hàng đợi kiểm dịch rồi sửa sang hàm thật mà không gõ tay entry_function
+        quar_fn_raw = {
+            "id": "QUAR_FN_B26",
+            "bai_hoc": "Bài 26",
+            "muc_do": "VD",
+            "loai_cau_hoi": "ESSAY_CODE",
+            "question_json": {
+                "tinh_huong": "Viết hàm xử lý danh sách điểm kiểm tra.",
+                "yeu_cau_hoc_sinh": "Viết hàm `dem_diem_gioi(ds)` trả về số phần tử >= 8 trong `ds`.",
+                "dap_an_mau": "pass",
+            },
+        }
+        with self.assertRaises(ValueError):
+            self.vault.release_teacher_item_to_practice(quar_fn_raw)
+        q_items = self.vault.list_quarantined_items()
+        self.assertEqual(len(q_items), 1)
+        q_obj = q_items[0]
+        self.assertEqual(q_obj.public.entry_function, "")
+
+        edited = q_obj.to_dict()
+        edited["quarantined"] = False
+        edited["quarantine_reason"] = ""
+        edited["secret"]["dap_an_mau"] = (
+            "def dem_diem_gioi(ds):\n"
+            "    dem = 0\n"
+            "    for d in ds:\n"
+            "        if d >= 8:\n"
+            "            dem += 1\n"
+            "    return dem\n"
+        )
+        edited["public"]["visible_tests"] = [
+            {"name": "v1", "is_hidden": False, "call_args": [[7, 8, 9, 6]], "expected_return": 2}
+        ]
+        edited["secret"]["hidden_tests"] = [
+            {"name": "h1", "is_hidden": True, "call_args": [[5, 6]], "expected_return": 0},
+            {"name": "h2", "is_hidden": True, "call_args": [[8, 10, 8]], "expected_return": 3},
+        ]
+        approved = self.vault.update_and_approve_quarantined_item(q_obj.public.content_uid, edited)
+        self.assertEqual(approved.public.entry_function, "dem_diem_gioi")
+        self.assertEqual(approved.public.grading_mode, "function_call")
+        diag = AutoGrader().grade_submission(approved, approved.secret.dap_an_mau)
+        self.assertEqual(diag.status, "PASS")
+        self.assertEqual(diag.raw_score, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -291,7 +291,14 @@ class QuestionVault:
         uid = item.public.content_uid
         is_new_uid = uid not in self._vault_a_uids
         self._vault_a_uids.add(uid)
-        self._exam_items[uid] = item
+        prev = self._exam_items.get(uid)
+        if prev is not None:
+            prev_tc = len(prev.public.visible_tests) + len(prev.secret.hidden_tests)
+            new_tc = len(item.public.visible_tests) + len(item.secret.hidden_tests)
+            if new_tc >= prev_tc:
+                self._exam_items[uid] = item
+        else:
+            self._exam_items[uid] = item
         if item.param_fingerprint:
             self._vault_a_fingerprints.add(item.param_fingerprint)
         if is_new_uid:
@@ -306,7 +313,8 @@ class QuestionVault:
         self._exam_items = {}
 
         raw_exam_records: list[dict[str, Any]] = []
-        raw_exam_records.extend(_load_json_list(self.config.exam_vault_path))
+        # Nạp legacy_question_bank_path trước, exam_vault_path sau để bản chuẩn hóa có Oracle tests
+        # trong exam_vault.json luôn là nguồn chân lý ưu tiên (không bị bản thô 0-test ghi đè).
         if (
             self.config.legacy_question_bank_path is not None
             and self.config.legacy_question_bank_path != self.config.exam_vault_path
@@ -314,6 +322,7 @@ class QuestionVault:
             raw_exam_records.extend(
                 _load_json_list(self.config.legacy_question_bank_path)
             )
+        raw_exam_records.extend(_load_json_list(self.config.exam_vault_path))
 
         if not raw_exam_records:
             return
@@ -540,6 +549,7 @@ class QuestionVault:
 
         # AG-01: Nếu là ESSAY_CODE nhưng chưa có ca kiểm thử -> thử gắn qua PoolBuildOracle;
         # nếu vẫn == 0 thì tự động đưa vào hàng đợi kiểm dịch (quarantined_items)!
+        oracle_verified = False
         if canonical.public.loai_cau_hoi == "ESSAY_CODE":
             total_tc = len(canonical.public.visible_tests) + len(
                 canonical.secret.hidden_tests
@@ -553,6 +563,7 @@ class QuestionVault:
                     enriched = PoolBuildOracle().attach_tests_to_canonical(canonical)
                     if enriched is not None:
                         canonical = enriched
+                        oracle_verified = True
                         total_tc = len(canonical.public.visible_tests) + len(
                             canonical.secret.hidden_tests
                         )
@@ -579,12 +590,42 @@ class QuestionVault:
             raise ValueError(
                 "Không thể phát hành câu hỏi có nội dung đề bài rỗng (`stem == ''`)."
             )
-        if canonical.public.loai_cau_hoi == "MCQ" and sum(
-            1 for v in canonical.public.choices.values() if str(v).strip()
-        ) < 4:
-            raise ValueError(
-                "Câu hỏi MCQ phải có đủ 4 phương án lựa chọn (A, B, C, D) không rỗng."
+        if canonical.public.loai_cau_hoi == "MCQ":
+            if (
+                sum(1 for v in canonical.public.choices.values() if str(v).strip()) < 4
+            ):
+                raise ValueError(
+                    "Câu hỏi MCQ phải có đủ 4 phương án lựa chọn (A, B, C, D) không rỗng."
+                )
+            if str(canonical.secret.dap_an or "").strip().upper() not in (
+                "A",
+                "B",
+                "C",
+                "D",
+            ):
+                raise ValueError(
+                    "Câu hỏi MCQ phải có đáp án đúng thuộc một trong 4 nhãn A, B, C, D."
+                )
+        elif canonical.public.loai_cau_hoi == "TRUE_FALSE":
+            valid_stmts = sum(
+                1
+                for k in ("a", "b", "c", "d")
+                if str(canonical.public.tf_statements.get(k, "")).strip()
             )
+            valid_truth = all(
+                k in canonical.secret.tf_truth_map
+                and isinstance(canonical.secret.tf_truth_map[k], bool)
+                for k in ("a", "b", "c", "d")
+            )
+            if valid_stmts < 4 or not valid_truth:
+                raise ValueError(
+                    "Câu hỏi TRUE_FALSE phải có đủ 4 mệnh đề (a, b, c, d) không rỗng và bảng Đúng/Sai hợp lệ."
+                )
+        elif canonical.public.loai_cau_hoi == "SHORT_ANSWER":
+            if not str(canonical.secret.dap_an_ngan or "").strip():
+                raise ValueError(
+                    "Câu hỏi SHORT_ANSWER không được để trống đáp án ngắn (`dap_an_ngan`)."
+                )
 
         if canonical.quarantined:
             uid_q = canonical.public.content_uid
@@ -614,6 +655,29 @@ class QuestionVault:
                 f"do nhiễm chéo Vault A: {reason}"
             )
 
+        # Kiểm chứng thực thi trực tiếp dap_an_mau qua AutoGrader / SubprocessSandbox trước khi phát hành (ARCH-04)
+        if canonical.public.loai_cau_hoi == "ESSAY_CODE" and not oracle_verified:
+            from student_module.sandbox.auto_grader import AutoGrader
+
+            grader = getattr(self, "_release_grader", None)
+            if grader is None:
+                grader = AutoGrader()
+                self._release_grader = grader
+            ref_diag = grader.grade_submission(canonical, canonical.secret.dap_an_mau)
+            if ref_diag.status != "PASS" or ref_diag.raw_score < 1.0:
+                detail = (
+                    f"; lỗi: {ref_diag.sanitized_error_msg}"
+                    if ref_diag.sanitized_error_msg
+                    else ""
+                )
+                if ref_diag.ast_rubric_violations:
+                    detail += f"; vi phạm AST: {', '.join(ref_diag.ast_rubric_violations)}"
+                raise ValueError(
+                    f"Mã giải mẫu (`dap_an_mau`) không vượt qua bộ ca kiểm thử trên Sandbox "
+                    f"(status={ref_diag.status}, score={ref_diag.raw_score:.2f}{detail}). "
+                    "Vui lòng đối chiếu lại mã mẫu và expected_stdout/expected_return."
+                )
+
         uid = canonical.public.content_uid
         if self.config.practice_vault_path is not None:
             with cross_process_file_lock(self.config.practice_vault_path):
@@ -636,6 +700,53 @@ class QuestionVault:
         return self.release_teacher_item_to_practice(
             raw_item, similarity_threshold=similarity_threshold
         )
+
+    def delete_exam_vault_item(self, identifier: str) -> bool:
+        """
+        Xóa 1 câu hỏi khỏi Vault A (`exam_vault.json`) theo `content_uid` hoặc `item_id`/`id`
+        và đồng bộ lại chỉ mục chống nhiễm chéo (`ARCH-04`).
+        """
+        target = str(identifier or "").strip()
+        if not target:
+            return False
+        removed = False
+        exam_path = self.config.exam_vault_path
+        if exam_path is not None and exam_path.is_file():
+            with cross_process_file_lock(exam_path):
+                existing = _load_json_list(exam_path)
+                kept: list[dict[str, Any]] = []
+                for entry in existing:
+                    raw_id = str(
+                        entry.get("id")
+                        or entry.get("item_id")
+                        or (entry.get("public") or {}).get("item_id")
+                        or ""
+                    ).strip()
+                    raw_uid = str(
+                        entry.get("content_uid")
+                        or (entry.get("public") or {}).get("content_uid")
+                        or ""
+                    ).strip()
+                    matched = target in (raw_id, raw_uid)
+                    if not matched:
+                        try:
+                            norm_e = self._coerce_canonical(entry, usage_scope="SUMMATIVE")
+                            matched = target in (
+                                norm_e.public.content_uid,
+                                norm_e.public.item_id,
+                            )
+                        except Exception:
+                            matched = False
+                    if matched:
+                        removed = True
+                    else:
+                        kept.append(entry)
+                if removed:
+                    atomic_write_json(exam_path, kept)
+                    self._last_exam_mtime_ns = self._current_file_mtime_ns(exam_path)
+        if removed:
+            self._load_vault_a_index()
+        return removed
 
     def delete_practice_or_quarantined_item(self, content_uid: str) -> bool:
         """Xóa 1 bản ghi (đặc biệt bản ghi đang cách ly) khỏi Vault B (`ARCH-04`)."""

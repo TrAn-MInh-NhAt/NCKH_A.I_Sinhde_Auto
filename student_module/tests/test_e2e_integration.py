@@ -802,6 +802,160 @@ render_student_portal(config=cfg)
         self.assertEqual(len(at.exception), 0)
         self.assertFalse(at.session_state[_k("teacher_authenticated")])
 
+    def test_tier3_transfer_consistency_closed_exam_resilience_and_stale_queue_purge(self) -> None:
+        """
+        Kiểm thử hồi quy liên hoàn:
+        1. Mở Tầng 3 trên câu tự soạn (`blueprint_id=""`) -> `get_transfer_variant` luôn trả về
+           đúng `session.transfer_variant_uid`, giải đúng ở Tier 0 cập nhật `transfer_completed=True`.
+        2. Chặn tạo trùng `assignment_id` khác chế độ (`PRE_TEST` vs `POST_TEST`), đóng đề qua nút
+           Admin không làm gãy `KeyError` với học sinh đã thi xong nhưng chặn học sinh mới.
+        3. Khi câu đang nằm trong `active_queue` của học sinh bị loại khỏi Vault B do đăng ký đề thi
+           Vault A trùng khớp, giao diện tự lọc sạch `active_queue` không văng `KeyError`.
+        """
+        from streamlit.testing.v1 import AppTest
+        from student_module.ui.streamlit_views import build_teacher_release_payload
+
+        # (1) Tier 3 transfer variant determinism & transfer_completed sync
+        custom_sa = build_teacher_release_payload(
+            bai_hoc="Bài 20",
+            muc_do="TH",
+            loai_cau_hoi="SHORT_ANSWER",
+            stem="Tính tổng các bội số của 4 trong range(4, 17, 4) cho bài kiểm chứng chuyển giao riêng.",
+            dap_an_ngan="40",
+        )
+        released_sa = self.vault.release_teacher_item_to_practice(custom_sa)
+        self.assertEqual(released_sa.public.blueprint_id, "")
+
+        sid_t3 = "HS_10A1_15"
+        sess = self.tutor.start_or_resume_session(sid_t3, released_sa.public.content_uid)
+        sess, _, _ = self.tutor.submit_attempt(sess, "10")
+        sess, _ = self.tutor.request_hint(sess, 1)
+        sess, _, _ = self.tutor.submit_attempt(sess, "20")
+        sess, _ = self.tutor.request_hint(sess, 2)
+        sess, _, _ = self.tutor.submit_attempt(sess, "30")
+        sess, _ = self.tutor.request_hint(sess, 3)
+        self.assertTrue(sess.transfer_required)
+        self.assertTrue(bool(sess.transfer_variant_uid))
+
+        v_call_1 = self.tutor.get_transfer_variant(sess)
+        v_call_2 = self.tutor.get_transfer_variant(sess)
+        self.assertIsNotNone(v_call_1)
+        self.assertIsNotNone(v_call_2)
+        assert v_call_1 is not None and v_call_2 is not None
+        self.assertEqual(v_call_1.content_uid, sess.transfer_variant_uid)
+        self.assertEqual(v_call_2.content_uid, sess.transfer_variant_uid)
+
+        var_canon = self.vault.get_canonical_item(v_call_1.content_uid)
+        self.assertIsNotNone(var_canon)
+        assert var_canon is not None
+        if var_canon.public.loai_cau_hoi == "SHORT_ANSWER":
+            correct_payload: object = var_canon.secret.dap_an_ngan
+        elif var_canon.public.loai_cau_hoi == "MCQ":
+            correct_payload = var_canon.secret.dap_an
+        elif var_canon.public.loai_cau_hoi == "TRUE_FALSE":
+            correct_payload = dict(var_canon.secret.tf_truth_map)
+        else:
+            correct_payload = var_canon.secret.dap_an_mau
+
+        var_sess = self.tutor.start_or_resume_session(sid_t3, v_call_1.content_uid)
+        var_sess, var_diag, _ = self.tutor.submit_attempt(var_sess, correct_payload)
+        self.assertEqual(var_diag.status, "PASS")
+        reloaded_orig = self.tutor.start_or_resume_session(sid_t3, released_sa.public.content_uid)
+        self.assertTrue(reloaded_orig.transfer_completed)
+
+        # (2) Cross-mode assignment_id collision guard + close/reopen & stale queue purge in AppTest
+        prac_p = self.tmp_dir / "resil_practice.json"
+        exam_p = self.tmp_dir / "resil_exam.json"
+        rec_p = self.tmp_dir / "resil_recent.json"
+        db_p = self.tmp_dir / "resil_telemetry.db"
+        red_p = self.tmp_dir / "resil_red.jsonl"
+        lock_p = self.tmp_dir / ".resil_vram.lock"
+
+        app_script = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, r"{self.repo_root}")
+import streamlit as st
+from student_module.config import StudentModuleConfig
+from student_module.ui.streamlit_views import render_student_portal, _k
+
+cfg = StudentModuleConfig(
+    repo_root=Path(r"{self.repo_root}"),
+    deployment_env="dev",
+    inference_mode="deterministic_offline",
+    teacher_pin="PIN_GV_E2E_2026",
+    practice_vault_path=Path(r"{prac_p}"),
+    exam_vault_path=Path(r"{exam_p}"),
+    practice_recent_path=Path(r"{rec_p}"),
+    legacy_question_bank_path=Path(r"{self.tmp_dir / 'empty_resil_bank.json'}"),
+    telemetry_db_path=Path(r"{db_p}"),
+    redaction_audit_path=Path(r"{red_p}"),
+    vram_lock_path=Path(r"{lock_p}"),
+)
+st.session_state.setdefault(_k("student_id"), "HS_10A1_16")
+render_student_portal(config=cfg)
+"""
+        at = AppTest.from_string(app_script, default_timeout=30)
+        at.run()
+        self.assertEqual(len(at.exception), 0)
+
+        # Mở khóa GV, tạo PRE_CHUDE_F_01 mặc định, sau đó chuyển POST_TEST kiểm tra tự nhảy mã POST_CHUDE_F_01
+        at.text_input(key=_k("teacher_pin_input")).set_value("PIN_GV_E2E_2026").run()
+        at.button(key=_k("teacher_pin_btn")).click().run()
+        at.button(key=_k("admin_create_exam_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+
+        at.selectbox(key=_k("admin_exam_mode")).select("POST_TEST").run()
+        self.assertEqual(at.text_input(key=_k("admin_exam_id")).value, "POST_CHUDE_F_01")
+
+        # Nếu cố tình ép trùng mã PRE_CHUDE_F_01 cho POST_TEST -> bị chặn an toàn, không ghi đè PRE_TEST
+        at.text_input(key=_k("admin_exam_id")).set_value("PRE_CHUDE_F_01").run()
+        at.button(key=_k("admin_create_exam_btn")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertTrue(any("đã tồn tại ở chế độ" in e.value for e in at.tabs[3].error))
+
+        # Học sinh HS_10A1_16 bắt đầu và nộp PRE_CHUDE_F_01, sau đó GV bấm Đóng đề PRE_CHUDE_F_01
+        at.button(key=_sk("HS_10A1_16", "start_exam_PRE_CHUDE_F_01")).click().run()
+        at.button(key=_sk("HS_10A1_16", "exam_submit_PRE_CHUDE_F_01")).click().run()
+        self.assertEqual(len(at.exception), 0)
+
+        at.button(key=_k("admin_toggle_exam_PRE_CHUDE_F_01")).click().run()
+        self.assertEqual(len(at.exception), 0)
+        self.assertTrue(any("Đã nộp bài" in s.value for s in at.tabs[1].success))
+
+        # Học sinh mới chưa thi sẽ bị từ chối khi gọi start_or_resume_exam trên đề đã đóng
+        live_cfg = StudentModuleConfig(
+            repo_root=self.repo_root,
+            inference_mode="deterministic_offline",
+            practice_vault_path=prac_p,
+            exam_vault_path=exam_p,
+            practice_recent_path=rec_p,
+            legacy_question_bank_path=self.tmp_dir / "empty_resil_bank.json",
+            telemetry_db_path=db_p,
+        )
+        live_vault = QuestionVault(live_cfg)
+        live_store = TelemetryStorage(db_p)
+        try:
+            live_exam_svc = ExamSessionService(live_vault, live_store)
+            with self.assertRaises(KeyError):
+                live_exam_svc.start_or_resume_exam("HS_10A1_99", "PRE_CHUDE_F_01")
+
+            # (3) Loại câu đầu tiên trong active_queue của HS_10A1_16 bằng cách đưa bản giống hệt vào Vault A
+            queued_first = at.session_state[_sk("HS_10A1_16", "active_queue")][0]
+            queued_canon = live_vault.get_canonical_item(queued_first.content_uid)
+            self.assertIsNotNone(queued_canon)
+            assert queued_canon is not None
+            live_vault.register_exam_vault_item(queued_canon.to_dict())
+            self.assertIsNone(live_vault.get_public_item(queued_first.content_uid))
+        finally:
+            live_store.close()
+
+        # Rerun giao diện khi câu đầu tiên của active_queue đã bị gỡ khỏi Vault B -> 0 lỗi KeyError!
+        at.run()
+        self.assertEqual(len(at.exception), 0, f"Stale active_queue caused exception: {at.exception}")
+        new_first = at.session_state[_sk("HS_10A1_16", "active_queue")][0]
+        self.assertNotEqual(new_first.content_uid, queued_first.content_uid)
+
     def test_upstream_v300_safety_git_status_and_branch_boundary(self) -> None:
         """Kiểm tra cả git status --porcelain (kể cả untracked) lẫn git diff 2f44e1e trên nhánh student_module."""
         branch_proc = subprocess.run(

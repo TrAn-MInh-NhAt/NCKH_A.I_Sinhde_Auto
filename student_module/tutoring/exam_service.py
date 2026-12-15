@@ -262,6 +262,17 @@ class ExamSessionService:
             raise ValueError(
                 f"ExamSessionService chỉ hỗ trợ {sorted(VALID_EXAM_MODES)}, nhận '{assessment_mode}'."
             )
+        clean_aid = str(assignment_id or "").strip()
+        if clean_aid:
+            existing_asg = self.storage.get_assignment(clean_aid)
+            if (
+                existing_asg is not None
+                and str(existing_asg.get("assessment_mode", "")).strip().upper() != mode
+            ):
+                raise ValueError(
+                    f"Mã bài kiểm tra '{clean_aid}' đã tồn tại ở chế độ "
+                    f"'{existing_asg['assessment_mode']}'; vui lòng đặt mã mới cho '{mode}'."
+                )
         self.vault.reload_if_changed()
         if item_uids is not None:
             resolved_uids = [str(u).strip() for u in item_uids if str(u).strip()]
@@ -290,6 +301,7 @@ class ExamSessionService:
     def _resolve_exam_canonical(self, content_uid: str) -> CanonicalQuestion:
         self.vault.reload_if_changed()
         item = self.vault.get_exam_vault_canonical_item(content_uid)
+        came_from_vault_a = item is not None
         if item is None:
             # Fallback an toàn nếu GV chỉ định câu hỏi kiểm tra riêng đã nạp qua storage/vault
             item = self.vault.get_canonical_item(content_uid)
@@ -303,10 +315,19 @@ class ExamSessionService:
             try:
                 from student_module.data_access.pool_build_oracle import PoolBuildOracle
 
-                enriched = PoolBuildOracle().attach_tests_to_canonical(
+                oracle = getattr(self, "_pool_oracle", None)
+                if oracle is None:
+                    oracle = PoolBuildOracle()
+                    self._pool_oracle = oracle
+                enriched = oracle.attach_tests_to_canonical(
                     item, normalizer=self.vault.normalizer
                 )
                 if enriched is not None:
+                    if came_from_vault_a:
+                        enriched = self.vault.normalizer.normalize_item(
+                            enriched.to_dict(), usage_scope="SUMMATIVE"
+                        )
+                        self.vault._exam_items[str(content_uid)] = enriched
                     item = enriched
             except Exception:
                 pass
@@ -331,13 +352,14 @@ class ExamSessionService:
         """
         Bắt đầu hoặc khôi phục phiên thi của học sinh:
         - Nếu đã tồn tại `exam_session`, giữ nguyên `started_at`, `deadline_at`, `item_uids`
-          (bấm F5 không bao giờ reset đồng hồ thi!).
-        - Nếu mới bắt đầu, hoán vị thứ tự câu theo mã đề riêng của học sinh và khóa `deadline_at`.
+          (bấm F5 hoặc GV đóng đề không làm sập phiên đang thi / bài đã nộp của học sinh).
+        - Nếu mới bắt đầu, yêu cầu bài kiểm tra đang `active=True`, hoán vị thứ tự câu theo
+          mã đề riêng của học sinh và khóa `deadline_at`.
         """
         pid = self.storage.ensure_student(student_pseudonym_id)
         assignment = self.storage.get_assignment(assignment_id)
-        if assignment is None or not assignment.get("active", False):
-            raise KeyError(f"Bài kiểm tra '{assignment_id}' không tồn tại hoặc đã đóng.")
+        if assignment is None:
+            raise KeyError(f"Bài kiểm tra '{assignment_id}' không tồn tại.")
 
         mode = str(assignment["assessment_mode"]).upper()
         if mode not in VALID_EXAM_MODES:
@@ -359,6 +381,9 @@ class ExamSessionService:
                 "remaining_sec": round(remaining_sec, 1),
                 "public_items": self._public_exam_dto_list(existing["item_uids"]),
             }
+
+        if not assignment.get("active", False):
+            raise KeyError(f"Bài kiểm tra '{assignment_id}' hiện đã đóng.")
 
         base_uids = list(assignment["item_uids"])
         stu_exam_code = derive_student_exam_code(pid, assignment["exam_code"])
@@ -551,10 +576,16 @@ class ExamSessionService:
             "Chế độ thi khóa 100% gợi ý Socratic & lời giải, sử dụng đồng hồ Server và tách biệt "
             "hoàn toàn khỏi điểm Elo luyện tập hàng ngày."
         )
+        all_exam_assignments = [
+            a
+            for a in self.storage.list_assignments(active_only=False)
+            if a["assessment_mode"] in VALID_EXAM_MODES
+        ]
         assignments = [
             a
-            for a in self.storage.list_assignments(active_only=True)
-            if a["assessment_mode"] in VALID_EXAM_MODES
+            for a in all_exam_assignments
+            if a.get("active", False)
+            or self.storage.get_exam_session(student_id, a["assignment_id"]) is not None
         ]
         if not assignments:
             st.info("Hiện chưa có bài kiểm tra Pre-test hoặc Post-test nào đang mở cho lớp.")
@@ -564,181 +595,239 @@ class ExamSessionService:
             "Chọn bài kiểm tra:",
             options=[a["assignment_id"] for a in assignments],
             format_func=lambda aid: next(
-                f"[{a['assessment_mode']}] {a['title']} ({max(1, a['time_limit_sec'] // 60)} phút · {len(a['item_uids'])} câu)"
+                (
+                    f"[{a['assessment_mode']}] {a['title']} "
+                    f"({max(1, a['time_limit_sec'] // 60)} phút · {len(a['item_uids'])} câu"
+                    + ("" if a.get("active", False) else " · Đã đóng")
+                    + ")"
+                )
                 for a in assignments
                 if a["assignment_id"] == aid
             ),
             key=key_fn(student_id, "exam_select_aid"),
         )
-        existing = self.storage.get_exam_session(student_id, selected_aid)
-        if existing is None:
-            sel_meta = next(
-                (a for a in assignments if a["assignment_id"] == selected_aid), None
-            )
-            if sel_meta is not None:
-                st.info(
-                    f"📋 **{sel_meta['title']}** · Chế độ: `{sel_meta['assessment_mode']}` "
-                    f"· Số lượng: **{len(sel_meta['item_uids'])} câu** "
-                    f"· Thời gian: **{max(1, sel_meta['time_limit_sec'] // 60)} phút**."
+        exam_body = st.empty()
+        with exam_body.container():
+            existing = self.storage.get_exam_session(student_id, selected_aid)
+            if existing is None:
+                sel_meta = next(
+                    (a for a in assignments if a["assignment_id"] == selected_aid), None
                 )
-            if st.button(
-                "▶️ Bắt đầu làm bài kiểm tra",
-                type="primary",
-                key=key_fn(student_id, f"start_exam_{selected_aid}"),
-            ):
-                self.start_or_resume_exam(student_id, selected_aid)
-                st.rerun()
-            return
-
-        state = self.start_or_resume_exam(student_id, selected_aid)
-        if state["status"] in ("SUBMITTED", "TIMEOUT_SUBMITTED"):
-            st.success(
-                f"🏁 Đã nộp bài ({state['status']}) · Mã đề: `{state['exam_code']}` "
-                f"· Điểm đạt được: **{state['total_score_10']:.2f} / 10.00**"
-            )
-            return
-
-        rem_min = int(state["remaining_sec"]) // 60
-        rem_sec = int(state["remaining_sec"]) % 60
-        st.warning(
-            f"⏱️ Mã đề: `{state['exam_code']}` · Thời gian còn lại (Server): "
-            f"**{rem_min:02d}:{rem_sec:02d}** · Gợi ý Socratic: **ĐÃ KHÓA**"
-        )
-
-        saved_answers: dict[str, Any] = dict(state.get("answers") or {})
-        draft_answers: dict[str, Any] = dict(saved_answers)
-        for idx, pub in enumerate(state.get("public_items", []), start=1):
-            if pub.loai_cau_hoi == "ESSAY_CODE":
-                st.markdown(f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):**")
-                if pub.tinh_huong:
-                    st.info(f"**Tình huống:** {pub.tinh_huong}")
-                if pub.yeu_cau_hoc_sinh:
-                    st.markdown(f"**Yêu cầu:** {pub.yeu_cau_hoc_sinh}")
-                elif pub.stem:
-                    st.markdown(pub.stem)
-                if pub.entry_function:
-                    st.caption(f"Tên hàm bắt buộc: `{pub.entry_function}`")
-                if pub.input_var_names:
-                    st.caption(f"Biến đầu vào kiểm thử: `{', '.join(pub.input_var_names)}`")
-                if pub.visible_tests:
-                    vis_rows = []
-                    for tc in pub.visible_tests:
-                        if tc.stdin:
-                            inp_str = tc.stdin.replace("\n", " | ")
-                        elif tc.call_args or tc.call_kwargs:
-                            inp_str = f"args={list(tc.call_args)}, kwargs={tc.call_kwargs}"
-                        elif tc.var_overrides:
-                            inp_str = str(tc.var_overrides)
-                        else:
-                            inp_str = "(không có)"
-                        exp_str = (
-                            tc.expected_stdout
-                            if tc.expected_stdout is not None
-                            else str(tc.expected_return)
-                        )
-                        vis_rows.append(
-                            {
-                                "Test mẫu": tc.name,
-                                "Đầu vào mẫu": inp_str,
-                                "Đầu ra kỳ vọng": exp_str,
-                            }
-                        )
-                    st.dataframe(vis_rows, use_container_width=True, hide_index=True)
-            else:
-                st.markdown(
-                    f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):** {pub.stem}"
-                )
-
-            if pub.loai_cau_hoi == "MCQ":
-                opts = sorted(pub.choices.keys())
-                prev = draft_answers.get(pub.content_uid)
-                val = st.radio(
-                    f"Đáp án câu {idx}:",
-                    options=opts,
-                    index=opts.index(prev) if prev in opts else None,
-                    format_func=lambda k, p=pub: f"{k}. {p.choices.get(k, '')}",
-                    key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
-                )
-                if val is not None:
-                    draft_answers[pub.content_uid] = val
-
-            elif pub.loai_cau_hoi == "TRUE_FALSE":
-                st.caption(
-                    "Quy chế 2025: 1 ý đúng = 0.10đ | 2 ý = 0.25đ | 3 ý = 0.50đ | 4 ý = 1.00đ"
-                )
-                prev_raw = draft_answers.get(pub.content_uid)
-                prev_tf = dict(prev_raw) if isinstance(prev_raw, Mapping) else {}
-                cur_tf: dict[str, bool] = {}
-                for sub_key in sorted(pub.tf_statements.keys()):
-                    st.markdown(f"**{sub_key})** {pub.tf_statements[sub_key]}")
-                    prev_sub = prev_tf.get(sub_key)
-                    default_idx = (
-                        0 if prev_sub is True else (1 if prev_sub is False else None)
+                if sel_meta is not None:
+                    st.info(
+                        f"📋 **{sel_meta['title']}** · Chế độ: `{sel_meta['assessment_mode']}` "
+                        f"· Số lượng: **{len(sel_meta['item_uids'])} câu** "
+                        f"· Thời gian: **{max(1, sel_meta['time_limit_sec'] // 60)} phút**."
                     )
-                    sub_val = st.radio(
-                        f"Nhận định câu {idx}.{sub_key}",
-                        options=["Đúng", "Sai"],
-                        horizontal=True,
-                        index=default_idx,
-                        label_visibility="collapsed",
-                        key=key_fn(
-                            student_id,
-                            f"exam_ans_{selected_aid}_{pub.content_uid}_{sub_key}",
-                        ),
+                if st.button(
+                    "▶️ Bắt đầu làm bài kiểm tra",
+                    type="primary",
+                    key=key_fn(student_id, f"start_exam_{selected_aid}"),
+                ):
+                    self.start_or_resume_exam(student_id, selected_aid)
+                    st.rerun()
+                return
+
+            state = self.start_or_resume_exam(student_id, selected_aid)
+            submit_btn_key = key_fn(student_id, f"exam_submit_{selected_aid}")
+            if state["status"] == "IN_PROGRESS" and bool(
+                st.session_state.get(submit_btn_key, False)
+            ):
+                submitted_drafts: dict[str, Any] = dict(state.get("answers") or {})
+                for pub_it in state.get("public_items", []):
+                    uid_it = pub_it.content_uid
+                    if pub_it.loai_cau_hoi == "MCQ":
+                        wk = key_fn(student_id, f"exam_ans_{selected_aid}_{uid_it}")
+                        if wk in st.session_state and st.session_state[wk] is not None:
+                            submitted_drafts[uid_it] = st.session_state[wk]
+                    elif pub_it.loai_cau_hoi == "TRUE_FALSE":
+                        prev_tf_raw = submitted_drafts.get(uid_it)
+                        tf_map: dict[str, bool] = (
+                            dict(prev_tf_raw) if isinstance(prev_tf_raw, Mapping) else {}
+                        )
+                        for sub_k in sorted(pub_it.tf_statements.keys()):
+                            wk_sub = key_fn(
+                                student_id,
+                                f"exam_ans_{selected_aid}_{uid_it}_{sub_k}",
+                            )
+                            if (
+                                wk_sub in st.session_state
+                                and st.session_state[wk_sub] is not None
+                            ):
+                                tf_map[sub_k] = st.session_state[wk_sub] == "Đúng"
+                        if tf_map:
+                            submitted_drafts[uid_it] = tf_map
+                    elif pub_it.loai_cau_hoi == "SHORT_ANSWER":
+                        wk = key_fn(student_id, f"exam_ans_{selected_aid}_{uid_it}")
+                        if wk in st.session_state:
+                            sv = str(st.session_state[wk] or "")
+                            if sv.strip():
+                                submitted_drafts[uid_it] = sv.strip()
+                            elif uid_it in submitted_drafts:
+                                submitted_drafts[uid_it] = ""
+                    elif pub_it.loai_cau_hoi == "ESSAY_CODE":
+                        wk = key_fn(student_id, f"exam_ans_{selected_aid}_{uid_it}")
+                        if wk in st.session_state:
+                            sv = str(st.session_state[wk] or "")
+                            if sv.strip():
+                                submitted_drafts[uid_it] = sv
+                            elif uid_it in submitted_drafts:
+                                submitted_drafts[uid_it] = ""
+                self.submit_exam(student_id, selected_aid, answers=submitted_drafts)
+                state = self.start_or_resume_exam(student_id, selected_aid)
+
+            if state["status"] in ("SUBMITTED", "TIMEOUT_SUBMITTED"):
+                st.success(
+                    f"🏁 Đã nộp bài ({state['status']}) · Mã đề: `{state['exam_code']}` "
+                    f"· Điểm đạt được: **{state['total_score_10']:.2f} / 10.00**"
+                )
+                return
+
+            rem_min = int(state["remaining_sec"]) // 60
+            rem_sec = int(state["remaining_sec"]) % 60
+            st.warning(
+                f"⏱️ Mã đề: `{state['exam_code']}` · Thời gian còn lại (Server): "
+                f"**{rem_min:02d}:{rem_sec:02d}** · Gợi ý Socratic: **ĐÃ KHÓA**"
+            )
+
+            saved_answers: dict[str, Any] = dict(state.get("answers") or {})
+            draft_answers: dict[str, Any] = dict(saved_answers)
+            for idx, pub in enumerate(state.get("public_items", []), start=1):
+                if pub.loai_cau_hoi == "ESSAY_CODE":
+                    st.markdown(f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):**")
+                    if pub.tinh_huong:
+                        st.info(f"**Tình huống:** {pub.tinh_huong}")
+                    if pub.yeu_cau_hoc_sinh:
+                        st.markdown(f"**Yêu cầu:** {pub.yeu_cau_hoc_sinh}")
+                    elif pub.stem:
+                        st.markdown(pub.stem)
+                    if pub.entry_function:
+                        st.caption(f"Tên hàm bắt buộc: `{pub.entry_function}`")
+                    if pub.input_var_names:
+                        st.caption(f"Biến đầu vào kiểm thử: `{', '.join(pub.input_var_names)}`")
+                    if pub.visible_tests:
+                        vis_rows = []
+                        for tc in pub.visible_tests:
+                            if tc.stdin:
+                                inp_str = tc.stdin.replace("\n", " | ")
+                            elif tc.call_args or tc.call_kwargs:
+                                inp_str = f"args={list(tc.call_args)}, kwargs={tc.call_kwargs}"
+                            elif tc.var_overrides:
+                                inp_str = str(tc.var_overrides)
+                            else:
+                                inp_str = "(không có)"
+                            exp_str = (
+                                tc.expected_stdout
+                                if tc.expected_stdout is not None
+                                else str(tc.expected_return)
+                            )
+                            vis_rows.append(
+                                {
+                                    "Test mẫu": tc.name,
+                                    "Đầu vào mẫu": inp_str,
+                                    "Đầu ra kỳ vọng": exp_str,
+                                }
+                            )
+                        st.dataframe(vis_rows, use_container_width=True, hide_index=True)
+                else:
+                    st.markdown(
+                        f"---\n**Câu {idx} ({pub.bai_hoc} · {pub.loai_cau_hoi}):** {pub.stem}"
                     )
-                    if sub_val is not None:
-                        cur_tf[sub_key] = sub_val == "Đúng"
-                if cur_tf:
-                    draft_answers[pub.content_uid] = cur_tf
 
-            elif pub.loai_cau_hoi == "SHORT_ANSWER":
-                val = st.text_input(
-                    f"Trả lời ngắn câu {idx}:",
-                    value=str(draft_answers.get(pub.content_uid, "")),
-                    key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
-                )
-                if val.strip():
-                    draft_answers[pub.content_uid] = val.strip()
-                elif pub.content_uid in saved_answers:
-                    draft_answers[pub.content_uid] = ""
+                if pub.loai_cau_hoi == "MCQ":
+                    opts = sorted(pub.choices.keys())
+                    prev = draft_answers.get(pub.content_uid)
+                    val = st.radio(
+                        f"Đáp án câu {idx}:",
+                        options=opts,
+                        index=opts.index(prev) if prev in opts else None,
+                        format_func=lambda k, p=pub: f"{k}. {p.choices.get(k, '')}",
+                        key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
+                    )
+                    if val is not None:
+                        draft_answers[pub.content_uid] = val
 
-            elif pub.loai_cau_hoi == "ESSAY_CODE":
-                val = st.text_area(
-                    f"Mã Python câu {idx}:",
-                    value=str(draft_answers.get(pub.content_uid, "")),
-                    height=160,
-                    key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
-                )
-                if val.strip():
-                    draft_answers[pub.content_uid] = val
-                elif pub.content_uid in saved_answers:
-                    draft_answers[pub.content_uid] = ""
+                elif pub.loai_cau_hoi == "TRUE_FALSE":
+                    st.caption(
+                        "Quy chế 2025: 1 ý đúng = 0.10đ | 2 ý = 0.25đ | 3 ý = 0.50đ | 4 ý = 1.00đ"
+                    )
+                    prev_raw = draft_answers.get(pub.content_uid)
+                    prev_tf = dict(prev_raw) if isinstance(prev_raw, Mapping) else {}
+                    cur_tf: dict[str, bool] = {}
+                    for sub_key in sorted(pub.tf_statements.keys()):
+                        st.markdown(f"**{sub_key})** {pub.tf_statements[sub_key]}")
+                        prev_sub = prev_tf.get(sub_key)
+                        default_idx = (
+                            0 if prev_sub is True else (1 if prev_sub is False else None)
+                        )
+                        sub_val = st.radio(
+                            f"Nhận định câu {idx}.{sub_key}",
+                            options=["Đúng", "Sai"],
+                            horizontal=True,
+                            index=default_idx,
+                            label_visibility="collapsed",
+                            key=key_fn(
+                                student_id,
+                                f"exam_ans_{selected_aid}_{pub.content_uid}_{sub_key}",
+                            ),
+                        )
+                        if sub_val is not None:
+                            cur_tf[sub_key] = sub_val == "Đúng"
+                    if cur_tf:
+                        draft_answers[pub.content_uid] = cur_tf
 
-        draft_notice_key = key_fn(student_id, f"exam_saved_notice_{selected_aid}")
-        saved_notice = st.session_state.pop(draft_notice_key, None)
-        if saved_notice:
-            st.success(saved_notice)
+                elif pub.loai_cau_hoi == "SHORT_ANSWER":
+                    val = st.text_input(
+                        f"Trả lời ngắn câu {idx}:",
+                        value=str(draft_answers.get(pub.content_uid, "")),
+                        key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
+                    )
+                    if val.strip():
+                        draft_answers[pub.content_uid] = val.strip()
+                    elif pub.content_uid in saved_answers:
+                        draft_answers[pub.content_uid] = ""
 
-        c_save, c_sub = st.columns(2)
-        with c_save:
-            if st.button(
-                "💾 Lưu nháp bài làm",
-                key=key_fn(student_id, f"exam_save_{selected_aid}"),
-                use_container_width=True,
-            ):
-                for uid_k, ans_v in draft_answers.items():
-                    self.save_draft_answer(student_id, selected_aid, uid_k, ans_v)
-                st.session_state[draft_notice_key] = "💾 Đã lưu nháp bài kiểm tra thành công."
-                st.rerun()
-        with c_sub:
-            if st.button(
-                "📤 Nộp bài kiểm tra chính thức",
-                type="primary",
-                key=key_fn(student_id, f"exam_submit_{selected_aid}"),
-                use_container_width=True,
-            ):
-                self.submit_exam(student_id, selected_aid, answers=draft_answers)
-                st.rerun()
+                elif pub.loai_cau_hoi == "ESSAY_CODE":
+                    val = st.text_area(
+                        f"Mã Python câu {idx}:",
+                        value=str(draft_answers.get(pub.content_uid, "")),
+                        height=160,
+                        key=key_fn(student_id, f"exam_ans_{selected_aid}_{pub.content_uid}"),
+                    )
+                    if val.strip():
+                        draft_answers[pub.content_uid] = val
+                    elif pub.content_uid in saved_answers:
+                        draft_answers[pub.content_uid] = ""
+
+            draft_notice_key = key_fn(student_id, f"exam_saved_notice_{selected_aid}")
+            saved_notice = st.session_state.pop(draft_notice_key, None)
+            if saved_notice:
+                st.success(saved_notice)
+
+            c_save, c_sub = st.columns(2)
+            with c_save:
+                if st.button(
+                    "💾 Lưu nháp bài làm",
+                    key=key_fn(student_id, f"exam_save_{selected_aid}"),
+                    use_container_width=True,
+                ):
+                    save_ts = _resolve_now_utc()
+                    with self.storage.connection_scope():
+                        for uid_k, ans_v in draft_answers.items():
+                            self.save_draft_answer(
+                                student_id, selected_aid, uid_k, ans_v, now_ts=save_ts
+                            )
+                    st.session_state[draft_notice_key] = "💾 Đã lưu nháp bài kiểm tra thành công."
+                    st.rerun()
+            with c_sub:
+                if st.button(
+                    "📤 Nộp bài kiểm tra chính thức",
+                    type="primary",
+                    key=key_fn(student_id, f"exam_submit_{selected_aid}"),
+                    use_container_width=True,
+                ):
+                    self.submit_exam(student_id, selected_aid, answers=draft_answers)
+                    st.rerun()
 
 
 __all__ = [

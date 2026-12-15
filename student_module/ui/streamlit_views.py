@@ -594,13 +594,19 @@ def _get_or_create_session(
     sessions: dict[str, HintSessionState] = st.session_state.setdefault(
         _sk(student_id, "hint_sessions"), {}
     )
-    if content_uid not in sessions:
+    cached = sessions.get(content_uid)
+    if cached is None:
         sessions[content_uid] = tutor_service.start_or_resume_session(
             student_id, content_uid
         )
         st.session_state.setdefault(_sk(student_id, "item_start_ts"), {})[
             content_uid
         ] = time.monotonic()
+    elif cached.transfer_required and not cached.transfer_completed:
+        # Đồng bộ tức thì cờ transfer_completed từ SQLite sau khi học sinh giải xong bài tương đương
+        sessions[content_uid] = tutor_service.start_or_resume_session(
+            student_id, content_uid
+        )
     return sessions[content_uid]
 
 
@@ -808,7 +814,16 @@ def _render_question_workspace(
                             submission_payload=submitted_payload,
                             dwell_sec=dwell,
                         )
-                    st.session_state[_sk(student_id, "hint_sessions")][uid] = updated_sess
+                    sess_map = st.session_state[_sk(student_id, "hint_sessions")]
+                    sess_map[uid] = updated_sess
+                    if updated_sess.state == "S_SOLVED_INDEPENDENT":
+                        for k_uid, prev_s in list(sess_map.items()):
+                            if (
+                                prev_s.transfer_required
+                                and not prev_s.transfer_completed
+                                and prev_s.transfer_variant_uid == uid
+                            ):
+                                prev_s.transfer_completed = True
                     st.session_state[_sk(student_id, f"last_gate_msg_{uid}")] = gate_msg
                     st.session_state[_sk(student_id, f"last_gate_rejected_{uid}")] = (
                         diag.status in ("GATE_REJECTED", "NON_CODE_REJECTED", "PING_PONG_REJECTED")
@@ -1043,7 +1058,27 @@ def _render_tab_practice(services: dict[str, Any], student_id: str) -> None:
         st.session_state[q_key] = vault.get_public_items(limit=10)
         st.session_state[idx_key] = 0
 
-    queue: list[PublicItemDTO] = st.session_state.get(q_key, [])
+    raw_queue: list[PublicItemDTO] = list(st.session_state.get(q_key, []))
+    if raw_queue:
+        live_queue = [
+            live_it
+            for it in raw_queue
+            if (live_it := vault.get_public_item(it.content_uid)) is not None
+        ]
+        if len(live_queue) != len(raw_queue):
+            purged_uids = {it.content_uid for it in raw_queue} - {
+                it.content_uid for it in live_queue
+            }
+            sess_cache = st.session_state.get(_sk(student_id, "hint_sessions"))
+            if isinstance(sess_cache, dict):
+                for p_uid in purged_uids:
+                    sess_cache.pop(p_uid, None)
+            if not live_queue:
+                live_queue = vault.get_public_items(limit=10)
+            st.session_state[q_key] = live_queue
+        queue = live_queue
+    else:
+        queue = []
     if not queue:
         st.info(
             "Không tìm thấy câu hỏi phù hợp trong Kho Luyện tập (Vault B). Hãy thử nới lỏng bộ lọc."
@@ -1272,6 +1307,15 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
         if exam_notice:
             st.success(exam_notice)
 
+        default_exam_ids = {
+            "PRE_TEST": "PRE_CHUDE_F_01",
+            "POST_TEST": "POST_CHUDE_F_01",
+        }
+        default_exam_titles = {
+            "PRE_TEST": "Kiểm tra Đầu vào (Pre-test) Chủ đề F — Tin học 10",
+            "POST_TEST": "Kiểm tra Đầu ra (Post-test) Chủ đề F — Tin học 10",
+        }
+
         with st.container(border=True):
             ex_c1, ex_c2, ex_c3 = st.columns([1, 1.4, 2.2])
             with ex_c1:
@@ -1280,16 +1324,24 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
                     options=["PRE_TEST", "POST_TEST"],
                     key=_k("admin_exam_mode"),
                 )
+            last_adm_mode = st.session_state.get(_k("admin_last_exam_mode"))
+            if last_adm_mode is not None and last_adm_mode != adm_exam_mode:
+                if st.session_state.get(_k("admin_exam_id")) in default_exam_ids.values():
+                    st.session_state[_k("admin_exam_id")] = default_exam_ids[adm_exam_mode]
+                if st.session_state.get(_k("admin_exam_title")) in default_exam_titles.values():
+                    st.session_state[_k("admin_exam_title")] = default_exam_titles[adm_exam_mode]
+            st.session_state[_k("admin_last_exam_mode")] = adm_exam_mode
+            st.session_state.setdefault(_k("admin_exam_id"), default_exam_ids[adm_exam_mode])
+            st.session_state.setdefault(_k("admin_exam_title"), default_exam_titles[adm_exam_mode])
+
             with ex_c2:
                 adm_exam_id = st.text_input(
                     "Mã bài kiểm tra (Assignment ID):",
-                    value="PRE_CHUDE_F_01",
                     key=_k("admin_exam_id"),
                 )
             with ex_c3:
                 adm_exam_title = st.text_input(
                     "Tiêu đề bài kiểm tra:",
-                    value="Kiểm tra Đầu vào (Pre-test) Chủ đề F — Tin học 10",
                     key=_k("admin_exam_title"),
                 )
 
@@ -1304,12 +1356,20 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
                     key=_k("admin_exam_minutes"),
                 )
             with ex_c5:
-                default_q_cnt = min(10, len(vault_a_items)) if vault_a_items else 4
+                default_q_cnt = max(1, min(50, len(vault_a_items)) if vault_a_items else 4)
+                prev_va_cnt = st.session_state.get(_k("admin_last_vault_a_cnt"))
+                if (
+                    prev_va_cnt is not None
+                    and len(vault_a_items) != prev_va_cnt
+                    and len(vault_a_items) > 0
+                ):
+                    st.session_state[_k("admin_exam_qcount")] = default_q_cnt
+                st.session_state[_k("admin_last_vault_a_cnt")] = len(vault_a_items)
+                st.session_state.setdefault(_k("admin_exam_qcount"), default_q_cnt)
                 adm_exam_qcount = st.number_input(
                     "Số câu hỏi tối đa:",
                     min_value=1,
                     max_value=50,
-                    value=max(1, default_q_cnt),
                     step=1,
                     key=_k("admin_exam_qcount"),
                 )
@@ -1364,6 +1424,21 @@ def _render_tab_admin(services: dict[str, Any]) -> None:
                 for a in existing_exams
             ]
             st.dataframe(asg_rows, use_container_width=True, hide_index=True)
+            toggle_cols = st.columns(min(4, len(existing_exams)))
+            for idx_ex, a_row in enumerate(existing_exams):
+                aid_row = a_row["assignment_id"]
+                is_act = bool(a_row["active"])
+                btn_lbl = (
+                    f"⏸️ Đóng đề {aid_row}" if is_act else f"▶️ Mở lại đề {aid_row}"
+                )
+                with toggle_cols[idx_ex % len(toggle_cols)]:
+                    if st.button(
+                        btn_lbl,
+                        key=_k(f"admin_toggle_exam_{aid_row}"),
+                        use_container_width=True,
+                    ):
+                        storage.set_assignment_active(aid_row, not is_act)
+                        st.rerun()
 
     st.divider()
     st.markdown("#### 📤 Phát hành Câu hỏi vào Kho Luyện tập (Vault B — Hỗ trợ đủ 4 dạng)")
