@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chấm bài &amp; Phân tích sư phạm – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Chấm bài &amp; Phân tích sư phạm</h1>
+          <p class="page-subtitle">Phổ điểm lớp, tỷ lệ đúng theo từng câu/bài học, chỉ báo năng lực NLc (CC1–CS3), chấm tay Tự luận Code và xuất bảng điểm.</p>
+        </div>
+        <div class="inline-actions">
+          <select id="sel-assignment" class="form-select" style="min-width:280px;"></select>
+          <a id="btn-export-xlsx" class="btn btn-emerald btn-sm" href="#">Xuất Excel (.xlsx)</a>
+          <a id="btn-export-csv" class="btn btn-sm" href="#">Xuất CSV</a>
+        </div>
+      </div>
+
+      <section class="bento-grid" style="margin-bottom:16px;">
+        <div class="card span-6">
+          <div class="card-header"><h2 class="card-title">Phổ điểm lớp</h2><span id="an-avg" class="badge badge-indigo">TB: —</span></div>
+          <canvas id="chart-dist" height="150"></canvas>
+        </div>
+        <div class="card span-6">
+          <div class="card-header"><h2 class="card-title">Mức độ đạt theo Chỉ báo NLc (CC1–CS3)</h2></div>
+          <canvas id="chart-nlc" height="150"></canvas>
+        </div>
+        <div class="card span-12">
+          <div class="card-header"><h2 class="card-title">Tỷ lệ đạt theo từng câu &amp; bài học (Bài 16–32)</h2></div>
+          <canvas id="chart-qrate" height="95"></canvas>
+        </div>
+      </section>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Bảng điểm &amp; Lượt nộp bài</h2>
+          <input id="sub-search" class="form-control" style="max-width:240px;" placeholder="Tìm học sinh / mã HS..." />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Mã HS</th><th>Họ và tên</th><th>Trạng thái</th><th>Tổng điểm</th><th>Chuyển tab</th><th>Nộp lúc</th><th>Nhận xét</th><th></th></tr>
+            </thead>
+            <tbody id="subs-tbody"><tr><td colspan="8" class="muted">Đang tải...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <!-- Modal xem bài làm & chấm tay -->
+  <div id="grade-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:860px;">
+      <div class="card-header">
+        <h3 id="gm-title" class="card-title">Chi tiết bài làm</h3>
+        <button id="gm-close" class="btn btn-sm" type="button">Đóng</button>
+      </div>
+      <div id="gm-body"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, fmtDateTime, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["TEACHER", "ADMIN"]);
+    let charts = {};
+
+    function drawChart(id, cfg) {
+      if (charts[id]) charts[id].destroy();
+      const ctx = document.getElementById(id)?.getContext("2d");
+      if (!ctx || typeof Chart === "undefined") return;
+      charts[id] = new Chart(ctx, cfg);
+    }
+
+    async function loadAssignmentData(aid) {
+      document.getElementById("btn-export-xlsx").href = `/api/teacher/assignments/${aid}/export?fmt=xlsx`;
+      document.getElementById("btn-export-csv").href = `/api/teacher/assignments/${aid}/export?fmt=csv`;
+      const qSearch = document.getElementById("sub-search").value.trim();
+      const [an, sub] = await Promise.all([
+        apiFetch(`/api/teacher/assignments/${aid}/analytics`),
+        apiFetch(`/api/teacher/assignments/${aid}/submissions?search=${encodeURIComponent(qSearch)}`),
+      ]);
+
+      document.getElementById("an-avg").textContent = `TB: ${an.summary.avg_score}đ (${an.summary.submitted_count} bài)`;
+      drawChart("chart-dist", {
+        type: "bar",
+        data: {
+          labels: Object.keys(an.score_distribution),
+          datasets: [{ label: "Số học sinh", data: Object.values(an.score_distribution), backgroundColor: "#5A52FF", borderColor: "#111827", borderWidth: 1.5 }],
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+      });
+
+      drawChart("chart-nlc", {
+        type: "bar",
+        data: {
+          labels: an.nlc_mastery.map((x) => x.code),
+          datasets: [{ label: "Tỷ lệ đạt (%)", data: an.nlc_mastery.map((x) => x.avg_pct), backgroundColor: "#047857", borderColor: "#111827", borderWidth: 1.5 }],
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, max: 100 } } },
+      });
+
+      drawChart("chart-qrate", {
+        type: "bar",
+        data: {
+          labels: an.question_rates.map((x) => `${x.label} (${x.lesson})`),
+          datasets: [{ label: "Tỷ lệ đạt (%)", data: an.question_rates.map((x) => x.correct_rate), backgroundColor: "#FFB800", borderColor: "#111827", borderWidth: 1.5 }],
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, max: 100 } } },
+      });
+
+      const tb = document.getElementById("subs-tbody");
+      tb.innerHTML = sub.submissions.length
+        ? sub.submissions.map((s) => `
+            <tr>
+              <td class="mono">${esc(s.student_code || "—")}</td>
+              <td><strong>${esc(s.student_name)}</strong></td>
+              <td><span class="badge badge-emerald">${esc(s.status)}</span></td>
+              <td class="mono"><strong>${s.total_score ?? "—"}</strong></td>
+              <td class="mono">${s.tab_switch_count}</td>
+              <td>${fmtDateTime(s.submitted_at)}</td>
+              <td style="font-size:12.5px;">${esc(s.teacher_note || "")}</td>
+              <td><button class="btn btn-sm" data-open-att="${s.attempt_id}" type="button">Xem &amp; Chấm</button></td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="8" class="muted">Chưa có bài nộp nào.</td></tr>';
+
+      tb.querySelectorAll("[data-open-att]").forEach((b) => {
+        b.onclick = () => openAttemptModal(Number(b.dataset.openAtt), aid);
+      });
+    }
+
+    async function openAttemptModal(attemptId, currentAid) {
+      const data = await apiFetch(`/api/teacher/attempts/${attemptId}`);
+      document.getElementById("gm-title").textContent = `${data.attempt.student_name} (${data.attempt.student_code || ""}) – Tổng: ${data.attempt.total_score}đ`;
+      document.getElementById("gm-body").innerHTML = data.items.map((it) => {
+        const eff = it.manual_score != null ? it.manual_score : it.auto_score;
+        return `
+          <div class="card" style="margin-bottom:10px; padding:12px;">
+            <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px;">
+              <div><span class="badge badge-indigo">Câu ${it.order_index}</span> <span class="badge">${esc(it.lesson)}</span> <span class="badge">${esc(it.q_type)}</span></div>
+              <div class="mono"><strong>${eff} / ${it.points}đ</strong> (Tự động: ${it.auto_score}đ)</div>
+            </div>
+            <div style="font-size:13.5px; margin-bottom:6px;">${esc(it.stem_html)}</div>
+            <div style="font-size:13px;"><strong>Bài làm HS:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span></div>
+            ${it.q_type === "ESSAY_CODE" && it.student_answer?.code ? `<pre class="code-block">${esc(it.student_answer.code)}</pre>` : ""}
+            ${it.code_output ? `<div class="muted mono" style="font-size:12px;">Output: ${esc(it.code_output)}</div>` : ""}
+            ${it.answer_id ? `
+              <form class="inline-actions" data-grade-form="${it.answer_id}" style="margin-top:8px;">
+                <input class="form-control mono" style="width:95px;" type="number" step="0.05" min="0" max="${it.points}" name="score" value="${eff}" />
+                <input class="form-control" style="flex:1; min-width:180px;" name="fb" value="${esc(it.teacher_feedback || "")}" placeholder="Nhận xét giáo viên theo Rubric..." />
+                <button class="btn btn-primary btn-sm" type="submit">Lưu điểm tay</button>
+              </form>
+            ` : ""}
+          </div>
+        `;
+      }).join("");
+
+      document.querySelectorAll("[data-grade-form]").forEach((f) => {
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const ansId = f.dataset.gradeForm;
+          const res = await apiFetch(`/api/teacher/attempts/${attemptId}/answers/${ansId}/grade`, {
+            method: "PATCH",
+            body: {
+              manual_score: Number(f.elements.score.value),
+              teacher_feedback: f.elements.fb.value.trim(),
+            },
+          });
+          showToast(`Đã cập nhật điểm tay! Tổng mới: ${res.total_score}đ`, "success");
+          if (currentAid) loadAssignmentData(currentAid);
+          openAttemptModal(attemptId, currentAid);
+        });
+      });
+
+      document.getElementById("grade-modal").classList.add("open");
+    }
+
+    if (user) {
+      document.getElementById("gm-close").onclick = () => document.getElementById("grade-modal").classList.remove("open");
+      const asRes = await apiFetch("/api/teacher/assignments");
+      const sel = document.getElementById("sel-assignment");
+      sel.innerHTML = asRes.assignments.map((a) => `<option value="${a.id}">${esc(a.title)} (${a.submitted_count} bài)</option>`).join("");
+
+      const params = new URLSearchParams(location.search);
+      const prefAid = params.get("assignment") || (asRes.assignments.find((x) => x.submitted_count > 0)?.id || asRes.assignments[0]?.id);
+      if (prefAid) {
+        sel.value = String(prefAid);
+        await loadAssignmentData(prefAid);
+      }
+      sel.addEventListener("change", () => loadAssignmentData(sel.value));
+      document.getElementById("sub-search").addEventListener("input", () => loadAssignmentData(sel.value));
+
+      if (params.get("attempt")) {
+        await openAttemptModal(Number(params.get("attempt")), sel.value);
+      }
+    }
+  </script>
+</body>
+</html>

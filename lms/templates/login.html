@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Đăng nhập – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="auth-shell">
+    <section>
+      <div class="inline-actions" style="margin-bottom:14px;">
+        <span class="brand-mark">PY10</span>
+        <span class="badge badge-indigo">SGK KNTT · CHỦ ĐỀ F · BÀI 16–32</span>
+      </div>
+      <h1 style="font-size:32px; line-height:1.18; margin-bottom:12px;">
+        Hệ thống Học tập &amp; Khảo thí Tin học 10
+      </h1>
+      <p class="muted" style="margin-bottom:18px; max-width:540px;">
+        Cổng khảo thí trực tuyến chuẩn cấu trúc 2025–2026 (MCQ, Đúng/Sai bậc thang, Trả lời ngắn, Tự luận Python Sandbox) kết nối trực tiếp lõi Neuro-Symbolic kiểm định 9 tiêu chí.
+      </p>
+
+      <div class="bento-grid" style="margin-bottom:18px;">
+        <div class="card span-6 kpi-accent-indigo">
+          <div class="kpi-label">Phạm vi học liệu</div>
+          <div class="kpi-value" style="font-size:24px;">17 Bài học</div>
+          <div class="kpi-meta">Bài 16 đến Bài 32 · Python cơ bản</div>
+        </div>
+        <div class="card span-6 kpi-accent-emerald">
+          <div class="kpi-label">Chấm bài tự động</div>
+          <div class="kpi-value" style="font-size:24px;">4 Dạng câu</div>
+          <div class="kpi-meta">Bậc thang Đ/S + Sandbox AST cô lập</div>
+        </div>
+        <div class="card span-12">
+          <div class="card-title" style="margin-bottom:8px;">Tài khoản dùng thử cục bộ (Click để điền nhanh)</div>
+          <div class="inline-actions">
+            <button type="button" class="btn btn-sm" data-fill="gv.tinhoc@tinhoc10.edu.vn" data-pw="Teacher@123">Giáo viên (gv.tinhoc)</button>
+            <button type="button" class="btn btn-sm" data-fill="hs01@tinhoc10.edu.vn" data-pw="Student@123">Học sinh 01 (Lớp 10A1)</button>
+            <button type="button" class="btn btn-sm" data-fill="admin@tinhoc10.edu.vn" data-pw="Admin@123">Quản trị (admin)</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="muted" style="font-size:12.5px;">
+        Đề tài NCKH Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng.<br />
+        Nhóm tác giả: Trần Minh Nhật, Phạm Kỳ Hải, Nguyễn Hữu Lộc | GVHD: ThS. Đoàn Duy Bình.
+      </p>
+    </section>
+
+    <section class="card card-featured">
+      <div class="inline-actions" style="margin-bottom:16px;">
+        <button id="tab-login" type="button" class="btn btn-primary btn-sm">Đăng nhập</button>
+        <button id="tab-register" type="button" class="btn btn-sm">Đăng ký học sinh</button>
+      </div>
+
+      <div id="auth-error" class="alert alert-error" style="display:none;"></div>
+
+      <form id="form-login">
+        <div class="form-group">
+          <label class="form-label" for="login-email">Email tài khoản</label>
+          <input id="login-email" class="form-control" type="email" required placeholder="vd: gv.tinhoc@tinhoc10.edu.vn" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="login-password">Mật khẩu</label>
+          <input id="login-password" class="form-control" type="password" required placeholder="Nhập mật khẩu..." />
+        </div>
+        <button class="btn btn-primary" style="width:100%;" type="submit">Vào hệ thống</button>
+      </form>
+
+      <form id="form-register" style="display:none;">
+        <div class="form-group">
+          <label class="form-label" for="reg-name">Họ và tên học sinh</label>
+          <input id="reg-name" class="form-control" type="text" required placeholder="Nguyễn Văn An" />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="reg-code">Mã học sinh</label>
+            <input id="reg-code" class="form-control mono" type="text" placeholder="HS10A1-09" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="reg-join">Mã lớp (nếu có)</label>
+            <input id="reg-join" class="form-control mono" type="text" placeholder="TIN10A1" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="reg-email">Email</label>
+          <input id="reg-email" class="form-control" type="email" required placeholder="hs09@tinhoc10.edu.vn" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="reg-password">Mật khẩu (tối thiểu 6 ký tự)</label>
+          <input id="reg-password" class="form-control" type="password" minlength="6" required />
+        </div>
+        <button class="btn btn-emerald" style="width:100%;" type="submit">Tạo tài khoản học sinh</button>
+      </form>
+    </section>
+  </div>
+
+  <script type="module">
+    import { apiFetch, initTheme } from "/static/js/api.js";
+    initTheme();
+
+    // Nếu đã đăng nhập, chuyển thẳng tới trang vai trò
+    apiFetch("/api/auth/me").then(({ user }) => {
+      if (user.role === "ADMIN") location.href = "/admin";
+      else if (user.role === "TEACHER") location.href = "/teacher";
+      else location.href = "/student";
+    }).catch(() => {});
+
+    const errBox = document.getElementById("auth-error");
+    const fLogin = document.getElementById("form-login");
+    const fReg = document.getElementById("form-register");
+    const tLogin = document.getElementById("tab-login");
+    const tReg = document.getElementById("tab-register");
+
+    const showErr = (m) => { errBox.textContent = m; errBox.style.display = m ? "block" : "none"; };
+
+    tLogin.onclick = () => {
+      fLogin.style.display = "block"; fReg.style.display = "none";
+      tLogin.classList.add("btn-primary"); tReg.classList.remove("btn-primary");
+      showErr("");
+    };
+    tReg.onclick = () => {
+      fLogin.style.display = "none"; fReg.style.display = "block";
+      tReg.classList.add("btn-primary"); tLogin.classList.remove("btn-primary");
+      showErr("");
+    };
+
+    document.querySelectorAll("[data-fill]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tLogin.click();
+        document.getElementById("login-email").value = btn.dataset.fill;
+        document.getElementById("login-password").value = btn.dataset.pw;
+      });
+    });
+
+    const redirectByRole = (role) => {
+      if (role === "ADMIN") location.href = "/admin";
+      else if (role === "TEACHER") location.href = "/teacher";
+      else location.href = "/student";
+    };
+
+    fLogin.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showErr("");
+      try {
+        const res = await apiFetch("/api/auth/login", {
+          method: "POST",
+          body: {
+            email: document.getElementById("login-email").value.trim(),
+            password: document.getElementById("login-password").value,
+          },
+        });
+        redirectByRole(res.user.role);
+      } catch (err) {
+        showErr(err.message);
+      }
+    });
+
+    fReg.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      showErr("");
+      try {
+        const res = await apiFetch("/api/auth/register", {
+          method: "POST",
+          body: {
+            full_name: document.getElementById("reg-name").value.trim(),
+            student_code: document.getElementById("reg-code").value.trim() || null,
+            join_code: document.getElementById("reg-join").value.trim() || null,
+            email: document.getElementById("reg-email").value.trim(),
+            password: document.getElementById("reg-password").value,
+          },
+        });
+        redirectByRole(res.user.role);
+      } catch (err) {
+        showErr(err.message);
+      }
+    });
+  </script>
+</body>
+</html>

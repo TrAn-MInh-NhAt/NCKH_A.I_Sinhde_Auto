@@ -1,0 +1,132 @@
+/* ==========================================================================
+   TinHoc10 LMS – Design Tokens (Neo-Brutalist + Bento Grid)
+   Kế thừa ngôn ngữ thiết kế thực dụng, không gradient/glassmorphism/neon.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #F4F6F8;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EDF0F4;
+  --ink: #111827;
+  --ink-muted: #4B5563;
+  --border-strong: #111827;
+  --border-soft: rgba(17, 24, 39, 0.16);
+
+  --accent-indigo: #5A52FF;
+  --accent-coral: #FF5E5E;
+  --accent-amber: #FFB800;
+  --accent-emerald: #047857;
+
+  --tint-indigo: #EEF0FF;
+  --tint-coral: #FFF0F0;
+  --tint-amber: #FFF8E1;
+  --tint-emerald: #ECFDF5;
+
+  --grid-line: rgba(17, 24, 39, 0.055);
+  --shadow-hard: 3px 3px 0 #111827;
+  --shadow-soft: 2px 2px 0 rgba(17, 24, 39, 0.12);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 14px;
+
+  --font-display: 'Bricolage Grotesque', 'Be Vietnam Pro', system-ui, sans-serif;
+  --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #0E131B;
+  --bg-surface: #161D29;
+  --bg-subtle: #1E2736;
+  --ink: #F3F4F6;
+  --ink-muted: #9CA3AF;
+  --border-strong: #E5E7EB;
+  --border-soft: rgba(229, 231, 235, 0.2);
+
+  --accent-indigo: #7C76FF;
+  --accent-coral: #FF7676;
+  --accent-amber: #FFC933;
+  --accent-emerald: #10B981;
+
+  --tint-indigo: rgba(124, 118, 255, 0.15);
+  --tint-coral: rgba(255, 118, 118, 0.15);
+  --tint-amber: rgba(255, 201, 51, 0.15);
+  --tint-emerald: rgba(16, 185, 129, 0.15);
+
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --shadow-hard: 3px 3px 0 #000000;
+  --shadow-soft: 2px 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  background-color: var(--bg-canvas);
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .kpi-value {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+  margin: 0;
+  color: var(--ink);
+}
+
+code, pre, .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--accent-indigo);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+/* Chế độ in A4 sạch 100% trắng đen */
+@media print {
+  html, body {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    color: #000000 !important;
+    font-size: 12pt !important;
+  }
+  .no-print, .topbar, .sidebar, .app-footer, .toast-stack {
+    display: none !important;
+  }
+  .card, .bento-card, .print-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+  pre {
+    border: 1px solid #000000 !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+}

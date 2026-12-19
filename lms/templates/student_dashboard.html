@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cổng Học sinh – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" id="st-heading">Không gian học tập Tin học 10</h1>
+          <p class="page-subtitle" id="st-sub">Chủ đề F: Giải quyết vấn đề với sự trợ giúp của máy tính (Bài 16–32).</p>
+        </div>
+        <div class="inline-actions">
+          <a class="btn btn-primary" href="/student/study">Mở Kho học liệu &amp; Tự luyện</a>
+          <form id="form-join" class="inline-actions">
+            <input id="join-code-input" class="form-control mono" style="width:140px;" placeholder="Mã lớp..." />
+            <button class="btn btn-sm" type="submit">Vào lớp</button>
+          </form>
+        </div>
+      </div>
+
+      <section class="bento-grid" id="st-kpis"></section>
+
+      <section class="bento-grid" style="margin-top:16px;" id="assignments">
+        <div class="card card-featured span-8">
+          <div class="card-header">
+            <h2 class="card-title">Bài kiểm tra của lớp</h2>
+            <span class="badge badge-indigo">Focus Exam Mode</span>
+          </div>
+          <div id="st-assign-list">Đang tải...</div>
+        </div>
+
+        <div class="card span-4">
+          <div class="card-header"><h2 class="card-title">Gợi ý bài cần ôn lại</h2></div>
+          <div id="st-recommend-list">Đang tải...</div>
+        </div>
+
+        <div class="card span-12">
+          <div class="card-header"><h2 class="card-title">Lịch sử bài thi gần đây</h2></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Bài kiểm tra</th><th>Trạng thái</th><th>Điểm</th><th>Nộp lúc</th><th></th></tr>
+              </thead>
+              <tbody id="st-history-tbody"><tr><td colspan="5" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, fmtDateTime, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["STUDENT"]);
+
+    async function loadDashboard() {
+      const [dash, asRes] = await Promise.all([
+        apiFetch("/api/student/dashboard"),
+        apiFetch("/api/student/assignments"),
+      ]);
+      const st = dash.student;
+      const pr = dash.progress;
+      document.getElementById("st-heading").textContent = `Xin chào, ${st.full_name}`;
+      document.getElementById("st-sub").textContent = st.class_name
+        ? `Lớp ${st.class_name} (${st.student_code || "HS"}) · Chủ đề F: Bài 16–32 SGK KNTT`
+        : "Bạn chưa tham gia lớp nào. Nhập mã lớp (VD: TIN10A1) ở góc phải để nhận bài kiểm tra.";
+
+      document.getElementById("st-kpis").innerHTML = `
+        <div class="card span-4 kpi-accent-indigo">
+          <div class="kpi-label">Tiến độ tự luyện Chủ đề F</div>
+          <div class="kpi-value">${pr.practiced_lessons}/${pr.total_lessons} <span style="font-size:16px;">bài</span></div>
+          <div class="progress-track" style="margin-top:8px;"><div class="progress-fill" style="width:${pr.progress_pct}%;"></div></div>
+        </div>
+        <div class="card span-4 kpi-accent-emerald">
+          <div class="kpi-label">Điểm trung bình gần nhất</div>
+          <div class="kpi-value">${pr.avg_recent_score != null ? pr.avg_recent_score : "—"}</div>
+          <div class="kpi-meta">${pr.completed_exams} bài kiểm tra đã hoàn thành</div>
+        </div>
+        <div class="card span-4 kpi-accent-amber">
+          <div class="kpi-label">Bài đang mở sắp đến hạn</div>
+          <div class="kpi-value">${dash.upcoming_assignments.length}</div>
+          <div class="kpi-meta">${pr.practice_count} lượt luyện tập nhanh đã ghi nhận</div>
+        </div>
+      `;
+
+      const asBox = document.getElementById("st-assign-list");
+      asBox.innerHTML = asRes.assignments.length
+        ? asRes.assignments.map((a) => {
+            const canEnter = a.state === "OPEN" && (a.in_progress_attempt_id || a.used_attempts < a.max_attempts);
+            return `
+              <div class="card" style="margin-bottom:10px; padding:14px;">
+                <div style="display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
+                  <div>
+                    <div style="font-weight:700; font-size:15px;">${esc(a.title)}</div>
+                    <div class="muted" style="font-size:12.5px; margin-top:3px;">
+                      Thời gian: <strong>${a.duration_min} phút</strong> · Hạn đóng: ${fmtDateTime(a.close_at)} · Đã làm ${a.used_attempts}/${a.max_attempts} lượt
+                    </div>
+                  </div>
+                  <div class="inline-actions">
+                    <span class="badge ${a.state === "OPEN" ? "badge-emerald" : a.state === "UPCOMING" ? "badge-amber" : ""}">${esc(a.state)}</span>
+                    ${a.latest_attempt_id ? `<a class="btn btn-sm" href="/student/result?attempt=${a.latest_attempt_id}">Kết quả (${a.latest_score ?? "—"}đ)</a>` : ""}
+                    ${canEnter ? `<button class="btn btn-primary btn-sm" data-start="${a.id}" data-hascode="${a.has_access_code ? "1" : "0"}" type="button">${a.in_progress_attempt_id ? "Tiếp tục làm bài" : "Vào phòng thi"}</button>` : ""}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")
+        : '<div class="muted">Lớp của bạn chưa có bài kiểm tra nào được giao.</div>';
+
+      asBox.querySelectorAll("[data-start]").forEach((b) => {
+        b.onclick = async () => {
+          let access_code = null;
+          if (b.dataset.hascode === "1") {
+            access_code = prompt("Nhập mã phòng thi do giáo viên cung cấp:");
+            if (access_code === null) return;
+          }
+          try {
+            const res = await apiFetch(`/api/student/assignments/${b.dataset.start}/start`, {
+              method: "POST",
+              body: { access_code },
+            });
+            location.href = `/student/exam?attempt=${res.attempt_id}`;
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        };
+      });
+
+      document.getElementById("st-recommend-list").innerHTML = dash.recommended_lessons.map((r) => `
+        <div style="padding:10px 0; border-bottom:1px solid var(--border-soft); display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <strong>${esc(r.lesson_code)}</strong>
+            <div class="muted" style="font-size:12.5px;">${esc(r.title)}</div>
+          </div>
+          <a class="btn btn-sm" href="/student/study?lesson=${encodeURIComponent(r.lesson_code)}">Ôn ngay</a>
+        </div>
+      `).join("");
+
+      document.getElementById("st-history-tbody").innerHTML = dash.recent_attempts.length
+        ? dash.recent_attempts.map((h) => `
+            <tr>
+              <td><strong>${esc(h.assignment_title)}</strong></td>
+              <td><span class="badge badge-emerald">${esc(h.status)}</span></td>
+              <td class="mono"><strong>${h.total_score ?? "—"}</strong></td>
+              <td>${fmtDateTime(h.submitted_at)}</td>
+              <td><a class="btn btn-sm" href="/student/result?attempt=${h.attempt_id}">Xem chi tiết</a></td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="5" class="muted">Chưa có bài thi nào hoàn thành.</td></tr>';
+    }
+
+    if (user) {
+      await loadDashboard();
+      document.getElementById("form-join").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const code = document.getElementById("join-code-input").value.trim();
+        if (!code) return;
+        try {
+          const r = await apiFetch("/api/student/join-class", { method: "POST", body: { join_code: code } });
+          showToast(`Đã tham gia lớp ${r.class_name}!`, "success");
+          document.getElementById("join-code-input").value = "";
+          loadDashboard();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  </script>
+</body>
+</html>

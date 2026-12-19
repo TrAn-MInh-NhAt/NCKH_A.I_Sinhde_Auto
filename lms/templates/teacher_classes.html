@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lớp học &amp; Giao bài – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Quản lý Lớp học &amp; Giao bài kiểm tra</h1>
+          <p class="page-subtitle">Tạo lớp, cấp mã tham gia, nhập danh sách học sinh từ CSV/Excel và thiết lập kỳ kiểm tra trực tuyến.</p>
+        </div>
+      </div>
+
+      <div class="bento-grid">
+        <!-- Tạo lớp & danh sách lớp -->
+        <div class="card span-5">
+          <div class="card-header"><h2 class="card-title">Lớp học đang quản lý</h2></div>
+          <form id="form-class" class="form-row" style="margin-bottom:14px;">
+            <input id="cls-name" class="form-control" placeholder="Tên lớp (VD: 10A2)" required />
+            <button class="btn btn-primary" type="submit">Tạo lớp mới</button>
+          </form>
+          <div id="classes-list">Đang tải...</div>
+
+          <hr style="border:none; border-top:1px solid var(--border-soft); margin:14px 0;" />
+          <div class="card-title" style="margin-bottom:8px;">Nhập danh sách học sinh (.csv / .xlsx)</div>
+          <form id="form-import-students">
+            <div class="form-group">
+              <select id="imp-class-id" class="form-select" required></select>
+            </div>
+            <div class="inline-actions">
+              <input id="imp-students-file" type="file" accept=".csv,.xlsx" required />
+              <button class="btn btn-emerald btn-sm" type="submit">Nhập học sinh</button>
+            </div>
+            <div class="muted" style="font-size:12px; margin-top:6px;">Cột hỗ trợ: <code>full_name, email, student_code, password</code> (mặc định <code>Student@123</code>).</div>
+          </form>
+        </div>
+
+        <!-- Tạo bài giao mới -->
+        <div class="card card-featured span-7">
+          <div class="card-header"><h2 class="card-title">Tạo bài giao kiểm tra mới</h2></div>
+          <form id="form-assign">
+            <div class="form-group">
+              <label class="form-label">Tên kỳ kiểm tra / bài giao</label>
+              <input id="as-title" class="form-control" required placeholder="VD: Kiểm tra 45 phút Chủ đề F – Lớp 10A1" />
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">Chọn đề thi</label><select id="as-exam" class="form-select" required></select></div>
+              <div class="form-group"><label class="form-label">Chọn lớp</label><select id="as-class" class="form-select" required></select></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">Giờ mở bài</label><input id="as-open" class="form-control mono" type="datetime-local" required /></div>
+              <div class="form-group"><label class="form-label">Giờ đóng bài</label><input id="as-close" class="form-control mono" type="datetime-local" required /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">Thời gian làm (phút)</label><input id="as-dur" class="form-control mono" type="number" min="5" value="45" /></div>
+              <div class="form-group"><label class="form-label">Số lượt tối đa</label><input id="as-max" class="form-control mono" type="number" min="1" value="1" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label">Chế độ công bố đáp án</label>
+                <select id="as-show" class="form-select">
+                  <option value="AFTER_CLOSE">Sau khi đóng bài (AFTER_CLOSE)</option>
+                  <option value="IMMEDIATE">Ngay sau khi nộp (IMMEDIATE)</option>
+                  <option value="SCORE_ONLY">Chỉ hiện điểm (SCORE_ONLY)</option>
+                </select>
+              </div>
+              <div class="form-group"><label class="form-label">Mã phòng thi (tùy chọn)</label><input id="as-code" class="form-control mono" placeholder="Để trống nếu không khóa" /></div>
+            </div>
+            <div class="inline-actions" style="margin-bottom:14px;">
+              <label><input id="as-shuf-q" type="checkbox" checked /> Xáo trộn thứ tự câu</label>
+              <label><input id="as-shuf-o" type="checkbox" checked /> Đảo đáp án MCQ độc lập từng HS</label>
+            </div>
+            <button class="btn btn-primary" type="submit">Phát hành bài kiểm tra cho lớp</button>
+          </form>
+        </div>
+
+        <!-- Bảng bài giao -->
+        <div class="card span-12">
+          <div class="card-header"><h2 class="card-title">Danh sách bài kiểm tra đã giao</h2></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Bài giao</th><th>Lớp · Đề</th><th>Khung giờ</th><th>Cấu hình</th><th>Trạng thái</th><th>Lượt nộp</th><th></th></tr>
+              </thead>
+              <tbody id="assigns-tbody"><tr><td colspan="7" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <!-- Modal danh sách học sinh lớp -->
+  <div id="students-modal" class="modal-backdrop">
+    <div class="modal-box">
+      <div class="card-header">
+        <h3 id="sm-title" class="card-title">Danh sách học sinh</h3>
+        <button id="sm-close" class="btn btn-sm" type="button">Đóng</button>
+      </div>
+      <div id="sm-body"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, fmtDateTime, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["TEACHER", "ADMIN"]);
+
+    function toLocalInput(d) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    async function refreshAll() {
+      const [clsRes, exRes, asRes] = await Promise.all([
+        apiFetch("/api/teacher/classes"),
+        apiFetch("/api/exams"),
+        apiFetch("/api/teacher/assignments"),
+      ]);
+
+      const clsList = document.getElementById("classes-list");
+      clsList.innerHTML = clsRes.classes.map((c) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 0; border-bottom:1px solid var(--border-soft);">
+          <div>
+            <strong>Lớp ${esc(c.name)}</strong> <span class="badge badge-indigo mono">${esc(c.join_code)}</span>
+            <div class="muted" style="font-size:12px;">${c.student_count} học sinh · Năm học ${esc(c.academic_year)}</div>
+          </div>
+          <button class="btn btn-sm" data-view-cls="${c.id}" type="button">DS Học sinh</button>
+        </div>
+      `).join("") || '<div class="muted">Chưa có lớp nào.</div>';
+
+      clsList.querySelectorAll("[data-view-cls]").forEach((b) => {
+        b.onclick = async () => {
+          const r = await apiFetch(`/api/teacher/classes/${b.dataset.viewCls}/students`);
+          document.getElementById("sm-title").textContent = `Lớp ${r.classroom.name} (Mã: ${r.classroom.join_code})`;
+          document.getElementById("sm-body").innerHTML = `
+            <table class="data-table">
+              <thead><tr><th>Mã HS</th><th>Họ và tên</th><th>Email</th></tr></thead>
+              <tbody>${r.students.map((s) => `<tr><td class="mono">${esc(s.student_code || "—")}</td><td>${esc(s.full_name)}</td><td>${esc(s.email)}</td></tr>`).join("")}</tbody>
+            </table>
+          `;
+          document.getElementById("students-modal").classList.add("open");
+        };
+      });
+
+      const clsOpts = clsRes.classes.map((c) => `<option value="${c.id}">Lớp ${esc(c.name)} (${esc(c.join_code)})</option>`).join("");
+      document.getElementById("imp-class-id").innerHTML = clsOpts;
+      document.getElementById("as-class").innerHTML = clsOpts;
+      document.getElementById("as-exam").innerHTML = exRes.exams
+        .map((e) => `<option value="${e.id}">${esc(e.code)} – ${esc(e.title)} (${e.total_points}đ)</option>`)
+        .join("");
+
+      document.getElementById("assigns-tbody").innerHTML = asRes.assignments.map((a) => `
+        <tr>
+          <td><strong>${esc(a.title)}</strong></td>
+          <td>Lớp ${esc(a.class_name)}<div class="mono muted" style="font-size:12px;">${esc(a.exam_code)}</div></td>
+          <td style="font-size:12px;">Mở: ${fmtDateTime(a.open_at)}<br/>Đóng: ${fmtDateTime(a.close_at)}</td>
+          <td style="font-size:12px;">${a.duration_min}p · Tối đa ${a.max_attempts} lượt · ${esc(a.show_result_mode)}</td>
+          <td><span class="badge ${a.state === "OPEN" ? "badge-emerald" : a.state === "UPCOMING" ? "badge-amber" : ""}">${esc(a.state)}</span></td>
+          <td class="mono">${a.submitted_count}</td>
+          <td>
+            <div class="inline-actions">
+              <a class="btn btn-sm" href="/teacher/grading?assignment=${a.id}">Sổ điểm</a>
+              <button class="btn btn-sm btn-coral" data-del-assign="${a.id}" type="button">Xóa</button>
+            </div>
+          </td>
+        </tr>
+      `).join("") || '<tr><td colspan="7" class="muted">Chưa có bài giao nào.</td></tr>';
+
+      document.querySelectorAll("[data-del-assign]").forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm("Xóa bài giao này và toàn bộ bài làm của học sinh?")) return;
+          await apiFetch(`/api/teacher/assignments/${b.dataset.delAssign}`, { method: "DELETE" });
+          showToast("Đã xóa bài giao!", "success");
+          refreshAll();
+        };
+      });
+    }
+
+    if (user) {
+      document.getElementById("sm-close").onclick = () => document.getElementById("students-modal").classList.remove("open");
+      const now = new Date();
+      const nextWeek = new Date(now.getTime() + 7 * 86400000);
+      document.getElementById("as-open").value = toLocalInput(now);
+      document.getElementById("as-close").value = toLocalInput(nextWeek);
+      await refreshAll();
+
+      document.getElementById("form-class").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        await apiFetch("/api/teacher/classes", { method: "POST", body: { name: document.getElementById("cls-name").value.trim() } });
+        document.getElementById("cls-name").value = "";
+        showToast("Đã tạo lớp mới!", "success");
+        refreshAll();
+      });
+
+      document.getElementById("form-import-students").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cid = document.getElementById("imp-class-id").value;
+        const f = document.getElementById("imp-students-file").files[0];
+        if (!f) return;
+        const fd = new FormData();
+        fd.append("file", f);
+        try {
+          const r = await apiFetch(`/api/teacher/classes/${cid}/import-students`, { method: "POST", body: fd });
+          showToast(`Nhập thành công: +${r.created} mới, ${r.updated} cập nhật.`, "success");
+          document.getElementById("imp-students-file").value = "";
+          refreshAll();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      document.getElementById("form-assign").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await apiFetch("/api/teacher/assignments", {
+            method: "POST",
+            body: {
+              title: document.getElementById("as-title").value.trim(),
+              exam_id: Number(document.getElementById("as-exam").value),
+              class_id: Number(document.getElementById("as-class").value),
+              open_at: new Date(document.getElementById("as-open").value).toISOString(),
+              close_at: new Date(document.getElementById("as-close").value).toISOString(),
+              duration_min: Number(document.getElementById("as-dur").value),
+              max_attempts: Number(document.getElementById("as-max").value),
+              shuffle_questions: document.getElementById("as-shuf-q").checked,
+              shuffle_options: document.getElementById("as-shuf-o").checked,
+              show_result_mode: document.getElementById("as-show").value,
+              access_code: document.getElementById("as-code").value.trim() || null,
+            },
+          });
+          showToast("Đã phát hành bài kiểm tra cho lớp!", "success");
+          document.getElementById("as-title").value = "";
+          refreshAll();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  </script>
+</body>
+</html>

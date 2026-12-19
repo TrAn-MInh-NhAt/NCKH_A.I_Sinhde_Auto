@@ -55,3 +55,16 @@ temp/
 data_raw/
 *.pdf
 
+# TinHoc10 LMS runtime files (giữ sạch repo khi tích hợp vào lms/)
+lms/.env
+lms/.env.*
+!lms/.env.example
+lms/storage/*.db
+lms/storage/*.db-*
+lms/storage/*.json
+lms/storage/exports/*
+!lms/storage/exports/.gitkeep
+lms/storage/uploads/*
+!lms/storage/uploads/.gitkeep
+
+

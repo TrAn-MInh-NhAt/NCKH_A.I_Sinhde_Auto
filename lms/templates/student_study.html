@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kho học liệu &amp; Tự luyện Bài 16–32 – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <link rel="stylesheet" href="/static/css/exam.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Kho học liệu &amp; Tự luyện Chủ đề F (Bài 16–32)</h1>
+          <p class="page-subtitle">Đọc tóm tắt trọng tâm SGK Kết nối tri thức, chạy thử mã Python mẫu an toàn và luyện tập theo mức NB / TH / VD.</p>
+        </div>
+      </div>
+
+      <div class="split-2">
+        <aside class="card" style="max-height:76vh; overflow-y:auto;">
+          <div class="card-title" style="margin-bottom:10px;">17 Bài học Chủ đề F</div>
+          <div id="lesson-list">Đang tải...</div>
+        </aside>
+
+        <section>
+          <div id="lesson-detail-card" class="card" style="margin-bottom:16px;">Đang tải nội dung bài học...</div>
+
+          <div class="card card-featured">
+            <div class="card-header">
+              <h2 class="card-title">Luyện tập nhanh kiểm chứng Sandbox</h2>
+              <div class="inline-actions">
+                <select id="pr-level" class="form-select" style="width:110px;">
+                  <option value="NB">Mức NB</option>
+                  <option value="TH" selected>Mức TH</option>
+                  <option value="VD">Mức VD</option>
+                </select>
+                <select id="pr-type" class="form-select" style="width:150px;">
+                  <option value="MCQ">Trắc nghiệm MCQ</option>
+                  <option value="SHORT_ANSWER">Trả lời ngắn</option>
+                  <option value="TRUE_FALSE">Đúng / Sai</option>
+                </select>
+                <button id="btn-new-practice" class="btn btn-primary btn-sm" type="button">Lấy câu mới</button>
+              </div>
+            </div>
+            <div id="practice-box" class="muted">Bấm <strong>Lấy câu mới</strong> để nhận 1 câu hỏi đã kiểm chứng toán học/Sandbox cho bài học đang chọn.</div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["STUDENT", "TEACHER", "ADMIN"]);
+    let currentLesson = "Bài 19";
+
+    async function loadLessonDetail(code, withSgk = false) {
+      currentLesson = code;
+      const d = await apiFetch(`/api/study/lessons/${encodeURIComponent(code)}?include_sgk=${withSgk}`);
+      document.getElementById("lesson-detail-card").innerHTML = `
+        <div class="card-header">
+          <div>
+            <span class="badge badge-indigo">${esc(d.lesson_code)}</span>
+            <span class="badge">NLc: ${esc(d.nlc_codes)}</span>
+            <h2 class="card-title" style="margin-top:6px; font-size:20px;">${esc(d.title)}</h2>
+          </div>
+          <button id="btn-load-sgk" class="btn btn-sm" type="button">Trích dẫn SGK gốc</button>
+        </div>
+        <p style="margin-top:0;">${esc(d.summary_md)}</p>
+        <div class="inline-actions" style="margin-bottom:12px;">
+          ${(d.key_concepts || []).map((k) => `<span class="badge">${esc(k)}</span>`).join("")}
+        </div>
+        <div class="card-title" style="font-size:13.5px; margin-bottom:6px;">Ví dụ Python chạy trực tiếp</div>
+        <textarea id="study-code" class="code-textarea" style="min-height:110px; border:1.5px solid var(--border-strong); border-radius:8px;">${esc(d.sample_code || "")}</textarea>
+        <div class="inline-actions" style="margin-top:8px;">
+          <button id="btn-run-sample" class="btn btn-emerald btn-sm" type="button">Chạy thử ví dụ</button>
+        </div>
+        <div id="sample-out" class="code-output-box" style="display:none;"></div>
+        ${(d.sgk_snippets || []).length ? `
+          <div class="alert alert-info" style="margin-top:12px;">
+            <strong>Trích dẫn từ kho SGK Kết nối tri thức:</strong>
+            ${d.sgk_snippets.map((s) => `<div style="margin-top:6px; font-size:13px;">[Trang ${esc(s.trang || "?")}] ${esc(s.content)}</div>`).join("")}
+          </div>
+        ` : ""}
+      `;
+      document.getElementById("btn-load-sgk").onclick = () => loadLessonDetail(code, true);
+      document.getElementById("btn-run-sample").onclick = async () => {
+        const out = document.getElementById("sample-out");
+        out.style.display = "block";
+        out.textContent = "Đang chạy trong Sandbox cô lập...";
+        const res = await apiFetch("/api/study/run-code", {
+          method: "POST",
+          body: { code: document.getElementById("study-code").value, stdin: "" },
+        });
+        out.textContent = res.ok ? `Output (${res.elapsed_ms}ms):\n${res.stdout || "(không có stdout)"}` : `[${res.status}] ${res.stderr}`;
+      };
+    }
+
+    async function loadPracticeQuestion() {
+      const lv = document.getElementById("pr-level").value;
+      const qt = document.getElementById("pr-type").value;
+      const box = document.getElementById("practice-box");
+      box.textContent = "Đang sinh câu hỏi tự luyện...";
+      try {
+        const data = await apiFetch(`/api/study/practice/question?lesson_code=${encodeURIComponent(currentLesson)}&cognitive_level=${lv}&q_type=${qt}`, { method: "POST" });
+        const q = data.question_json || {};
+        if (qt === "MCQ") {
+          box.innerHTML = `
+            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi || "")}</div>
+            ${["A", "B", "C", "D"].map((k) => `<button class="mcq-option" style="width:100%; text-align:left;" data-pick="${k}" type="button"><span class="mcq-key">${k}</span><span>${esc(q[k] || "")}</span></button>`).join("")}
+            <div id="pr-feedback" style="margin-top:10px;"></div>
+          `;
+          box.querySelectorAll("[data-pick]").forEach((b) => {
+            b.onclick = async () => {
+              const ok = b.dataset.pick === String(q.dap_an || "").toUpperCase();
+              document.getElementById("pr-feedback").innerHTML = `
+                <div class="alert ${ok ? "alert-success" : "alert-error"}">
+                  <strong>${ok ? "Chính xác!" : `Chưa đúng. Đáp án chuẩn là ${esc(q.dap_an)}.`}</strong><br/>
+                  ${esc(data.verified_explanation || q.giai_thich || "")}
+                </div>
+              `;
+              await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: ok ? 1 : 0 } });
+            };
+          });
+        } else if (qt === "SHORT_ANSWER") {
+          box.innerHTML = `
+            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi || "")}</div>
+            <div class="inline-actions">
+              <input id="pr-sa-in" class="form-control mono" style="max-width:240px;" placeholder="Nhập đáp án ngắn..." />
+              <button id="pr-sa-check" class="btn btn-emerald btn-sm" type="button">Kiểm tra</button>
+            </div>
+            <div id="pr-feedback" style="margin-top:10px;"></div>
+          `;
+          document.getElementById("pr-sa-check").onclick = async () => {
+            const val = document.getElementById("pr-sa-in").value.trim().toLowerCase();
+            const ans = String(q.dap_an_ngan || "").trim().toLowerCase();
+            const ok = val === ans;
+            document.getElementById("pr-feedback").innerHTML = `
+              <div class="alert ${ok ? "alert-success" : "alert-error"}">
+                <strong>${ok ? "Chính xác!" : `Đáp án đúng là: ${esc(q.dap_an_ngan)}`}</strong><br/>
+                ${esc(data.verified_explanation || q.giai_thich || "")}
+              </div>
+            `;
+            await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: ok ? 1 : 0 } });
+          };
+        } else {
+          box.innerHTML = `
+            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi_chung || "")}</div>
+            <table class="tf-table">
+              <thead><tr><th style="text-align:left;">Mệnh đề</th><th>Đúng</th><th>Sai</th></tr></thead>
+              <tbody>
+                ${["a", "b", "c", "d"].map((k) => `
+                  <tr>
+                    <td><strong>${k})</strong> ${esc(q[k]?.menh_de || "")}</td>
+                    <td style="text-align:center;"><input type="radio" name="pr_tf_${k}" value="Đúng" /></td>
+                    <td style="text-align:center;"><input type="radio" name="pr_tf_${k}" value="Sai" /></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+            <button id="pr-tf-check" class="btn btn-emerald btn-sm" style="margin-top:10px;" type="button">Kiểm tra 4 ý</button>
+            <div id="pr-feedback" style="margin-top:10px;"></div>
+          `;
+          document.getElementById("pr-tf-check").onclick = async () => {
+            let matched = 0;
+            const lines = [];
+            for (const k of ["a", "b", "c", "d"]) {
+              const sel = box.querySelector(`input[name="pr_tf_${k}"]:checked`)?.value || "";
+              const corr = q[k]?.dap_an || "";
+              if (sel === corr) matched++;
+              lines.push(`<div><strong>${k}) ${esc(corr)}</strong> — ${esc(data.verified_tf_explanations?.[k] || q[k]?.giai_thich || "")}</div>`);
+            }
+            const ok = matched === 4;
+            document.getElementById("pr-feedback").innerHTML = `
+              <div class="alert ${ok ? "alert-success" : "alert-warn"}">
+                <strong>Đúng ${matched}/4 ý</strong>${lines.join("")}
+              </div>
+            `;
+            await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: matched / 4 } });
+          };
+        }
+      } catch (err) {
+        box.textContent = err.message;
+        showToast(err.message, "error");
+      }
+    }
+
+    if (user) {
+      const listRes = await apiFetch("/api/study/lessons");
+      const listBox = document.getElementById("lesson-list");
+      listBox.innerHTML = listRes.lessons.map((l) => `
+        <button class="btn" data-lesson="${esc(l.lesson_code)}" style="width:100%; justify-content:space-between; margin-bottom:6px; text-align:left;" type="button">
+          <span><strong>${esc(l.lesson_code)}</strong> · ${esc(l.title.slice(0, 28))}${l.title.length > 28 ? "…" : ""}</span>
+          <span class="badge">${l.practiced_count}</span>
+        </button>
+      `).join("");
+      listBox.querySelectorAll("[data-lesson]").forEach((b) => {
+        b.onclick = () => loadLessonDetail(b.dataset.lesson, false);
+      });
+
+      const pref = new URLSearchParams(location.search).get("lesson") || "Bài 19";
+      await loadLessonDetail(pref, false);
+      document.getElementById("btn-new-practice").onclick = loadPracticeQuestion;
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,201 @@
+/* ==========================================================================
+   Focus Exam Mode & Python Code Editor Styles
+   ========================================================================== */
+
+.exam-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--bg-surface);
+  border-bottom: 2px solid var(--border-strong);
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.exam-timer {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 800;
+  padding: 5px 12px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--tint-amber);
+  color: #111827;
+}
+
+.exam-timer.urgent {
+  background: var(--accent-coral);
+  color: #FFFFFF;
+}
+
+.exam-layout {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 18px 20px 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 18px;
+  align-items: start;
+}
+
+.q-nav-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.q-nav-btn {
+  height: 36px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  position: relative;
+}
+
+.q-nav-btn.answered {
+  background: var(--tint-emerald);
+  border-color: var(--accent-emerald);
+  color: var(--accent-emerald);
+}
+
+.q-nav-btn.current {
+  background: var(--accent-indigo);
+  color: #FFFFFF;
+  box-shadow: 2px 2px 0 var(--border-strong);
+}
+
+.q-nav-btn.flagged::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-amber);
+  border: 1px solid #111827;
+}
+
+.mcq-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 9px;
+  cursor: pointer;
+  background: var(--bg-surface);
+}
+
+.mcq-option:hover {
+  background: var(--bg-subtle);
+}
+
+.mcq-option.selected {
+  background: var(--tint-indigo);
+  border-width: 2px;
+  box-shadow: 2px 2px 0 var(--border-strong);
+}
+
+.mcq-key {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 12.5px;
+  background: var(--bg-surface);
+}
+
+.mcq-option.selected .mcq-key {
+  background: var(--accent-indigo);
+  color: #FFFFFF;
+}
+
+.tf-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+}
+
+.tf-table th, .tf-table td {
+  border: 1.5px solid var(--border-strong);
+  padding: 9px 11px;
+}
+
+.tf-table th {
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* Trình soạn thảo mã Python có số dòng + Tab */
+.code-editor-wrap {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #0F172A;
+}
+
+.code-gutter {
+  background: #1E293B;
+  color: #94A3B8;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 12px 8px;
+  text-align: right;
+  user-select: none;
+  border-right: 1px solid #334155;
+}
+
+.code-textarea {
+  width: 100%;
+  min-height: 210px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  padding: 12px;
+  background: #0F172A;
+  color: #F8FAFC;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+.code-output-box {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--bg-subtle);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .exam-layout {
+    grid-template-columns: 1fr;
+  }
+}

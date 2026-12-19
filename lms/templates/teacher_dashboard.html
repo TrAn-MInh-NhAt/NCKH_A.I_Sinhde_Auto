@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bảng điều khiển Giáo viên – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Không gian làm việc Giáo viên</h1>
+          <p class="page-subtitle">Theo dõi lớp học, tiến độ khảo thí, lỗi sai phổ biến và trạng thái lõi AI sinh đề.</p>
+        </div>
+        <div class="inline-actions">
+          <a class="btn btn-primary" href="/teacher/studio">Mở Studio sinh đề AI</a>
+          <a class="btn" href="/teacher/classes">Giao bài mới</a>
+        </div>
+      </div>
+
+      <section class="bento-grid" id="kpi-grid"></section>
+
+      <section class="bento-grid" style="margin-top:16px;">
+        <div class="card span-7">
+          <div class="card-header">
+            <h2 class="card-title">Câu hỏi học sinh sai nhiều nhất</h2>
+            <a class="btn btn-sm" href="/teacher/grading">Xem phân tích chi tiết</a>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Đề / Câu</th><th>Bài học</th><th>Dạng · Mức</th><th>Nội dung rút gọn</th><th>Tỷ lệ sai</th></tr>
+              </thead>
+              <tbody id="hardest-tbody"><tr><td colspan="5" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card card-featured span-5">
+          <div class="card-header">
+            <h2 class="card-title">Trạng thái AI Engine &amp; Hàng đợi</h2>
+            <span id="engine-badge" class="badge">...</span>
+          </div>
+          <div id="engine-details" style="font-size:13.5px;"></div>
+          <hr style="border:none; border-top:1px solid var(--border-soft); margin:14px 0;" />
+          <div class="card-title" style="margin-bottom:8px;">Bài thi đang mở</div>
+          <div id="open-assigns-list" class="muted">Đang tải...</div>
+        </div>
+
+        <div class="card span-12">
+          <div class="card-header">
+            <h2 class="card-title">Lượt nộp bài mới nhất</h2>
+            <a class="btn btn-sm" href="/teacher/grading">Mở sổ điểm &amp; chấm tay</a>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Học sinh</th><th>Bài kiểm tra</th><th>Điểm</th><th>Trạng thái</th><th>Chuyển tab</th><th>Nộp lúc</th><th></th></tr>
+              </thead>
+              <tbody id="recent-subs-tbody"><tr><td colspan="7" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, fmtDateTime } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["TEACHER", "ADMIN"]);
+    if (user) {
+      const data = await apiFetch("/api/teacher/dashboard");
+      const k = data.kpis;
+      document.getElementById("kpi-grid").innerHTML = `
+        <div class="card span-3 kpi-accent-indigo">
+          <div class="kpi-label">Lớp học đang quản lý</div>
+          <div class="kpi-value">${k.classes_count}</div>
+          <div class="kpi-meta">${k.open_assignments_count} bài thi đang mở</div>
+        </div>
+        <div class="card span-3 kpi-accent-emerald">
+          <div class="kpi-label">Đề đã phát hành</div>
+          <div class="kpi-value">${k.published_exams_count}<span style="font-size:16px;color:var(--ink-muted)">/${k.total_exams_count}</span></div>
+          <div class="kpi-meta">Chuẩn ma trận 2025–2026</div>
+        </div>
+        <div class="card span-3 kpi-accent-amber">
+          <div class="kpi-label">Điểm trung bình</div>
+          <div class="kpi-value">${k.avg_score}</div>
+          <div class="kpi-meta">Trên ${k.submissions_count} lượt đã nộp</div>
+        </div>
+        <div class="card span-3 kpi-accent-coral">
+          <div class="kpi-label">Hàng đợi sinh đề AI</div>
+          <div class="kpi-value">${k.pending_jobs}</div>
+          <div class="kpi-meta">Bảo vệ VRAM 4GB tuần tự</div>
+        </div>
+      `;
+
+      const eng = data.engine_status || {};
+      const badge = document.getElementById("engine-badge");
+      badge.className = "badge " + (eng.core_available ? "badge-emerald" : "badge-coral");
+      badge.textContent = eng.core_available ? "CORE READY" : "CORE OFFLINE";
+      document.getElementById("engine-details").innerHTML = `
+        <div><strong>Lõi AI chỉ-đọc:</strong> <span class="mono">${esc(eng.core_dir || "")}</span></div>
+        <div style="margin-top:4px;"><strong>Kho Blueprints:</strong> <span class="badge badge-indigo">${eng.blueprint_count || 0} khuôn bài</span></div>
+        <div style="margin-top:4px;"><strong>Ollama cục bộ:</strong> ${eng.ollama_online ? '<span class="badge badge-emerald">Đang chạy</span>' : '<span class="badge badge-amber">Chưa bật</span>'}</div>
+        <div style="margin-top:4px;"><strong>Chế độ hỗ trợ:</strong> <span class="mono">${esc((eng.supported_modes || []).join(", "))}</span></div>
+      `;
+
+      const openList = document.getElementById("open-assigns-list");
+      openList.innerHTML = data.open_assignments.length
+        ? data.open_assignments.map((a) => `
+            <div style="padding:8px 0; border-bottom:1px solid var(--border-soft); display:flex; justify-content:space-between; gap:8px;">
+              <div>
+                <div style="font-weight:600; color:var(--ink);">${esc(a.title)}</div>
+                <div style="font-size:12px;">Lớp ${esc(a.class_name)} · Hạn ${fmtDateTime(a.close_at)}</div>
+              </div>
+              <span class="badge badge-emerald">${a.attempts_count} lượt</span>
+            </div>
+          `).join("")
+        : '<div class="muted">Hiện không có bài thi nào đang mở.</div>';
+
+      const hardBody = document.getElementById("hardest-tbody");
+      hardBody.innerHTML = data.hardest_questions.length
+        ? data.hardest_questions.map((q) => `
+            <tr>
+              <td class="mono">${esc(q.exam_code)} · #${q.order_index}</td>
+              <td>${esc(q.lesson)}</td>
+              <td><span class="badge">${esc(q.q_type)}</span> <span class="badge badge-amber">${esc(q.cognitive_level)}</span></td>
+              <td>${esc(q.stem_preview)}...</td>
+              <td><span class="badge badge-coral">${q.wrong_rate}% (${q.wrong}/${q.total})</span></td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="5" class="muted">Chưa có dữ liệu thống kê câu sai.</td></tr>';
+
+      const subBody = document.getElementById("recent-subs-tbody");
+      subBody.innerHTML = data.recent_submissions.length
+        ? data.recent_submissions.map((s) => `
+            <tr>
+              <td><strong>${esc(s.student_name)}</strong> <span class="mono muted">${esc(s.student_code || "")}</span></td>
+              <td>${esc(s.assignment_title)}</td>
+              <td class="mono"><strong>${s.total_score ?? "—"}</strong></td>
+              <td><span class="badge badge-emerald">${esc(s.status)}</span></td>
+              <td class="mono">${s.tab_switch_count}</td>
+              <td>${fmtDateTime(s.submitted_at)}</td>
+              <td><a class="btn btn-sm" href="/teacher/grading?attempt=${s.attempt_id}">Chi tiết</a></td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="7" class="muted">Chưa có lượt nộp bài nào.</td></tr>';
+    }
+  </script>
+</body>
+</html>

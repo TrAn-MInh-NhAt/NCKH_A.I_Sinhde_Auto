@@ -1,0 +1,26 @@
+# Python & môi trường
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyd
+
+# Biến môi trường & secrets
+.env
+.env.*
+!.env.example
+
+# Dữ liệu runtime & file xuất
+storage/*.db
+storage/*.db-*
+storage/*.json
+storage/exports/*
+!storage/exports/.gitkeep
+storage/uploads/*
+!storage/uploads/.gitkeep
+
+# Hệ điều hành & logs
+*.log
+Thumbs.db
+.DS_Store
+~$*

@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Phòng thi Tập trung – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <link rel="stylesheet" href="/static/css/exam.css" />
+</head>
+<body>
+  <header class="exam-topbar">
+    <div>
+      <div style="font-family:var(--font-display); font-weight:800; font-size:16px;" id="ex-title">Phòng thi trực tuyến</div>
+      <div class="muted" style="font-size:12px;" id="ex-meta">Đang tải dữ liệu đề thi...</div>
+    </div>
+    <div class="inline-actions">
+      <span id="draft-status" class="badge">Đã đồng bộ</span>
+      <span id="ex-timer" class="exam-timer">--:--</span>
+      <button id="btn-open-submit" class="btn btn-coral" type="button">Nộp bài</button>
+    </div>
+  </header>
+
+  <main class="exam-layout">
+    <section id="question-stage" class="card card-featured">Đang tải đề thi...</section>
+
+    <aside class="card" style="position:sticky; top:76px;">
+      <div class="card-header" style="margin-bottom:8px;">
+        <h2 class="card-title">Lưới câu hỏi</h2>
+        <span id="answered-count" class="badge badge-emerald">0/0</span>
+      </div>
+      <div class="muted" style="font-size:12px;">Phím tắt: <code>A-D</code> chọn MCQ · <code>Ctrl+Enter</code> chạy code.</div>
+      <div id="q-nav-grid" class="q-nav-grid"></div>
+      <div style="margin-top:14px; font-size:12px;" class="muted">
+        <div>Xanh lá: Đã làm · Chấm vàng: Cắm cờ xem lại</div>
+        <div id="tab-warn" style="margin-top:4px;">Số lần chuyển tab: <strong class="mono">0</strong></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Hộp thoại xác nhận nộp bài -->
+  <div id="submit-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:460px;">
+      <h3 class="card-title" style="margin-bottom:10px;">Xác nhận nộp bài kiểm tra</h3>
+      <p id="submit-summary" style="margin:0 0 16px;"></p>
+      <div class="inline-actions" style="justify-content:flex-end;">
+        <button id="btn-cancel-submit" class="btn" type="button">Tiếp tục làm</button>
+        <button id="btn-confirm-submit" class="btn btn-coral" type="button">Xác nhận nộp bài</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, initTheme, showToast } from "/static/js/api.js";
+    initTheme();
+
+    const attemptId = new URLSearchParams(location.search).get("attempt");
+    if (!attemptId) location.href = "/student";
+
+    let paper = null;
+    let curIdx = 0;
+    const answers = {};   // question_id -> object
+    const flagged = new Set();
+    let remainingSec = 0;
+    let tabSwitches = 0;
+    let dirty = false;
+    let submitting = false;
+
+    function isAnswered(q) {
+      const a = answers[q.question_id];
+      if (!a) return false;
+      if (q.q_type === "MCQ" || q.q_type === "SHORT_ANSWER") return Boolean(String(a.answer || "").trim());
+      if (q.q_type === "TRUE_FALSE") return ["a", "b", "c", "d"].some((k) => Boolean(a[k]));
+      if (q.q_type === "ESSAY_CODE") return Boolean(String(a.code || "").trim());
+      return false;
+    }
+
+    function updateGutter(ta, gutter) {
+      const lines = (ta.value || "").split("\n").length;
+      gutter.innerHTML = Array.from({ length: Math.max(lines, 8) }, (_, i) => i + 1).join("<br/>");
+    }
+
+    function renderNav() {
+      const qs = paper.questions;
+      const doneCnt = qs.filter(isAnswered).length;
+      document.getElementById("answered-count").textContent = `${doneCnt}/${qs.length}`;
+      const grid = document.getElementById("q-nav-grid");
+      grid.innerHTML = qs.map((q, idx) => {
+        const cls = ["q-nav-btn"];
+        if (isAnswered(q)) cls.push("answered");
+        if (idx === curIdx) cls.push("current");
+        if (flagged.has(q.question_id)) cls.push("flagged");
+        return `<button class="${cls.join(" ")}" data-goto="${idx}" type="button">${q.display_index}</button>`;
+      }).join("");
+      grid.querySelectorAll("[data-goto]").forEach((b) => {
+        b.onclick = () => { curIdx = Number(b.dataset.goto); renderQuestion(); renderNav(); };
+      });
+    }
+
+    function renderQuestion() {
+      const q = paper.questions[curIdx];
+      const ans = answers[q.question_id] || {};
+      const stage = document.getElementById("question-stage");
+      let inputHtml = "";
+
+      if (q.q_type === "MCQ") {
+        inputHtml = ["A", "B", "C", "D"].map((k) => `
+          <div class="mcq-option ${ans.answer === k ? "selected" : ""}" data-mcq="${k}">
+            <span class="mcq-key">${k}</span>
+            <span>${esc(q.options?.[k] || "")}</span>
+          </div>
+        `).join("");
+      } else if (q.q_type === "TRUE_FALSE") {
+        inputHtml = `
+          <table class="tf-table">
+            <thead><tr><th style="text-align:left;">Mệnh đề</th><th style="width:90px;">Đúng</th><th style="width:90px;">Sai</th></tr></thead>
+            <tbody>
+              ${["a", "b", "c", "d"].map((k) => `
+                <tr>
+                  <td><strong>${k})</strong> ${esc(q.options?.[k] || "")}</td>
+                  <td style="text-align:center;"><input type="radio" name="tf_${q.question_id}_${k}" value="Đúng" ${ans[k] === "Đúng" ? "checked" : ""} /></td>
+                  <td style="text-align:center;"><input type="radio" name="tf_${q.question_id}_${k}" value="Sai" ${ans[k] === "Sai" ? "checked" : ""} /></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      } else if (q.q_type === "SHORT_ANSWER") {
+        inputHtml = `
+          <div class="form-group" style="margin-top:12px;">
+            <label class="form-label">Đáp án ngắn của bạn</label>
+            <input id="sa-input" class="form-control mono" style="max-width:340px;" value="${esc(ans.answer || "")}" placeholder="Nhập giá trị kết quả..." />
+          </div>
+        `;
+      } else {
+        const pubHtml = (q.public_test_cases || []).map((tc) => `
+          <div class="card" style="padding:10px; margin-top:8px; background:var(--bg-subtle); font-size:12.5px;">
+            <strong>${esc(tc.name)}</strong>
+            <div class="mono">Input: ${esc(tc.input || "(không có)")} | Expected: ${esc(tc.expected_output)}</div>
+          </div>
+        `).join("");
+        inputHtml = `
+          ${pubHtml}
+          <div style="margin-top:12px;">
+            <div class="code-editor-wrap">
+              <div id="code-gutter" class="code-gutter">1</div>
+              <textarea id="code-editor" class="code-textarea" spellcheck="false" placeholder="# Viết chương trình Python 3 tại đây...">${esc(ans.code || "")}</textarea>
+            </div>
+            <div class="inline-actions" style="margin-top:10px;">
+              <button id="btn-run-code" class="btn btn-emerald btn-sm" type="button">Chạy thử code (Ctrl+Enter)</button>
+              <input id="custom-stdin" class="form-control mono" style="max-width:260px;" placeholder="Stdin thử tùy chọn (tùy ý)..." />
+            </div>
+            <div id="code-out" class="code-output-box" style="display:none;"></div>
+          </div>
+        `;
+      }
+
+      stage.innerHTML = `
+        <div class="card-header">
+          <div class="inline-actions">
+            <span class="badge badge-indigo">Câu ${q.display_index} / ${paper.questions.length}</span>
+            <span class="badge">${esc(q.lesson)}</span>
+            <span class="badge">${esc(q.q_type)}</span>
+            <span class="badge badge-amber">${esc(q.cognitive_level)}</span>
+            <span class="mono" style="font-size:13px;">${q.points} điểm</span>
+          </div>
+          <button id="btn-flag" class="btn btn-sm ${flagged.has(q.question_id) ? "btn-amber" : ""}" type="button">
+            ${flagged.has(q.question_id) ? "Đã cắm cờ" : "Cắm cờ xem lại"}
+          </button>
+        </div>
+
+        <div style="white-space:pre-line; font-size:15px; font-weight:500; margin-bottom:10px;">${esc(q.stem_html)}</div>
+        ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
+        <div style="margin-top:12px;">${inputHtml}</div>
+
+        <div style="display:flex; justify-content:space-between; margin-top:20px; padding-top:14px; border-top:1px solid var(--border-soft);">
+          <button id="btn-prev" class="btn" type="button" ${curIdx === 0 ? "disabled" : ""}>Câu trước</button>
+          <button id="btn-next" class="btn btn-primary" type="button" ${curIdx === paper.questions.length - 1 ? "disabled" : ""}>Câu tiếp theo</button>
+        </div>
+      `;
+
+      document.getElementById("btn-flag").onclick = () => {
+        if (flagged.has(q.question_id)) flagged.delete(q.question_id);
+        else flagged.add(q.question_id);
+        renderQuestion(); renderNav();
+      };
+      document.getElementById("btn-prev").onclick = () => { if (curIdx > 0) { curIdx--; renderQuestion(); renderNav(); } };
+      document.getElementById("btn-next").onclick = () => { if (curIdx < paper.questions.length - 1) { curIdx++; renderQuestion(); renderNav(); } };
+
+      if (q.q_type === "MCQ") {
+        stage.querySelectorAll("[data-mcq]").forEach((opt) => {
+          opt.onclick = () => {
+            answers[q.question_id] = { answer: opt.dataset.mcq };
+            dirty = true;
+            renderQuestion(); renderNav();
+          };
+        });
+      } else if (q.q_type === "TRUE_FALSE") {
+        stage.querySelectorAll('input[type="radio"]').forEach((rad) => {
+          rad.onchange = () => {
+            const key = rad.name.split("_").pop();
+            answers[q.question_id] = { ...(answers[q.question_id] || {}), [key]: rad.value };
+            dirty = true;
+            renderNav();
+          };
+        });
+      } else if (q.q_type === "SHORT_ANSWER") {
+        document.getElementById("sa-input").addEventListener("input", (e) => {
+          answers[q.question_id] = { answer: e.target.value };
+          dirty = true;
+          renderNav();
+        });
+      } else {
+        const ta = document.getElementById("code-editor");
+        const gutter = document.getElementById("code-gutter");
+        updateGutter(ta, gutter);
+        ta.addEventListener("input", () => {
+          answers[q.question_id] = { code: ta.value };
+          dirty = true;
+          updateGutter(ta, gutter);
+          renderNav();
+        });
+        ta.addEventListener("keydown", (e) => {
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const s = ta.selectionStart, end = ta.selectionEnd;
+            ta.value = ta.value.slice(0, s) + "    " + ta.value.slice(end);
+            ta.selectionStart = ta.selectionEnd = s + 4;
+            answers[q.question_id] = { code: ta.value };
+            dirty = true;
+          } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            document.getElementById("btn-run-code").click();
+          }
+        });
+        document.getElementById("btn-run-code").onclick = async () => {
+          const out = document.getElementById("code-out");
+          out.style.display = "block";
+          out.textContent = "Đang chạy mã trong Sandbox cô lập (timeout 2.0s)...";
+          try {
+            const res = await apiFetch(`/api/student/attempts/${attemptId}/run-code`, {
+              method: "POST",
+              body: {
+                question_id: q.question_id,
+                code: ta.value,
+                stdin: document.getElementById("custom-stdin").value,
+              },
+            });
+            if (res.mode === "public_tests") {
+              const rows = (res.results || []).map((r) =>
+                `[${r.status}] ${r.name}: output="${r.actual_output || ""}" (expected="${r.expected_output || ""}")${r.stderr ? " | " + r.stderr : ""}`
+              ).join("\n");
+              out.textContent = `Kết quả test công khai: ${res.passed}/${res.total} PASS\n${rows || res.stderr || ""}`;
+            } else {
+              out.textContent = res.ok ? `Output (${res.elapsed_ms}ms):\n${res.stdout || "(trống)"}` : `[${res.status}] ${res.stderr}`;
+            }
+          } catch (err) {
+            out.textContent = err.message;
+          }
+        };
+      }
+    }
+
+    function buildAnswersPayload() {
+      return Object.entries(answers).map(([qid, ans]) => ({ question_id: Number(qid), answer: ans }));
+    }
+
+    async function syncDraft(force = false) {
+      if (!paper || submitting || (!dirty && !force)) return;
+      const badge = document.getElementById("draft-status");
+      badge.textContent = "Đang lưu nháp...";
+      try {
+        const res = await apiFetch(`/api/student/attempts/${attemptId}/draft`, {
+          method: "POST",
+          body: { answers: buildAnswersPayload(), tab_switch_count: tabSwitches },
+        });
+        if (res.auto_submitted) {
+          location.href = `/student/result?attempt=${attemptId}`;
+          return;
+        }
+        remainingSec = res.remaining_sec;
+        dirty = false;
+        badge.textContent = "Đã lưu nháp";
+        badge.className = "badge badge-emerald";
+      } catch (_err) {
+        badge.textContent = "Mất kết nối (đang thử lại)";
+        badge.className = "badge badge-coral";
+      }
+    }
+
+    async function doSubmit() {
+      if (submitting) return;
+      submitting = true;
+      try {
+        await apiFetch(`/api/student/attempts/${attemptId}/submit`, {
+          method: "POST",
+          body: { answers: buildAnswersPayload(), tab_switch_count: tabSwitches },
+        });
+        location.href = `/student/result?attempt=${attemptId}`;
+      } catch (err) {
+        submitting = false;
+        showToast(err.message, "error");
+      }
+    }
+
+    // Phím tắt A-D / 1-4 cho MCQ
+    document.addEventListener("keydown", (e) => {
+      if (!paper) return;
+      const tag = (document.activeElement?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      const q = paper.questions[curIdx];
+      if (!q || q.q_type !== "MCQ") return;
+      const map = { a: "A", b: "B", c: "C", d: "D", "1": "A", "2": "B", "3": "C", "4": "D" };
+      const picked = map[e.key.toLowerCase()];
+      if (picked) {
+        answers[q.question_id] = { answer: picked };
+        dirty = true;
+        renderQuestion(); renderNav();
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && paper) {
+        tabSwitches += 1;
+        dirty = true;
+        document.getElementById("tab-warn").innerHTML = `Số lần chuyển tab: <strong class="mono">${tabSwitches}</strong>`;
+      }
+    });
+
+    // Nạp đề thi từ server
+    try {
+      paper = await apiFetch(`/api/student/attempts/${attemptId}`);
+      if (paper.redirect_result) {
+        location.href = `/student/result?attempt=${attemptId}`;
+      } else {
+        document.getElementById("ex-title").textContent = paper.assignment_title;
+        document.getElementById("ex-meta").textContent = `Mã đề ${paper.exam_code} · ${paper.questions.length} câu · ${paper.total_points} điểm`;
+        remainingSec = paper.remaining_sec;
+        tabSwitches = paper.tab_switch_count || 0;
+        document.getElementById("tab-warn").innerHTML = `Số lần chuyển tab: <strong class="mono">${tabSwitches}</strong>`;
+        for (const q of paper.questions) {
+          if (q.saved_answer && Object.keys(q.saved_answer).length) {
+            answers[q.question_id] = q.saved_answer;
+          }
+        }
+        renderQuestion();
+        renderNav();
+
+        const timerEl = document.getElementById("ex-timer");
+        setInterval(() => {
+          if (remainingSec <= 0) {
+            timerEl.textContent = "00:00";
+            doSubmit();
+            return;
+          }
+          remainingSec -= 1;
+          const m = Math.floor(remainingSec / 60);
+          const s = remainingSec % 60;
+          timerEl.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+          if (remainingSec < 180) timerEl.classList.add("urgent");
+        }, 1000);
+
+        setInterval(() => syncDraft(false), 7000);
+
+        const modal = document.getElementById("submit-modal");
+        document.getElementById("btn-open-submit").onclick = () => {
+          const unanswered = paper.questions.filter((q) => !isAnswered(q)).length;
+          document.getElementById("submit-summary").innerHTML = unanswered > 0
+            ? `Bạn vẫn còn <strong>${unanswered} câu chưa trả lời</strong> (trên tổng số ${paper.questions.length} câu). Bạn có chắc chắn muốn nộp bài ngay bây giờ không?`
+            : `Bạn đã trả lời đầy đủ <strong>${paper.questions.length}/${paper.questions.length} câu</strong>. Xác nhận nộp bài để hệ thống chấm điểm?`;
+          modal.classList.add("open");
+        };
+        document.getElementById("btn-cancel-submit").onclick = () => modal.classList.remove("open");
+        document.getElementById("btn-confirm-submit").onclick = () => { modal.classList.remove("open"); doSubmit(); };
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+      setTimeout(() => (location.href = "/student"), 1600);
+    }
+  </script>
+</body>
+</html>

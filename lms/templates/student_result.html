@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kết quả bài kiểm tra – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title" id="res-title">Kết quả bài làm</h1>
+          <p class="page-subtitle" id="res-sub">Đang tải kết quả...</p>
+        </div>
+        <a class="btn" href="/student">Về trang Học sinh</a>
+      </div>
+
+      <section class="bento-grid" style="margin-bottom:16px;">
+        <div class="card card-featured span-4 kpi-accent-indigo" id="res-score-card"></div>
+        <div class="card span-8">
+          <div class="card-header"><h2 class="card-title">Biểu đồ năng lực Tin học (NLc: CC1–CS3)</h2></div>
+          <canvas id="res-nlc-chart" height="110"></canvas>
+        </div>
+      </section>
+
+      <div id="res-notice"></div>
+      <div id="res-items"></div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, fmtDateTime } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["STUDENT"]);
+    const aid = new URLSearchParams(location.search).get("attempt");
+    if (user && aid) {
+      const data = await apiFetch(`/api/student/attempts/${aid}/result`);
+      const att = data.attempt;
+      document.getElementById("res-title").textContent = att.assignment_title;
+      document.getElementById("res-sub").textContent = `${att.exam_title} · Nộp lúc ${fmtDateTime(att.submitted_at)}`;
+
+      document.getElementById("res-score-card").innerHTML = `
+        <div class="kpi-label">Điểm tổng kết</div>
+        <div class="kpi-value">${att.total_score} <span style="font-size:18px; color:var(--ink-muted)">/ ${att.max_score}</span></div>
+        <div class="kpi-meta">Trạng thái: <span class="badge badge-emerald">${esc(att.status)}</span></div>
+        ${att.teacher_note ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:0;"><strong>Nhận xét GV:</strong> ${esc(att.teacher_note)}</div>` : ""}
+      `;
+
+      if (typeof Chart !== "undefined" && data.nlc_summary.length) {
+        new Chart(document.getElementById("res-nlc-chart").getContext("2d"), {
+          type: "bar",
+          data: {
+            labels: data.nlc_summary.map((x) => x.code),
+            datasets: [{ label: "Mức độ đạt (%)", data: data.nlc_summary.map((x) => x.avg_pct), backgroundColor: "#5A52FF", borderColor: "#111827", borderWidth: 1.5 }],
+          },
+          options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, max: 100 } } },
+        });
+      }
+
+      if (!data.can_show_detail) {
+        document.getElementById("res-notice").innerHTML = `
+          <div class="alert alert-warn">
+            <strong>Chế độ công bố: ${esc(data.show_result_mode)}</strong> — Đáp án chi tiết và lời giải thích hiện đang được ẩn theo cấu hình của giáo viên${data.show_result_mode === "AFTER_CLOSE" ? ` (sẽ mở sau ${fmtDateTime(data.close_at)})` : ""}.
+          </div>
+        `;
+      }
+
+      document.getElementById("res-items").innerHTML = data.items.map((it) => `
+        <div class="card" style="margin-bottom:12px;">
+          <div class="card-header" style="margin-bottom:8px;">
+            <div class="inline-actions">
+              <span class="badge ${it.is_correct ? "badge-emerald" : "badge-coral"}">Câu ${it.display_index}</span>
+              <span class="badge">${esc(it.lesson)}</span>
+              <span class="badge">${esc(it.q_type)}</span>
+              <span class="badge">NLc: ${esc(it.nlc_codes)}</span>
+            </div>
+            <strong class="mono">${it.earned_score} / ${it.points}đ</strong>
+          </div>
+          ${data.can_show_detail ? `
+            <div style="white-space:pre-line; font-weight:500;">${esc(it.stem_html || "")}</div>
+            ${it.code_snippet ? `<pre class="code-block">${esc(it.code_snippet)}</pre>` : ""}
+            <div style="margin-top:8px; font-size:13.5px;">
+              <strong>Bài làm của bạn:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span><br/>
+              <strong>Đáp án chuẩn:</strong> <span class="mono" style="color:var(--accent-emerald);">${esc(JSON.stringify(it.correct_answer))}</span>
+            </div>
+            ${it.explanation ? `<div class="alert alert-info" style="margin-top:8px; margin-bottom:4px;"><strong>Giải thích:</strong> ${esc(it.explanation)}</div>` : ""}
+            ${it.sgk_evidence ? `<div class="muted" style="font-size:12.5px;"><strong>Bằng chứng SGK:</strong> ${esc(it.sgk_evidence)}</div>` : ""}
+          ` : `<div class="muted">Đã ghi nhận điểm câu này (${it.earned_score}/${it.points}đ).</div>`}
+          ${it.teacher_feedback ? `<div class="alert alert-success" style="margin-top:8px; margin-bottom:0;"><strong>Nhận xét GV:</strong> ${esc(it.teacher_feedback)}</div>` : ""}
+        </div>
+      `).join("");
+    }
+  </script>
+</body>
+</html>

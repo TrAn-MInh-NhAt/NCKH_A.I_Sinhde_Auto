@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quản trị hệ thống – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Quản trị hệ thống TinHoc10 LMS</h1>
+          <p class="page-subtitle">Quản lý tài khoản 3 vai trò, giám sát hàng đợi sinh đề AI, kiểm tra lõi <code>D:\AI_Agent_NCKH</code> và sao lưu SQLite.</p>
+        </div>
+        <a class="btn btn-emerald" href="/api/admin/backup-db">Tải sao lưu storage/lms.db</a>
+      </div>
+
+      <section class="bento-grid" id="adm-kpis" style="margin-bottom:16px;"></section>
+
+      <div class="bento-grid">
+        <div class="card card-featured span-5">
+          <div class="card-header"><h2 class="card-title">Tạo tài khoản mới</h2></div>
+          <form id="form-user">
+            <div class="form-group"><label class="form-label">Họ và tên</label><input id="u-name" class="form-control" required /></div>
+            <div class="form-group"><label class="form-label">Email</label><input id="u-email" class="form-control" type="email" required /></div>
+            <div class="form-row">
+              <div class="form-group"><label class="form-label">Mật khẩu</label><input id="u-pw" class="form-control" type="password" minlength="6" required /></div>
+              <div class="form-group"><label class="form-label">Vai trò</label>
+                <select id="u-role" class="form-select"><option value="TEACHER">TEACHER</option><option value="STUDENT">STUDENT</option><option value="ADMIN">ADMIN</option></select>
+              </div>
+            </div>
+            <button class="btn btn-primary" type="submit">Tạo tài khoản</button>
+          </form>
+        </div>
+
+        <div class="card span-7">
+          <div class="card-header"><h2 class="card-title">Hàng đợi sinh đề AI (generation_jobs)</h2></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>#</th><th>Trạng thái</th><th>Tiến độ</th><th>Engine</th><th>Thông điệp</th></tr></thead>
+              <tbody id="adm-jobs"><tr><td colspan="5" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card span-12">
+          <div class="card-header"><h2 class="card-title">Danh sách tài khoản</h2></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead><tr><th>ID</th><th>Họ tên</th><th>Email</th><th>Vai trò</th><th>Lớp</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+              <tbody id="adm-users"><tr><td colspan="7" class="muted">Đang tải...</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["ADMIN"]);
+    async function loadAdmin() {
+      const [ov, us, jb] = await Promise.all([
+        apiFetch("/api/admin/overview"),
+        apiFetch("/api/admin/users"),
+        apiFetch("/api/admin/jobs"),
+      ]);
+      const c = ov.counts;
+      const core = ov.core_status || {};
+      document.getElementById("adm-kpis").innerHTML = `
+        <div class="card span-3 kpi-accent-indigo"><div class="kpi-label">Người dùng</div><div class="kpi-value">${c.admins + c.teachers + c.students}</div><div class="kpi-meta">${c.teachers} GV · ${c.students} HS</div></div>
+        <div class="card span-3 kpi-accent-emerald"><div class="kpi-label">Đề &amp; Bài giao</div><div class="kpi-value">${c.exams} / ${c.assignments}</div><div class="kpi-meta">${c.attempts} lượt thi đã ghi nhận</div></div>
+        <div class="card span-3 kpi-accent-amber"><div class="kpi-label">Lõi AI chỉ-đọc</div><div class="kpi-value" style="font-size:20px;">${core.core_available ? "CONNECTED" : "ERROR"}</div><div class="kpi-meta">${core.blueprint_count || 0} Blueprints</div></div>
+        <div class="card span-3 kpi-accent-coral"><div class="kpi-label">Ollama Local</div><div class="kpi-value" style="font-size:20px;">${core.ollama_online ? "ONLINE" : "OFFLINE"}</div><div class="kpi-meta">${esc(core.ollama_host || "")}</div></div>
+      `;
+
+      document.getElementById("adm-jobs").innerHTML = jb.jobs.length
+        ? jb.jobs.map((j) => `
+            <tr>
+              <td class="mono">#${j.id}</td>
+              <td><span class="badge ${j.status === "DONE" ? "badge-emerald" : j.status === "FAILED" ? "badge-coral" : "badge-amber"}">${esc(j.status)}</span></td>
+              <td class="mono">${j.progress_pct}%</td>
+              <td style="font-size:12px;">${esc(j.engine_used)}</td>
+              <td style="font-size:12px;">${esc(j.error_text || j.status_message)}</td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="5" class="muted">Chưa có job sinh đề nào.</td></tr>';
+
+      const tb = document.getElementById("adm-users");
+      tb.innerHTML = us.users.map((u) => `
+        <tr>
+          <td class="mono">${u.id}</td>
+          <td><strong>${esc(u.full_name)}</strong></td>
+          <td class="mono">${esc(u.email)}</td>
+          <td><span class="badge badge-indigo">${esc(u.role)}</span></td>
+          <td>${esc(u.class_name || "—")}</td>
+          <td><span class="badge ${u.is_active ? "badge-emerald" : "badge-coral"}">${u.is_active ? "Hoạt động" : "Đã khóa"}</span></td>
+          <td>
+            <div class="inline-actions">
+              <button class="btn btn-sm" data-toggle="${u.id}" type="button">${u.is_active ? "Khóa" : "Mở khóa"}</button>
+              <button class="btn btn-sm" data-reset="${u.id}" type="button">Đặt lại MK</button>
+            </div>
+          </td>
+        </tr>
+      `).join("");
+
+      tb.querySelectorAll("[data-toggle]").forEach((b) => {
+        b.onclick = async () => {
+          try {
+            await apiFetch(`/api/admin/users/${b.dataset.toggle}/toggle-active`, { method: "PATCH" });
+            showToast("Đã cập nhật trạng thái tài khoản!", "success");
+            loadAdmin();
+          } catch (err) { showToast(err.message, "error"); }
+        };
+      });
+      tb.querySelectorAll("[data-reset]").forEach((b) => {
+        b.onclick = async () => {
+          const pw = prompt("Nhập mật khẩu mới (tối thiểu 6 ký tự):");
+          if (!pw) return;
+          try {
+            await apiFetch(`/api/admin/users/${b.dataset.reset}/reset-password`, { method: "POST", body: { new_password: pw } });
+            showToast("Đã đặt lại mật khẩu!", "success");
+          } catch (err) { showToast(err.message, "error"); }
+        };
+      });
+    }
+
+    if (user) {
+      await loadAdmin();
+      document.getElementById("form-user").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          await apiFetch("/api/admin/users", {
+            method: "POST",
+            body: {
+              full_name: document.getElementById("u-name").value.trim(),
+              email: document.getElementById("u-email").value.trim(),
+              password: document.getElementById("u-pw").value,
+              role: document.getElementById("u-role").value,
+            },
+          });
+          showToast("Đã tạo tài khoản mới!", "success");
+          e.target.reset();
+          loadAdmin();
+        } catch (err) { showToast(err.message, "error"); }
+      });
+    }
+  </script>
+</body>
+</html>

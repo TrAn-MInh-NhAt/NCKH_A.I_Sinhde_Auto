@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ngân hàng đề thi – TinHoc10 LMS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header id="app-topbar" class="topbar"></header>
+    <main class="page-wrap">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Ngân hàng đề &amp; Nạp đề ngoài</h1>
+          <p class="page-subtitle">Quản lý đề kiểm tra Chủ đề F, nhân bản mã đề, xuất Word <code>.docx</code> hoặc nạp đề từ tệp <code>.docx/.json/.txt/.md</code>.</p>
+        </div>
+        <div class="inline-actions">
+          <a class="btn btn-primary" href="/teacher/studio">Sinh đề mới bằng AI</a>
+        </div>
+      </div>
+
+      <div class="bento-grid" style="margin-bottom:16px;">
+        <div class="card span-7">
+          <div class="form-row">
+            <input id="filter-search" class="form-control" placeholder="Tìm theo tên hoặc mã đề..." />
+            <div class="inline-actions">
+              <select id="filter-status" class="form-select" style="max-width:170px;">
+                <option value="">Tất cả trạng thái</option>
+                <option value="PUBLISHED">PUBLISHED</option>
+                <option value="DRAFT">DRAFT</option>
+                <option value="ARCHIVED">ARCHIVED</option>
+              </select>
+              <button id="btn-filter" class="btn" type="button">Lọc</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-featured span-5">
+          <form id="form-import" class="inline-actions" style="justify-content:space-between;">
+            <input id="import-file" type="file" accept=".docx,.json,.txt,.md" required style="max-width:240px;" />
+            <button class="btn btn-emerald btn-sm" type="submit">Nạp tệp đề ngoài</button>
+          </form>
+          <div class="muted" style="font-size:12px; margin-top:6px;">Bóc tách chỉ-đọc qua <code>core/exam_importer.py</code> (không ảnh hưởng kho vector SGK).</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Mã đề</th><th>Tiêu đề</th><th>Số câu · Điểm</th><th>Engine</th><th>Trạng thái</th><th>Thao tác</th></tr>
+            </thead>
+            <tbody id="bank-tbody"><tr><td colspan="6" class="muted">Đang tải...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+    <footer id="app-footer" class="app-footer"></footer>
+  </div>
+
+  <script type="module">
+    import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { mountAppShell } from "/static/js/shell.js";
+
+    const user = await mountAppShell(["TEACHER", "ADMIN"]);
+    async function loadBank() {
+      const qs = new URLSearchParams();
+      const s = document.getElementById("filter-search").value.trim();
+      const st = document.getElementById("filter-status").value;
+      if (s) qs.set("search", s);
+      if (st) qs.set("status", st);
+      const data = await apiFetch(`/api/exams?${qs}`);
+      const tb = document.getElementById("bank-tbody");
+      tb.innerHTML = data.exams.length
+        ? data.exams.map((ex) => `
+            <tr>
+              <td class="mono"><strong>${esc(ex.code)}</strong></td>
+              <td>${esc(ex.title)}<div class="muted" style="font-size:12px;">${esc((ex.lessons || []).slice(0, 6).join(", "))}</div></td>
+              <td class="mono">${ex.question_count} câu · ${ex.total_points}đ</td>
+              <td style="font-size:12.5px;">${esc(ex.engine_used)}</td>
+              <td><span class="badge ${ex.status === "PUBLISHED" ? "badge-emerald" : ex.status === "DRAFT" ? "badge-amber" : ""}">${esc(ex.status)}</span></td>
+              <td>
+                <div class="inline-actions">
+                  <a class="btn btn-sm" href="/teacher/studio?exam_id=${ex.id}">Mở</a>
+                  <a class="btn btn-sm" href="/api/exams/${ex.id}/export-docx">Word</a>
+                  <button class="btn btn-sm" data-clone="${ex.id}" type="button">Nhân bản</button>
+                  <button class="btn btn-sm" data-archive="${ex.id}" type="button">${ex.status === "PUBLISHED" ? "Lưu trữ" : "Phát hành"}</button>
+                  <button class="btn btn-sm btn-coral" data-del-exam="${ex.id}" type="button">Xóa</button>
+                </div>
+              </td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="6" class="muted">Chưa có đề nào khớp bộ lọc.</td></tr>';
+
+      tb.querySelectorAll("[data-clone]").forEach((b) => {
+        b.onclick = async () => {
+          await apiFetch(`/api/exams/${b.dataset.clone}/clone`, { method: "POST" });
+          showToast("Đã nhân bản tạo mã đề mới!", "success");
+          loadBank();
+        };
+      });
+      tb.querySelectorAll("[data-archive]").forEach((b) => {
+        b.onclick = async () => {
+          const next = b.textContent.trim() === "Phát hành" ? "PUBLISHED" : "ARCHIVED";
+          await apiFetch(`/api/exams/${b.dataset.archive}`, { method: "PATCH", body: { status: next } });
+          showToast("Đã cập nhật trạng thái đề!", "success");
+          loadBank();
+        };
+      });
+      tb.querySelectorAll("[data-del-exam]").forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm("Xóa vĩnh viễn đề thi này và các bài giao liên quan?")) return;
+          await apiFetch(`/api/exams/${b.dataset.delExam}`, { method: "DELETE" });
+          showToast("Đã xóa đề thi!", "success");
+          loadBank();
+        };
+      });
+    }
+
+    if (user) {
+      await loadBank();
+      document.getElementById("btn-filter").onclick = loadBank;
+      document.getElementById("form-import").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fileInput = document.getElementById("import-file");
+        if (!fileInput.files.length) return;
+        const fd = new FormData();
+        fd.append("file", fileInput.files[0]);
+        try {
+          const res = await apiFetch("/api/exams/import", { method: "POST", body: fd });
+          showToast(`Đã nạp thành công ${res.imported_count} câu hỏi!`, "success");
+          fileInput.value = "";
+          loadBank();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+  </script>
+</body>
+</html>
