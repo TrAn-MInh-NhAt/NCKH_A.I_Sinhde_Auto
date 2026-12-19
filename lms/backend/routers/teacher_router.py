@@ -6,7 +6,7 @@ import csv
 import io
 import json
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -336,8 +336,16 @@ def create_assignment(
     if exam.status == "DRAFT":
         exam.status = "PUBLISHED"
 
-    open_dt = payload.open_at.replace(tzinfo=None)
-    close_dt = payload.close_at.replace(tzinfo=None)
+    open_dt = (
+        payload.open_at.astimezone(timezone.utc).replace(tzinfo=None)
+        if payload.open_at.tzinfo is not None
+        else payload.open_at
+    )
+    close_dt = (
+        payload.close_at.astimezone(timezone.utc).replace(tzinfo=None)
+        if payload.close_at.tzinfo is not None
+        else payload.close_at
+    )
     mode = payload.show_result_mode.upper()
     if mode not in ("IMMEDIATE", "AFTER_CLOSE", "SCORE_ONLY"):
         mode = "AFTER_CLOSE"

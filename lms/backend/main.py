@@ -19,8 +19,10 @@ from backend.routers import (
     student_router,
     study_router,
     teacher_router,
+    tunnel_router,
 )
 from backend.seed import seed_initial_data
+from backend.tunnel_manager import schedule_auto_start, stop_tunnel
 
 
 @asynccontextmanager
@@ -32,7 +34,11 @@ async def lifespan(_app: FastAPI):
     finally:
         db.close()
     ensure_worker_started()
-    yield
+    schedule_auto_start(delay_sec=1.5)
+    try:
+        yield
+    finally:
+        stop_tunnel()
 
 
 app = FastAPI(
@@ -52,6 +58,7 @@ app.include_router(teacher_router.router)
 app.include_router(student_router.router)
 app.include_router(study_router.router)
 app.include_router(admin_router.router)
+app.include_router(tunnel_router.router)
 
 
 def _serve_page(filename: str) -> FileResponse:

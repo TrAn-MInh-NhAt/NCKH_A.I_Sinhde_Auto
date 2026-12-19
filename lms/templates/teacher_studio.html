@@ -212,6 +212,7 @@
 
   <script type="module">
     import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { openAssignExamModal } from "/static/js/assign_modal.js";
     import { mountAppShell } from "/static/js/shell.js";
 
     const user = await mountAppShell(["TEACHER", "ADMIN"]);
@@ -397,19 +398,24 @@
       }
 
       function renderExam(ex) {
+        const openAssigns = (ex.assignments || []).filter((a) => a.state === "OPEN");
         document.getElementById("exam-top-actions").innerHTML = `
           <button id="btn-quick-a4" class="btn btn-sm" type="button">${activeViewMode === "a4" ? "Chế độ Biên tập" : "Xem trước đề A4"}</button>
           <a class="btn btn-sm" href="/api/exams/${ex.id}/export-docx?include_answers=true">Xuất Word (.docx)</a>
-          <button id="btn-publish-exam" class="btn btn-emerald btn-sm" type="button">${ex.status === "PUBLISHED" ? "Đã phát hành" : "Lưu / Phát hành"}</button>
+          ${ex.status !== "PUBLISHED" ? '<button id="btn-publish-exam" class="btn btn-sm" type="button">Lưu Ngân hàng</button>' : ""}
+          <button id="btn-assign-students" class="btn btn-emerald btn-sm" type="button">Đưa lên cho HS làm (${openAssigns.length})</button>
         `;
         document.getElementById("btn-quick-a4").onclick = () => {
           if (activeViewMode === "a4") tabEditBtn.click();
           else tabA4Btn.click();
         };
-        document.getElementById("btn-publish-exam").onclick = async () => {
+        document.getElementById("btn-publish-exam")?.addEventListener("click", async () => {
           await apiFetch(`/api/exams/${ex.id}`, { method: "PATCH", body: { status: "PUBLISHED" } });
           showToast("Đã phát hành đề thi vào Ngân hàng đề!", "success");
           loadExam(ex.id);
+        });
+        document.getElementById("btn-assign-students").onclick = () => {
+          openAssignExamModal(ex, () => loadExam(ex.id));
         };
 
         if (activeViewMode === "a4") {
@@ -461,6 +467,10 @@
           `;
         }).join("");
 
+        const assignLine = openAssigns.length
+          ? `<div style="margin-top:6px;" class="inline-actions">${openAssigns.map((a) => `<span class="badge badge-emerald">Đang mở: Lớp ${esc(a.class_name)} (${esc(a.join_code)})</span>`).join("")}</div>`
+          : `<div class="muted" style="font-size:12.5px; margin-top:6px;">Đề chưa giao cho lớp nào — bấm <strong>Đưa lên cho HS làm</strong> ở góc trên để mở cho học sinh.</div>`;
+
         document.getElementById("exam-viewer").innerHTML = `
           <div class="card-header">
             <div>
@@ -468,6 +478,7 @@
               <div class="muted" style="font-size:12.5px; margin-top:3px;">
                 Mã đề <span class="mono">${esc(ex.code)}</span> · ${ex.question_count} câu · ${ex.total_points} điểm · ${ex.duration_min} phút · ${esc(ex.engine_used)}
               </div>
+              ${assignLine}
             </div>
             <span class="badge ${ex.status === "PUBLISHED" ? "badge-emerald" : "badge-amber"}">${esc(ex.status)}</span>
           </div>

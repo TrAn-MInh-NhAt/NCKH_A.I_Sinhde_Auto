@@ -29,7 +29,7 @@ from backend.job_queue import (
     exam_to_core_pkg,
 )
 from backend.preview_a4 import build_exam_html_preview
-from backend.models import Exam, GenerationJob, Question, User
+from backend.models import Exam, GenerationJob, Question, User, utcnow
 from backend.schemas import (
     CloudLLMConfigInput,
     ExamStatusUpdateRequest,
@@ -63,6 +63,20 @@ def _serialize_question_teacher(q: Question) -> dict[str, Any]:
 
 
 def _serialize_exam_summary(exam: Exam) -> dict[str, Any]:
+    now = utcnow()
+    assignments_info = []
+    for a in exam.assignments:
+        st = "UPCOMING" if now < a.open_at else ("CLOSED" if now > a.close_at else "OPEN")
+        assignments_info.append({
+            "id": a.id,
+            "title": a.title,
+            "class_id": a.class_id,
+            "class_name": a.classroom.name if a.classroom else "",
+            "join_code": a.classroom.join_code if a.classroom else "",
+            "state": st,
+            "open_at": a.open_at.isoformat(),
+            "close_at": a.close_at.isoformat(),
+        })
     return {
         "id": exam.id,
         "title": exam.title,
@@ -76,6 +90,7 @@ def _serialize_exam_summary(exam: Exam) -> dict[str, Any]:
         "teacher_id": exam.teacher_id,
         "created_at": exam.created_at.isoformat() if exam.created_at else None,
         "lessons": sorted({q.lesson for q in exam.questions}),
+        "assignments": assignments_info,
     }
 
 

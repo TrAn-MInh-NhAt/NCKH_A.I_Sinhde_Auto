@@ -66,9 +66,11 @@
 
   <script type="module">
     import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { openAssignExamModal } from "/static/js/assign_modal.js";
     import { mountAppShell } from "/static/js/shell.js";
 
     const user = await mountAppShell(["TEACHER", "ADMIN"]);
+    let loadedExams = [];
     async function loadBank() {
       const qs = new URLSearchParams();
       const s = document.getElementById("filter-search").value.trim();
@@ -76,17 +78,24 @@
       if (s) qs.set("search", s);
       if (st) qs.set("status", st);
       const data = await apiFetch(`/api/exams?${qs}`);
+      loadedExams = data.exams || [];
       const tb = document.getElementById("bank-tbody");
-      tb.innerHTML = data.exams.length
-        ? data.exams.map((ex) => `
+      tb.innerHTML = loadedExams.length
+        ? loadedExams.map((ex) => {
+            const openAssigns = (ex.assignments || []).filter((a) => a.state === "OPEN");
+            const openTag = openAssigns.length
+              ? `<div class="muted" style="font-size:11.5px; margin-top:3px; color:var(--accent-emerald);">Đang mở: ${openAssigns.map((a) => esc(a.class_name)).join(", ")}</div>`
+              : "";
+            return `
             <tr>
               <td class="mono"><strong>${esc(ex.code)}</strong></td>
-              <td>${esc(ex.title)}<div class="muted" style="font-size:12px;">${esc((ex.lessons || []).slice(0, 6).join(", "))}</div></td>
+              <td>${esc(ex.title)}<div class="muted" style="font-size:12px;">${esc((ex.lessons || []).slice(0, 6).join(", "))}</div>${openTag}</td>
               <td class="mono">${ex.question_count} câu · ${ex.total_points}đ</td>
               <td style="font-size:12.5px;">${esc(ex.engine_used)}</td>
               <td><span class="badge ${ex.status === "PUBLISHED" ? "badge-emerald" : ex.status === "DRAFT" ? "badge-amber" : ""}">${esc(ex.status)}</span></td>
               <td>
                 <div class="inline-actions">
+                  <button class="btn btn-sm btn-emerald" data-assign-exam="${ex.id}" type="button">Giao cho HS</button>
                   <a class="btn btn-sm" href="/teacher/studio?exam_id=${ex.id}">Mở</a>
                   <a class="btn btn-sm" href="/api/exams/${ex.id}/export-docx">Word</a>
                   <button class="btn btn-sm" data-clone="${ex.id}" type="button">Nhân bản</button>
@@ -95,8 +104,16 @@
                 </div>
               </td>
             </tr>
-          `).join("")
+          `;
+          }).join("")
         : '<tr><td colspan="6" class="muted">Chưa có đề nào khớp bộ lọc.</td></tr>';
+
+      tb.querySelectorAll("[data-assign-exam]").forEach((b) => {
+        b.onclick = () => {
+          const ex = loadedExams.find((x) => String(x.id) === String(b.dataset.assignExam));
+          if (ex) openAssignExamModal(ex, loadBank);
+        };
+      });
 
       tb.querySelectorAll("[data-clone]").forEach((b) => {
         b.onclick = async () => {

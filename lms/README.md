@@ -4,7 +4,7 @@ Nền tảng web học tập, luyện tập và khảo thí trực tuyến dành
 
 - **Đơn vị:** Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng
 - **Nhóm tác giả:** Trần Minh Nhật, Phạm Kỳ Hải, Nguyễn Hữu Lộc
-- **Giảng viên hướng dẫn:** ThS. Đoàn Duy Bình
+- **Giảng viên hướng dẫn:** TS. Đoàn Duy Bình
 
 ---
 
@@ -57,7 +57,7 @@ Nhấp đúp tệp `Start_TinHoc10_LMS.bat` ngay tại `D:\AI_Agent_NCKH\` (ho�
 cd D:\AI_Agent_NCKH
 .\Start_TinHoc10_LMS.bat
 ```
-Mở trình duyệt tại: **http://127.0.0.1:8000** (file `.bat` cũng tự động mở trình duyệt khi server sẵn sàng).
+Mở trình duyệt tại: **http://127.0.0.1:8000** (hệ thống tự mở trình duyệt cục bộ ngay lập tức, sau đó tự đăng ký link **Cloudflare Quick Tunnel** chạy nền và tự động copy link `https://*.trycloudflare.com` vào Clipboard để gửi cho học sinh vào làm bài).
 
 ### Cách 2: Chạy thủ công từ thư mục `lms\`
 ```powershell
@@ -65,7 +65,7 @@ cd D:\AI_Agent_NCKH\lms
 ..\venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-*(Để chia sẻ công khai tạm thời qua Cloudflare Tunnel, mở thêm cửa sổ lệnh và chạy: `cloudflared tunnel --url http://127.0.0.1:8000`.)*
+*(Thanh chia sẻ Cloudflare ở phía trên giao diện Giáo viên cũng cho phép theo dõi trạng thái, Copy link 1-click hoặc bật/tắt đường truyền bất kỳ lúc nào.)*
 
 ---
 

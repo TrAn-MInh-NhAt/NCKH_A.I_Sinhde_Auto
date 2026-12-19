@@ -285,6 +285,11 @@ def seed_initial_data(db: Session) -> None:
         db.commit()
 
     if db.query(User).count() > 0:
+        # Đồng bộ tên giáo viên mặc định nếu đang dùng bản seed cũ
+        gv = db.query(User).filter(User.email == "gv.tinhoc@tinhoc10.edu.vn").first()
+        if gv and (not gv.full_name or "Nguyễn Văn Minh" in gv.full_name):
+            gv.full_name = "TS. Đoàn Duy Bình"
+            db.commit()
         return
 
     admin = User(
@@ -295,7 +300,7 @@ def seed_initial_data(db: Session) -> None:
         is_active=True,
     )
     teacher = User(
-        full_name="ThS. Nguyễn Văn Minh (GV Tin học)",
+        full_name="TS. Đoàn Duy Bình",
         email="gv.tinhoc@tinhoc10.edu.vn",
         password_hash=hash_password("Teacher@123"),
         role="TEACHER",
