@@ -25,14 +25,36 @@ _WORKER_LOCK = threading.Lock()
 
 
 def _extract_code_and_stem(raw_stem: str) -> tuple[str, str]:
-    """Tách khối code Python ```python ... ``` (nếu có) ra trường code_snippet sạch."""
+    """Tách khối code Python ```python ... ``` (nếu có) nhưng vẫn giữ đúng thứ tự văn bản khi có đoạn dẫn trước-sau."""
     text = str(raw_stem or "").strip()
     m = re.search(r"```(?:python|py)?\s*\n([\s\S]*?)```", text, flags=re.IGNORECASE)
     if m:
         code = m.group(1).strip()
-        stem = (text[: m.start()] + "\n" + text[m.end() :]).strip()
+        before = text[: m.start()].strip()
+        after = text[m.end() :].strip()
+        if before and after:
+            stem = f"{before}\n[[CODE_BLOCK]]\n{after}"
+        else:
+            stem = f"{before}\n{after}".strip()
         return stem, code
     return text, ""
+
+
+def _reconstruct_full_stem(stem_html: str, code_snippet: str) -> str:
+    """Ghép lại đoạn văn bản + mã Python đúng vị trí gốc cho bản in A4 / Word .docx."""
+    stem = str(stem_html or "").strip()
+    code = str(code_snippet or "").strip()
+    if "[[CODE_BLOCK]]" in stem:
+        if code:
+            return stem.replace("[[CODE_BLOCK]]", f"```python\n{code}\n```")
+        return stem.replace("[[CODE_BLOCK]]", "").strip()
+    if code:
+        # Khử khoảng trống thừa nếu câu đã tách trước đó dạng "Cho đoạn ...:\n\nKết quả..."
+        lines = [ln.strip() for ln in stem.splitlines() if ln.strip()]
+        if len(lines) >= 2 and lines[0].endswith(":"):
+            return f"{lines[0]}\n```python\n{code}\n```\n" + "\n".join(lines[1:])
+        return f"{stem}\n```python\n{code}\n```".strip()
+    return stem
 
 
 def core_item_to_question_fields(item: dict[str, Any], order_index: int) -> dict[str, Any]:
@@ -127,7 +149,7 @@ def exam_to_core_pkg(exam: Exam) -> dict[str, Any]:
         opts = json.loads(q.options_json or "{}")
         corr = json.loads(q.correct_answer_json or "{}")
         rubric = json.loads(q.rubric_json or "{}")
-        full_stem = f"{q.stem_html}\n```python\n{q.code_snippet}\n```".strip() if q.code_snippet else q.stem_html
+        full_stem = _reconstruct_full_stem(q.stem_html, q.code_snippet)
 
         q_json: dict[str, Any] = {"trich_dan_sgk": q.sgk_evidence or ""}
         if q.q_type == "MCQ":

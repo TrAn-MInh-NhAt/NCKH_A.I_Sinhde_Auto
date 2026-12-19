@@ -9,61 +9,26 @@
   <link rel="stylesheet" href="/static/css/components.css" />
 </head>
 <body>
-  <div class="page-wrap" style="max-width:860px;">
-    <div class="inline-actions no-print" style="margin-bottom:16px; justify-content:space-between;">
+  <div class="page-wrap" style="max-width:880px;">
+    <div class="inline-actions no-print" style="margin-bottom:12px; justify-content:space-between;">
       <a class="btn btn-sm" href="/teacher/studio">Quay lại Studio</a>
-      <button class="btn btn-primary btn-sm" onclick="window.print()" type="button">In bản A4 trắng đen</button>
+      <div class="inline-actions">
+        <button id="btn-print-a4" class="btn btn-primary btn-sm" type="button">In bản A4 trắng đen</button>
+        <a id="btn-docx" class="btn btn-sm" href="#">Tải Word (.docx)</a>
+      </div>
     </div>
-    <article id="print-root" class="card print-sheet">Đang tải đề thi...</article>
+    <iframe id="a4-frame" style="width:100%; height:90vh; border:1px solid #999; background:#f0f0f0;"></iframe>
   </div>
 
-  <script type="module">
-    import { apiFetch, esc } from "/static/js/api.js";
+  <script>
     const id = new URLSearchParams(location.search).get("id");
     if (id) {
-      const ex = await apiFetch(`/api/exams/${id}`);
-      const qHtml = ex.questions.map((q) => {
-        let body = "";
-        if (q.q_type === "MCQ") {
-          body = ["A", "B", "C", "D"].map((k) => `<div><strong>${k}.</strong> ${esc(q.options?.[k] || "")}</div>`).join("");
-        } else if (q.q_type === "TRUE_FALSE") {
-          body = ["a", "b", "c", "d"].map((k) => `<div><strong>${k})</strong> ${esc(q.options?.[k] || "")}</div>`).join("");
-        }
-        return `
-          <div style="margin-bottom:14px;">
-            <div><strong>Câu ${q.order_index} (${q.points}đ – ${esc(q.lesson)} – ${esc(q.cognitive_level)}):</strong> ${esc(q.stem_html)}</div>
-            ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
-            <div style="margin-left:14px; margin-top:4px;">${body}</div>
-          </div>
-        `;
-      }).join("");
-
-      const ansHtml = ex.questions.map((q) => `
-        <tr>
-          <td class="mono">${q.order_index}</td>
-          <td>${esc(q.lesson)}</td>
-          <td>${esc(q.q_type)}</td>
-          <td>${esc(q.cognitive_level)}</td>
-          <td class="mono">${esc(q.nlc_codes)}</td>
-          <td class="mono">${esc(JSON.stringify(q.correct_answer))}</td>
-        </tr>
-      `).join("");
-
-      document.getElementById("print-root").innerHTML = `
-        <div style="text-align:center; margin-bottom:18px;">
-          <div style="font-weight:700;">TRƯỜNG THPT – CHƯƠNG TRÌNH GDPT 2018</div>
-          <h1 style="font-size:20px; margin:6px 0;">${esc(ex.title)}</h1>
-          <div class="mono">Mã đề: ${esc(ex.code)} · Thời gian: ${ex.duration_min} phút · Tổng điểm: ${ex.total_points}</div>
-        </div>
-        ${qHtml}
-        <div class="print-page-break">
-          <h2 style="font-size:17px; margin-bottom:10px;">HƯỚNG DẪN CHẤM &amp; ĐẶC TẢ NĂNG LỰC (NLc)</h2>
-          <table class="data-table">
-            <thead><tr><th>Câu</th><th>Bài</th><th>Dạng</th><th>Mức</th><th>NLc</th><th>Đáp án chuẩn</th></tr></thead>
-            <tbody>${ansHtml}</tbody>
-          </table>
-        </div>
-      `;
+      const fr = document.getElementById("a4-frame");
+      fr.src = `/api/exams/${id}/preview-a4?include_answers=true`;
+      document.getElementById("btn-docx").href = `/api/exams/${id}/export-docx?include_answers=true`;
+      document.getElementById("btn-print-a4").onclick = () => {
+        if (fr.contentWindow) { fr.contentWindow.focus(); fr.contentWindow.print(); }
+      };
     }
   </script>
 </body>

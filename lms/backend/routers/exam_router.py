@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy.orm import Session
 
 from backend.auth import require_roles
@@ -28,6 +28,7 @@ from backend.job_queue import (
     enqueue_generation_job,
     exam_to_core_pkg,
 )
+from backend.preview_a4 import build_exam_html_preview
 from backend.models import Exam, GenerationJob, Question, User
 from backend.schemas import (
     CloudLLMConfigInput,
@@ -425,6 +426,26 @@ def export_exam_docx(
         filename=fname,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
+
+
+@router.get("/api/exams/{exam_id}/preview-a4", response_class=HTMLResponse)
+def preview_exam_a4_html(
+    exam_id: int,
+    include_answers: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+):
+    exam = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    pkg = exam_to_core_pkg(exam)
+    html_doc = build_exam_html_preview(
+        pkg,
+        ten_ky_thi=exam.title,
+        thoi_gian=f"{exam.duration_min} phút (không kể thời gian phát đề)",
+        include_answers=include_answers,
+    )
+    return HTMLResponse(content=html_doc)
 
 
 @router.post("/api/exams/import")

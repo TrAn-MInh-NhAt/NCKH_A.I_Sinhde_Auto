@@ -155,7 +155,7 @@
               <div><span class="badge badge-indigo">Câu ${it.order_index}</span> <span class="badge">${esc(it.lesson)}</span> <span class="badge">${esc(it.q_type)}</span></div>
               <div class="mono"><strong>${eff} / ${it.points}đ</strong> (Tự động: ${it.auto_score}đ)</div>
             </div>
-            <div style="font-size:13.5px; margin-bottom:6px;">${esc(it.stem_html)}</div>
+            <div style="font-size:13.5px; margin-bottom:6px;">${esc((it.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
             <div style="font-size:13px;"><strong>Bài làm HS:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span></div>
             ${it.q_type === "ESSAY_CODE" && it.student_answer?.code ? `<pre class="code-block">${esc(it.student_answer.code)}</pre>` : ""}
             ${it.code_output ? `<div class="muted mono" style="font-size:12px;">Output: ${esc(it.code_output)}</div>` : ""}

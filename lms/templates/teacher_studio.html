@@ -369,105 +369,31 @@
       });
 
       function renderA4Preview(ex) {
-        const groups = [
-          { type: "MCQ", title: "PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn" },
-          { type: "TRUE_FALSE", title: "PHẦN II. Câu trắc nghiệm đúng sai" },
-          { type: "SHORT_ANSWER", title: "PHẦN III. Câu trắc nghiệm trả lời ngắn" },
-          { type: "ESSAY_CODE", title: "PHẦN IV. Tự luận lập trình Python" },
-        ];
-        const partBlocks = groups.map((g) => {
-          const qs = ex.questions.filter((q) => q.q_type === g.type);
-          if (!qs.length) return "";
-          const qHtml = qs.map((q) => {
-            let optHtml = "";
-            if (q.q_type === "MCQ") {
-              optHtml = `<div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 18px; margin:6px 0 0 14px;">` +
-                ["A", "B", "C", "D"].map((k) => `<div><strong>${k}.</strong> ${esc(q.options?.[k] || "")}</div>`).join("") +
-                `</div>`;
-            } else if (q.q_type === "TRUE_FALSE") {
-              optHtml = `<div style="margin:6px 0 0 14px;">` +
-                ["a", "b", "c", "d"].map((k) => `<div><strong>${k})</strong> ${esc(q.options?.[k] || "")}</div>`).join("") +
-                `</div>`;
-            }
-            return `
-              <div style="margin-bottom:12px;">
-                <div><strong>Câu ${q.order_index} (${q.points}đ):</strong> <span style="white-space:pre-line;">${esc(q.stem_html)}</span></div>
-                ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
-                ${optHtml}
-              </div>
-            `;
-          }).join("");
-          return `<div class="a4-section-title">${g.title}</div>${qHtml}`;
-        }).join("");
-
-        const answerSheetHtml = a4IncludeAnswers ? `
-          <div class="print-page-break" style="margin-top:26px; padding-top:18px; border-top:2px dashed #111827;">
-            <div style="text-align:center; font-weight:700; font-size:16px; margin-bottom:10px;">
-              ĐÁP ÁN, HƯỚNG DẪN CHẤM &amp; BẢNG ĐẶC TẢ NĂNG LỰC (NLc)
-            </div>
-            <table class="data-table" style="border:1px solid #111827;">
-              <thead><tr><th>Câu</th><th>Bài học</th><th>Dạng</th><th>Mức</th><th>Chỉ báo NLc</th><th>Đáp án &amp; Giải thích</th></tr></thead>
-              <tbody>
-                ${ex.questions.map((q) => {
-                  const ansTxt = q.q_type === "MCQ" ? (q.correct_answer?.answer || "")
-                    : q.q_type === "SHORT_ANSWER" ? (q.correct_answer?.answer || "")
-                    : q.q_type === "TRUE_FALSE" ? ["a", "b", "c", "d"].map((k) => `${k}:${q.correct_answer?.[k] || ""}`).join(" | ")
-                    : (q.correct_answer?.sample_code || "");
-                  return `
-                    <tr>
-                      <td class="mono">${q.order_index}</td>
-                      <td>${esc(q.lesson)}</td>
-                      <td>${esc(q.q_type)}</td>
-                      <td>${esc(q.cognitive_level)}</td>
-                      <td class="mono">${esc(q.nlc_codes)}</td>
-                      <td style="font-size:12.5px;">
-                        <div class="mono"><strong>${esc(ansTxt)}</strong></div>
-                        ${q.explanation ? `<div style="margin-top:3px;">${esc(q.explanation)}</div>` : ""}
-                        ${q.sgk_evidence ? `<div style="font-style:italic; margin-top:2px;">SGK: ${esc(q.sgk_evidence)}</div>` : ""}
-                      </td>
-                    </tr>
-                  `;
-                }).join("")}
-              </tbody>
-            </table>
-          </div>
-        ` : "";
-
+        const previewUrl = `/api/exams/${ex.id}/preview-a4?include_answers=${a4IncludeAnswers}&_ts=${Date.now()}`;
         document.getElementById("exam-viewer").innerHTML = `
           <div class="inline-actions no-print" style="justify-content:space-between; margin-bottom:12px;">
             <label style="display:flex; align-items:center; gap:7px; font-size:13.5px; font-weight:600;">
               <input id="chk-a4-answers" type="checkbox" ${a4IncludeAnswers ? "checked" : ""} />
-              Hiển thị phần Đáp án &amp; Đặc tả NLc ở trang sau
+              Hiển thị phần Đáp án, Biểu điểm &amp; Bằng chứng SGK (giống bản Word)
             </label>
             <div class="inline-actions">
               <button id="btn-print-now" class="btn btn-sm" type="button">In trực tiếp (A4)</button>
               <a class="btn btn-primary btn-sm" href="/api/exams/${ex.id}/export-docx?include_answers=${a4IncludeAnswers}">Tải file Word (.docx)</a>
             </div>
           </div>
-          <article class="a4-preview-sheet">
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; font-size:13.5px;">
-              <div style="text-align:center;">
-                <div><strong>TRƯỜNG THPT (GDPT 2018)</strong></div>
-                <div>TỔ TIN HỌC</div>
-              </div>
-              <div style="text-align:center;">
-                <div><strong>${esc(ex.title)}</strong></div>
-                <div>Môn: Tin học 10 · Thời gian: ${ex.duration_min} phút</div>
-                <div class="mono">Mã đề: ${esc(ex.code)} · Tổng điểm: ${ex.total_points}</div>
-              </div>
-            </div>
-            <div style="border:1px solid #111827; padding:6px 10px; margin-bottom:12px; font-size:13px;">
-              Họ và tên thí sinh: .................................................... Lớp: .......... Số báo danh: ..............
-            </div>
-            ${partBlocks}
-            ${answerSheetHtml}
-          </article>
+          <iframe id="a4-preview-frame" src="${previewUrl}" style="width:100%; height:920px; border:1.5px solid var(--border-strong); border-radius:10px; background:#f0f0f0;"></iframe>
         `;
         document.getElementById("chk-a4-answers").onchange = (e) => {
           a4IncludeAnswers = e.target.checked;
           renderExam(ex);
         };
-        document.getElementById("btn-print-now").onclick = () => window.print();
+        document.getElementById("btn-print-now").onclick = () => {
+          const fr = document.getElementById("a4-preview-frame");
+          if (fr && fr.contentWindow) {
+            fr.contentWindow.focus();
+            fr.contentWindow.print();
+          }
+        };
       }
 
       function renderExam(ex) {
@@ -526,7 +452,7 @@
                   <button class="btn btn-sm" data-regen="${q.id}" type="button">Sinh lại câu</button>
                 </div>
               </div>
-              <div style="white-space:pre-line; font-weight:500;">${esc(q.stem_html)}</div>
+              <div style="white-space:pre-line; font-weight:500;">${esc((q.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
               ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
               <div style="margin-top:8px;">${body}</div>
               ${q.explanation ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:4px;"><strong>Giải thích:</strong> ${esc(q.explanation)}</div>` : ""}

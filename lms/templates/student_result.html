@@ -88,7 +88,7 @@
             <strong class="mono">${it.earned_score} / ${it.points}đ</strong>
           </div>
           ${data.can_show_detail ? `
-            <div style="white-space:pre-line; font-weight:500;">${esc(it.stem_html || "")}</div>
+            <div style="white-space:pre-line; font-weight:500;">${esc((it.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
             ${it.code_snippet ? `<pre class="code-block">${esc(it.code_snippet)}</pre>` : ""}
             <div style="margin-top:8px; font-size:13.5px;">
               <strong>Bài làm của bạn:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span><br/>

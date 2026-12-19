@@ -173,7 +173,7 @@
           </button>
         </div>
 
-        <div style="white-space:pre-line; font-size:15px; font-weight:500; margin-bottom:10px;">${esc(q.stem_html)}</div>
+        <div style="white-space:pre-line; font-size:15px; font-weight:500; margin-bottom:10px;">${esc((q.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
         ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
         <div style="margin-top:12px;">${inputHtml}</div>
 
