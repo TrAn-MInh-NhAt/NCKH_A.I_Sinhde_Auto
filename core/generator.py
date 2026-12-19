@@ -82,6 +82,7 @@ from core.validator import (
     _extract_verbatim_sgk_sentences,
     _normalize_code_mau,
     _clean_sgk_citation,
+    reverse_verify_dynamic_question,
 )
 from experiments.logger import log_generation_event
 
@@ -110,10 +111,434 @@ def _snippets_pass_pre_sandbox_security(snippets: list[str]) -> bool:
     return True
 
 # ==============================================================================
-# CẤU HÌNH OLLAMA TRỰC TIẾP (CHẠY TUẦN TỰ, CÓ TIMEOUT & NUM_PREDICT THÍCH ỨNG 4GB VRAM)
+# CẤU HÌNH OLLAMA TRỰC TIẾP & BỘ ĐỊNH TUYẾN CLOUD API (OPENAI-COMPATIBLE)
 # ==============================================================================
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 MODEL_NAME = "llama3.2_tinhoc10"
+DEFAULT_SYSTEM_PROMPT = (
+    "Bạn là trợ lý biên tập sư phạm Tin học 10 (SGK Kết nối tri thức). "
+    "Chỉ xuất DUY NHẤT 1 đối tượng JSON hợp lệ đúng cấu trúc được yêu cầu, "
+    "không kèm văn bản giải thích ngoài JSON."
+)
+CLOUD_API_TIMEOUT_SEC = 35.0
+CLOUD_TEST_TIMEOUT_SEC = 15.0
+CLOUD_RETRY_BACKOFF_SEC = 1.5
+_SECRET_PATTERNS = (
+    re.compile(r"(Bearer\s+)[^\s\"',;]+", flags=re.IGNORECASE),
+    re.compile(r"\bAIza[0-9A-Za-z_\-]{12,}\b"),
+    re.compile(r"\bgsk_[0-9A-Za-z_\-]{12,}\b"),
+    re.compile(r"\bsk-[0-9A-Za-z_\-]{12,}\b"),
+)
+
+
+def _sanitize_secret(text: str, secret: str = "") -> str:
+    """Ẩn tuyệt đối API key khỏi mọi log, traceback và thông báo trả về."""
+    out = str(text or "")
+    sec = str(secret or "").strip()
+    if sec and len(sec) >= 4:
+        out = out.replace(sec, "***")
+    for pat in _SECRET_PATTERNS:
+        if pat.groups:
+            out = pat.sub(r"\1***", out)
+        else:
+            out = pat.sub("***", out)
+    return out
+
+
+def normalize_llm_config(llm_config: dict | None = None) -> dict:
+    """Chuẩn hóa cấu hình LLM; mặc định luôn là Local Ollama (llama3.2_tinhoc10)."""
+    if not isinstance(llm_config, dict):
+        return {
+            "backend": "ollama",
+            "base_url": OLLAMA_BASE_URL,
+            "api_key": "",
+            "model_id": MODEL_NAME,
+            "fallback_local": False,
+        }
+    backend = str(llm_config.get("backend") or "ollama").strip().lower()
+    if backend not in ("ollama", "cloud"):
+        backend = "ollama"
+    if backend == "ollama":
+        return {
+            "backend": "ollama",
+            "base_url": str(llm_config.get("base_url") or OLLAMA_BASE_URL).strip().rstrip("/"),
+            "api_key": "",
+            "model_id": str(llm_config.get("model_id") or MODEL_NAME).strip() or MODEL_NAME,
+            "fallback_local": False,
+        }
+    return {
+        "backend": "cloud",
+        "base_url": str(llm_config.get("base_url") or "").strip().rstrip("/"),
+        "api_key": str(llm_config.get("api_key") or "").strip(),
+        "model_id": str(llm_config.get("model_id") or "").strip(),
+        "fallback_local": bool(llm_config.get("fallback_local", False)),
+    }
+
+
+def get_llm_backend_label(llm_config: dict | None = None) -> str:
+    """Nhãn hiển thị Engine an toàn (tuyệt đối không chứa API key)."""
+    cfg = normalize_llm_config(llm_config)
+    if cfg["backend"] == "cloud":
+        return f"Cloud API: {cfg['model_id'] or 'chưa chọn model'}"
+    return f"Local Ollama: {cfg['model_id']}"
+
+
+class _CloudAPIError(RuntimeError):
+    """Lỗi gọi Cloud API đã làm sạch thông tin nhạy cảm, phân biệt lỗi fatal vs transient."""
+
+    def __init__(self, message: str, *, is_fatal: bool = False, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.is_fatal = bool(is_fatal)
+        self.status_code = status_code
+
+
+def _extract_http_status_code(exc: Exception) -> int | None:
+    code = getattr(exc, "status_code", None)
+    if isinstance(code, int):
+        return code
+    resp = getattr(exc, "response", None)
+    resp_code = getattr(resp, "status_code", None)
+    if isinstance(resp_code, int):
+        return resp_code
+    return None
+
+
+def _make_openai_client(api_key: str, base_url: str, timeout: float):
+    """Khởi tạo openai.OpenAI với timeout rõ ràng và max_retries=0 để tự kiểm soát retry/thông báo."""
+    try:
+        import openai
+    except ImportError as e:
+        raise _CloudAPIError(
+            "Thiếu thư viện `openai`. Hãy chạy `pip install openai python-dotenv`.",
+            is_fatal=True,
+        ) from e
+    return openai.OpenAI(
+        api_key=api_key,
+        base_url=base_url,
+        timeout=float(timeout),
+        max_retries=0,
+    )
+
+
+def _validate_cloud_config(llm_config: dict | None) -> dict:
+    cfg = normalize_llm_config(llm_config)
+    if cfg["backend"] != "cloud":
+        raise _CloudAPIError("Chưa chọn chế độ Cloud API.", is_fatal=True)
+    if not cfg["base_url"]:
+        raise _CloudAPIError("Chưa nhập Base URL của Cloud API.", is_fatal=True)
+    if not cfg["model_id"]:
+        raise _CloudAPIError("Chưa nhập Model ID của Cloud API.", is_fatal=True)
+    if not cfg["api_key"]:
+        raise _CloudAPIError(
+            "Chưa nhập API Key cho Cloud API (vui lòng nhập key hoặc bật tự động chuyển về Local Ollama).",
+            is_fatal=True,
+            status_code=401,
+        )
+    return cfg
+
+
+def _build_cloud_chat_kwargs(
+    system_prompt: str,
+    user_prompt: str,
+    model_id: str,
+    base_url: str,
+    *,
+    temperature: float = 0.15,
+    max_tokens: int | None = None,
+    use_max_completion_tokens: bool = True,
+    use_response_format: bool = True,
+    use_reasoning_effort: bool = True,
+) -> dict:
+    """Dựng payload chuẩn OpenAI-compatible (KHÔNG gửi logprobs/logit_bias/top_logprobs/messages[].name)."""
+    messages: list[dict[str, str]] = []
+    if str(system_prompt or "").strip():
+        messages.append({"role": "system", "content": str(system_prompt).strip()})
+    messages.append({"role": "user", "content": str(user_prompt)})
+
+    kwargs: dict = {
+        "model": model_id,
+        "messages": messages,
+        "temperature": temperature,
+        "n": 1,
+    }
+    if max_tokens is not None:
+        if use_max_completion_tokens:
+            kwargs["max_completion_tokens"] = int(max_tokens)
+        else:
+            kwargs["max_tokens"] = int(max_tokens)
+    if use_response_format:
+        kwargs["response_format"] = {"type": "json_object"}
+    if use_reasoning_effort and "generativelanguage.googleapis.com" in base_url.lower():
+        kwargs["reasoning_effort"] = "low"
+    return kwargs
+
+
+def _call_cloud_openai_compatible_with_meta(
+    system_prompt: str,
+    user_prompt: str,
+    llm_config: dict,
+    *,
+    temperature: float = 0.15,
+    max_tokens: int | None = None,
+    timeout_sec: float = CLOUD_API_TIMEOUT_SEC,
+) -> tuple[str, str]:
+    """
+    Gọi endpoint chuẩn OpenAI-compatible (Gemini / Groq / Custom) và trả về (content, finish_reason):
+      - Ưu tiên max_completion_tokens khi có truyền max_tokens; tự fallback sang max_tokens nếu server trả 400.
+      - Tự bỏ response_format / reasoning_effort nếu server trả 400 không hỗ trợ.
+      - Retry đúng 1 lần (backoff 1.5s) cho lỗi tạm thời (429, 5xx, timeout, mất mạng).
+      - Tuyệt đối không để lộ api_key trong log, traceback hay thông báo lỗi.
+    """
+    cfg = _validate_cloud_config(llm_config)
+    api_key = cfg["api_key"]
+    base_url = cfg["base_url"]
+    model_id = cfg["model_id"]
+    client = _make_openai_client(api_key=api_key, base_url=base_url, timeout=timeout_sec)
+
+    use_max_completion_tokens = True
+    use_response_format = True
+    use_reasoning_effort = "generativelanguage.googleapis.com" in base_url.lower()
+    dropped_max_completion = False
+    dropped_compat_param = False
+    transient_retries = 0
+
+    while True:
+        kwargs = _build_cloud_chat_kwargs(
+            system_prompt,
+            user_prompt,
+            model_id,
+            base_url,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            use_max_completion_tokens=use_max_completion_tokens,
+            use_response_format=use_response_format,
+            use_reasoning_effort=use_reasoning_effort,
+        )
+        try:
+            resp = client.chat.completions.create(**kwargs)
+            choice = resp.choices[0] if getattr(resp, "choices", None) else None
+            finish_reason = str(getattr(choice, "finish_reason", "") or "").strip()
+            msg = getattr(choice, "message", None)
+            content = getattr(msg, "content", "") if msg is not None else ""
+            if isinstance(content, list):
+                content = "".join(
+                    str(part.get("text", "")) if isinstance(part, dict) else str(getattr(part, "text", ""))
+                    for part in content
+                )
+            return str(content or "").strip(), finish_reason
+        except Exception as exc:
+            status = _extract_http_status_code(exc)
+            raw_msg = _sanitize_secret(str(exc), api_key)
+            low_msg = raw_msg.lower()
+            exc_name = type(exc).__name__.lower()
+
+            # Lỗi 400 do endpoint chưa hỗ trợ max_completion_tokens -> fallback sang max_tokens
+            if (
+                status == 400
+                and max_tokens is not None
+                and use_max_completion_tokens
+                and not dropped_max_completion
+                and "max_completion_tokens" in low_msg
+            ):
+                dropped_max_completion = True
+                use_max_completion_tokens = False
+                continue
+
+            # Lỗi 400 liên quan response_format hoặc reasoning_effort -> thử lại 1 lần bỏ tham số đó
+            if status == 400 and not dropped_compat_param and (
+                "response_format" in low_msg or "reasoning_effort" in low_msg or "json_object" in low_msg
+            ):
+                dropped_compat_param = True
+                if "response_format" in low_msg or "json_object" in low_msg:
+                    use_response_format = False
+                if "reasoning_effort" in low_msg:
+                    use_reasoning_effort = False
+                continue
+
+            # Lỗi xác thực / không có quyền / sai model -> fatal, báo rõ tiếng Việt
+            if status in (401, 403):
+                raise _CloudAPIError(
+                    f"Xác thực Cloud API thất bại (HTTP {status}). Vui lòng kiểm tra lại API Key hoặc quyền truy cập.",
+                    is_fatal=True,
+                    status_code=status,
+                ) from None
+            if status == 404:
+                raise _CloudAPIError(
+                    f"Không tìm thấy endpoint hoặc Model ID `{model_id}` (HTTP 404). Vui lòng kiểm tra Base URL / Model ID.",
+                    is_fatal=True,
+                    status_code=status,
+                ) from None
+            if status == 400:
+                raise _CloudAPIError(
+                    f"Yêu cầu Cloud API không hợp lệ (HTTP 400): {raw_msg[:180]}",
+                    is_fatal=True,
+                    status_code=400,
+                ) from None
+
+            # Lỗi tạm thời (429, 5xx, timeout, mất mạng) -> backoff 1.5s và retry tối đa 1 lần
+            is_transient = (
+                status == 429
+                or (status is not None and status >= 500)
+                or "timeout" in exc_name
+                or "timeout" in low_msg
+                or "connection" in exc_name
+                or "connection" in low_msg
+            )
+            if is_transient and transient_retries < 1:
+                transient_retries += 1
+                time.sleep(CLOUD_RETRY_BACKOFF_SEC)
+                continue
+
+            if status == 429:
+                raise _CloudAPIError(
+                    "Cloud API chạm giới hạn tần suất (HTTP 429). Vui lòng thử lại sau hoặc bật chuyển về Local Ollama.",
+                    is_fatal=False,
+                    status_code=429,
+                ) from None
+            if status is not None and status >= 500:
+                raise _CloudAPIError(
+                    f"Máy chủ Cloud API tạm thời lỗi (HTTP {status}).",
+                    is_fatal=False,
+                    status_code=status,
+                ) from None
+            if "timeout" in exc_name or "timeout" in low_msg:
+                raise _CloudAPIError(
+                    f"Hết thời gian chờ phản hồi từ Cloud API ({timeout_sec:.0f}s).",
+                    is_fatal=False,
+                ) from None
+            if "connection" in exc_name or "connection" in low_msg:
+                raise _CloudAPIError(
+                    "Không kết nối được tới máy chủ Cloud API. Vui lòng kiểm tra mạng và Base URL.",
+                    is_fatal=False,
+                ) from None
+            raise _CloudAPIError(
+                f"Lỗi gọi Cloud API: {raw_msg[:180]}",
+                is_fatal=False,
+                status_code=status,
+            ) from None
+
+
+def _call_cloud_openai_compatible(
+    system_prompt: str,
+    user_prompt: str,
+    llm_config: dict,
+    *,
+    temperature: float = 0.15,
+    max_tokens: int | None = None,
+    timeout_sec: float = CLOUD_API_TIMEOUT_SEC,
+) -> str:
+    """Wrapper trả về chuỗi content thuần từ endpoint chuẩn OpenAI-compatible."""
+    content, _finish_reason = _call_cloud_openai_compatible_with_meta(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        llm_config=llm_config,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout_sec=timeout_sec,
+    )
+    return content
+
+
+def _json_contains_ok(obj) -> bool:
+    """Kiểm tra đệ quy xem JSON đã parse có chứa giá trị 'ok' (không phân biệt hoa/thường) không."""
+    if isinstance(obj, str):
+        return obj.strip().lower() == "ok" or "ok" in obj.strip().lower()
+    if isinstance(obj, dict):
+        return any(_json_contains_ok(v) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_json_contains_ok(item) for item in obj)
+    return False
+
+
+def test_cloud_api_connection(llm_config: dict) -> dict:
+    """Kiểm tra nhanh kết nối Cloud API (max_completion_tokens/max_tokens=256, timeout=15s)."""
+    cfg = normalize_llm_config(llm_config)
+    api_key = cfg.get("api_key", "")
+    t0 = time.perf_counter()
+    try:
+        raw, finish_reason = _call_cloud_openai_compatible_with_meta(
+            system_prompt='Trả về duy nhất JSON: {"status": "ok"}',
+            user_prompt='Kiểm tra kết nối. Chỉ trả về {"status": "ok"}.',
+            llm_config=cfg,
+            temperature=0.0,
+            max_tokens=256,
+            timeout_sec=CLOUD_TEST_TIMEOUT_SEC,
+        )
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        safe_raw = _sanitize_secret(raw, api_key)
+        parsed = _extract_json_object(safe_raw)
+        if parsed and _json_contains_ok(parsed):
+            return {
+                "ok": True,
+                "latency_ms": latency_ms,
+                "model": cfg["model_id"],
+                "finish_reason": finish_reason,
+                "message": f"Kết nối thành công tới `{cfg['model_id']}` ({latency_ms} ms, JSON hợp lệ).",
+            }
+        if safe_raw.strip() and "ok" in safe_raw.lower():
+            return {
+                "ok": True,
+                "latency_ms": latency_ms,
+                "model": cfg["model_id"],
+                "finish_reason": finish_reason,
+                "message": (
+                    f"Kết nối thành công tới `{cfg['model_id']}` ({latency_ms} ms). "
+                    "Lưu ý: endpoint trả text thuần chứa 'ok' (không phải JSON chuẩn — có thể endpoint chưa hỗ trợ response_format)."
+                ),
+            }
+        preview = re.sub(r"\s+", " ", safe_raw).strip()[:120]
+        fr_label = finish_reason or "unknown"
+        detail = f'preview="{preview}"' if preview else "phản hồi rỗng (có thể model suy luận đã dùng hết token)"
+        return {
+            "ok": False,
+            "latency_ms": latency_ms,
+            "model": cfg["model_id"],
+            "finish_reason": finish_reason,
+            "message": f"Phản hồi test chưa đạt ({latency_ms} ms, finish_reason={fr_label}): {detail}.",
+        }
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return {
+            "ok": False,
+            "latency_ms": latency_ms,
+            "model": cfg["model_id"],
+            "message": _sanitize_secret(str(exc), api_key),
+        }
+
+
+def list_cloud_models(llm_config: dict) -> dict:
+    """Tải danh sách Model ID từ endpoint OpenAI-compatible (không crash nếu endpoint chặn)."""
+    cfg = normalize_llm_config(llm_config)
+    api_key = cfg.get("api_key", "")
+    if not cfg.get("base_url") or not api_key:
+        return {
+            "ok": False,
+            "models": [],
+            "message": "Vui lòng nhập đầy đủ Base URL và API Key trước khi tải danh sách model.",
+        }
+    try:
+        client = _make_openai_client(api_key=api_key, base_url=cfg["base_url"], timeout=CLOUD_TEST_TIMEOUT_SEC)
+        resp = client.models.list()
+        models: list[str] = []
+        for item in getattr(resp, "data", None) or []:
+            mid = str(getattr(item, "id", "") or "").strip()
+            if mid.startswith("models/"):
+                mid = mid[len("models/"):]
+            if mid and mid not in models:
+                models.append(mid)
+        models.sort()
+        return {
+            "ok": True,
+            "models": models,
+            "message": f"Đã tải {len(models)} model từ endpoint." if models else "Endpoint không trả về model nào.",
+        }
+    except Exception as exc:
+        status = _extract_http_status_code(exc)
+        if status in (401, 403):
+            msg = f"Không có quyền tải danh sách model (HTTP {status}). Vui lòng kiểm tra API Key."
+        else:
+            msg = f"Không tải được danh sách model: {_sanitize_secret(str(exc), api_key)[:160]}"
+        return {"ok": False, "models": [], "message": msg}
 MAX_RETRIES = 2
 MAX_PROMPT_TOKENS = 1200
 PROMPT_TARGET = 1100
@@ -236,19 +661,26 @@ class AgentState(TypedDict):
     latency_sec: float
     log_timestamp: str
     inference_provider: str
+    llm_config: dict
+    used_local_fallback: bool
+    llm_backend_used: str
 
 
 # ==============================================================================
-# BỘ PHÂN TÍCH JSON AN TOÀN CHO LLM 3B
+# BỘ PHÂN TÍCH JSON AN TOÀN CHO LLM (LOCAL 3B & CLOUD API)
 # ==============================================================================
 
-def _parse_llm_json(raw_text: str) -> dict:
-    """Trích xuất và giải mã JSON an toàn kể cả khi LLM sinh markdown fence hoặc ký tự xuống dòng thô."""
+def _extract_json_object(raw_text: str) -> dict:
+    """Trích xuất và giải mã JSON an toàn kể cả khi LLM sinh markdown fence hoặc lời dẫn thừa."""
     if not raw_text:
         return {}
-    cleaned = raw_text.strip()
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
+    cleaned = str(raw_text).strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned, flags=re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    else:
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
 
     start = cleaned.find("{")
     end = cleaned.rfind("}")
@@ -268,6 +700,9 @@ def _parse_llm_json(raw_text: str) -> dict:
         except Exception:
             continue
     return {}
+
+
+_parse_llm_json = _extract_json_object
 
 
 def _build_json_schema_hint(loai: str) -> str:
@@ -963,12 +1398,68 @@ def _merge_symbolic_and_neural(
     return merged
 
 
+def _invoke_llm_routed(
+    prompt_text: str,
+    llm_config: dict | None,
+    *,
+    temperature: float,
+    num_predict: int,
+    system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+) -> tuple[str, str, bool, str]:
+    """
+    Bộ định tuyến thống nhất Local Ollama <-> Cloud API (OpenAI-compatible).
+    Trả về: (raw_text, provider_used, used_local_fallback, llm_backend_used).
+    """
+    cfg = normalize_llm_config(llm_config)
+    if cfg["backend"] == "cloud":
+        try:
+            raw_text = _call_cloud_openai_compatible(
+                system_prompt=system_prompt,
+                user_prompt=prompt_text,
+                llm_config=cfg,
+                temperature=temperature,
+                max_tokens=None,
+                timeout_sec=CLOUD_API_TIMEOUT_SEC,
+            )
+            return raw_text, "cloud_openai_compatible", False, get_llm_backend_label(cfg)
+        except _CloudAPIError as cloud_err:
+            safe_msg = _sanitize_secret(str(cloud_err), cfg.get("api_key", ""))
+            # Lỗi xác thực/model (401/403/404) hoặc chưa bật fallback -> ném lỗi tiếng Việt rõ nghĩa (ẩn key)
+            if cloud_err.is_fatal or not cfg.get("fallback_local", False):
+                raise RuntimeError(safe_msg) from None
+            print(
+                f"   ⚠️ {safe_msg} -> tự động chuyển về Local Ollama ({MODEL_NAME})...",
+                flush=True,
+            )
+            raw_local = call_ollama_json(
+                prompt_text,
+                temperature=temperature,
+                num_predict=num_predict,
+                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+            )
+            return (
+                raw_local,
+                "local_ollama_fallback",
+                True,
+                f"{get_llm_backend_label(cfg)} (Fallback Local Ollama: {MODEL_NAME})",
+            )
+
+    raw_text = call_ollama_json(
+        prompt_text,
+        temperature=temperature,
+        num_predict=num_predict,
+        num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+    )
+    return raw_text, "local_ollama", False, get_llm_backend_label(cfg)
+
+
 def generate_node(state: AgentState) -> dict:
     attempt_no = state["retry_count"] + 1
     loai = state["loai_cau_hoi"]
     ev = state.get("evidence_package", {})
     bai_hoc = ev.get("bai_hoc", state["bai_hoc"])
     muc_do = state.get("muc_do", "TH")
+    llm_cfg = normalize_llm_config(state.get("llm_config"))
 
     # KIẾN TRÚC NEURO-SYMBOLIC (PROGRAM-AIDED QUESTION GENERATION)
     if state.get("use_neuro_symbolic", USE_NEURO_SYMBOLIC):
@@ -987,21 +1478,32 @@ def generate_node(state: AgentState) -> dict:
         prompt_text, prompt_tokens = _build_neuro_symbolic_prompt(skeleton, ev, loai, muc_do)
         max_pred = NEURAL_POLISH_NUM_PREDICT.get(loai, 140)
         print(
-            f"[NODE 2 - NEURO-SYMBOLIC] Blueprint={skeleton['blueprint_id']} | Lần {attempt_no}/{MAX_RETRIES + 1} "
-            f"(prompt ~{prompt_tokens} tokens, num_predict={max_pred})...",
+            f"[NODE 2 - NEURO-SYMBOLIC] [{get_llm_backend_label(llm_cfg)}] Blueprint={skeleton['blueprint_id']} | "
+            f"Lần {attempt_no}/{MAX_RETRIES + 1} (prompt ~{prompt_tokens} tokens, num_predict={max_pred})...",
             flush=True,
         )
         neural_parsed: dict = {}
-        provider_used = "local_ollama"
+        provider_used = "local_ollama" if llm_cfg["backend"] == "ollama" else "cloud_openai_compatible"
+        used_fallback = bool(state.get("used_local_fallback", False))
+        backend_used = get_llm_backend_label(llm_cfg)
         try:
-            raw_text = call_ollama_json(
+            raw_text, provider_used, fb_now, backend_used = _invoke_llm_routed(
                 prompt_text,
+                llm_cfg,
                 temperature=0.15,
                 num_predict=max_pred,
-                num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+                system_prompt=DEFAULT_SYSTEM_PROMPT,
             )
-            neural_parsed = _parse_llm_json(raw_text)
+            used_fallback = used_fallback or fb_now
+            neural_parsed = _extract_json_object(raw_text)
+        except RuntimeError:
+            if llm_cfg["backend"] == "cloud":
+                raise
+            provider_used = "deterministic_offline"
+            print("   ⚠️ Ollama phản hồi lỗi -> dùng nguyên khung Symbolic + trích dẫn SGK.", flush=True)
         except Exception as e:
+            if llm_cfg["backend"] == "cloud":
+                raise RuntimeError(_sanitize_secret(str(e), llm_cfg.get("api_key", ""))) from None
             provider_used = "deterministic_offline"
             print(f"   ⚠️ Ollama phản hồi lỗi ({e}) -> dùng nguyên khung Symbolic + trích dẫn SGK.", flush=True)
 
@@ -1021,6 +1523,8 @@ def generate_node(state: AgentState) -> dict:
             "symbolic_skeleton": skeleton,
             "prompt_tokens": prompt_tokens,
             "inference_provider": provider_used,
+            "used_local_fallback": used_fallback,
+            "llm_backend_used": backend_used,
         }
 
     # Chế độ thuần Neural cũ (dự phòng khi tắt USE_NEURO_SYMBOLIC)
@@ -1028,14 +1532,20 @@ def generate_node(state: AgentState) -> dict:
     temp = min(0.35, 0.15 + 0.08 * state["retry_count"])
     max_pred = ADAPTIVE_NUM_PREDICT.get(loai, DEFAULT_NUM_PREDICT)
     print(
-        f"[NODE 2 - GENERATE] Lần {attempt_no}/{MAX_RETRIES + 1} "
+        f"[NODE 2 - GENERATE] [{get_llm_backend_label(llm_cfg)}] Lần {attempt_no}/{MAX_RETRIES + 1} "
         f"(prompt ~{prompt_tokens} tokens, num_predict={max_pred}, temp={temp:.2f})...",
         flush=True,
     )
 
     try:
-        raw_text = call_ollama_json(prompt_text, temperature=temp, num_predict=max_pred)
-        parsed = _parse_llm_json(raw_text)
+        raw_text, provider_used, fb_now, backend_used = _invoke_llm_routed(
+            prompt_text,
+            llm_cfg,
+            temperature=temp,
+            num_predict=max_pred,
+            system_prompt=DEFAULT_SYSTEM_PROMPT,
+        )
+        parsed = _extract_json_object(raw_text)
         if not parsed:
             print("   ⚠️ Không trích xuất được JSON hợp lệ từ phản hồi LLM.", flush=True)
         else:
@@ -1043,14 +1553,29 @@ def generate_node(state: AgentState) -> dict:
         return {
             "question_json": parsed,
             "prompt_tokens": prompt_tokens,
-            "inference_provider": "local_ollama",
+            "inference_provider": provider_used,
+            "used_local_fallback": bool(state.get("used_local_fallback", False)) or fb_now,
+            "llm_backend_used": backend_used,
         }
-    except Exception as e:
-        print(f"   ❌ Lỗi gọi Ollama: {e}", flush=True)
+    except RuntimeError:
+        if llm_cfg["backend"] == "cloud":
+            raise
         return {
             "question_json": {},
             "prompt_tokens": prompt_tokens,
             "inference_provider": "local_ollama_error",
+            "llm_backend_used": get_llm_backend_label(llm_cfg),
+        }
+    except Exception as e:
+        safe_err = _sanitize_secret(str(e), llm_cfg.get("api_key", ""))
+        if llm_cfg["backend"] == "cloud":
+            raise RuntimeError(safe_err) from None
+        print(f"   ❌ Lỗi gọi Ollama: {safe_err}", flush=True)
+        return {
+            "question_json": {},
+            "prompt_tokens": prompt_tokens,
+            "inference_provider": "local_ollama_error",
+            "llm_backend_used": get_llm_backend_label(llm_cfg),
         }
 
 
@@ -1145,9 +1670,11 @@ def generate_question(
     used_blueprint_ids: set[str] | list[str] | None = None,
     recent_blueprint_ids: set[str] | list[str] | None = None,
     use_neuro_symbolic: bool = True,
+    llm_config: dict | None = None,
 ) -> dict:
     """Hàm giao diện chuẩn chạy trọn vòng lặp Neuro-Symbolic Agentic RAG 2 tầng kiểm định + ghi log CSV."""
     t0 = time.time()
+    norm_llm_cfg = normalize_llm_config(llm_config)
     initial_state: AgentState = {
         "bai_hoc": bai_hoc,
         "chu_de_chi_tiet": chu_de_chi_tiet,
@@ -1173,7 +1700,10 @@ def generate_question(
         "retry_count": 0,
         "latency_sec": 0.0,
         "log_timestamp": "",
-        "inference_provider": "local_ollama",
+        "inference_provider": "cloud_openai_compatible" if norm_llm_cfg["backend"] == "cloud" else "local_ollama",
+        "llm_config": norm_llm_cfg,
+        "used_local_fallback": False,
+        "llm_backend_used": get_llm_backend_label(norm_llm_cfg),
     }
     final_state = app.invoke(initial_state)
     latency_sec = round(time.time() - t0, 2)
@@ -1213,7 +1743,470 @@ def generate_question(
         )
         final_state["log_timestamp"] = logged["timestamp"]
 
+    final_state["llm_config"] = {}
     return final_state
+
+
+class CloudQuotaExhaustedError(RuntimeError):
+    """Ngoại lệ khi Cloud API chạm giới hạn 429 sau retry hoặc hết quota ngày (ẩn tuyệt đối api_key)."""
+
+
+_LAST_CLOUD_BATCH_TS: float = 0.0
+
+
+def _extract_retry_after_sec(exc: Exception) -> float | None:
+    """Đọc header Retry-After (giây) từ response lỗi HTTP 429 nếu nhà cung cấp có trả."""
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None)
+    if headers is None:
+        return None
+    val = None
+    try:
+        for k in ("retry-after", "Retry-After"):
+            if k in headers:
+                val = headers[k]
+                break
+        if val is None and hasattr(headers, "get"):
+            val = headers.get("retry-after") or headers.get("Retry-After")
+    except Exception:
+        return None
+    if val is None:
+        return None
+    try:
+        parsed = float(str(val).strip())
+        return max(0.0, min(60.0, parsed))
+    except ValueError:
+        return None
+
+
+def _pace_cloud_batch_request(min_interval_sec: float = 4.0) -> None:
+    """Giãn cách tối thiểu giữa các request batch lên Cloud API để tránh chạm giới hạn RPM."""
+    global _LAST_CLOUD_BATCH_TS
+    gap = max(0.0, float(min_interval_sec or 0.0))
+    now = time.monotonic()
+    if gap > 0.0 and _LAST_CLOUD_BATCH_TS > 0.0:
+        wait = gap - (now - _LAST_CLOUD_BATCH_TS)
+        if wait > 0.0:
+            time.sleep(wait)
+    _LAST_CLOUD_BATCH_TS = time.monotonic()
+
+
+def _build_batch_dynamic_prompt(
+    part_specs: list[dict],
+    part_evidences: list[dict] | None = None,
+) -> tuple[str, int]:
+    """
+    Dựng 1 prompt lô (Batch) duy nhất cho toàn bộ các câu của 1 Phần thi:
+      - Đính kèm concept_id, bai_hoc, muc_do, escalation_operator, scenario_tag của từng slot.
+      - Đính kèm trích yếu ngắn gọn từ ChromaDB v2 (khử trùng theo bài học để tối ưu token).
+      - Bắt buộc mỗi câu trả kèm `code_mau` Python chạy được in ra đáp án; TRUE_FALSE kèm `verify_exprs`.
+    """
+    loai = str((part_specs[0] if part_specs else {}).get("loai_cau_hoi") or "MCQ").strip().upper()
+    ev_list = part_evidences or []
+
+    # Gom trích yếu SGK ngắn gọn theo từng bài học duy nhất trong lô
+    sgk_by_lesson: dict[str, str] = {}
+    for ev in ev_list:
+        if not isinstance(ev, dict):
+            continue
+        bh = str(ev.get("bai_hoc") or "").strip()
+        if bh and bh not in sgk_by_lesson:
+            chunks = ev.get("sgk_chunks") or []
+            if chunks:
+                txt = re.sub(r"\s+", " ", str(chunks[0].get("content", "")).strip())[:160]
+                if txt:
+                    sgk_by_lesson[bh] = txt
+
+    sgk_block = "\n".join(f"- [{bh}]: {txt}" for bh, txt in sgk_by_lesson.items()) or "- (Theo SGK Tin học 10 KNTT)"
+
+    slot_lines: list[str] = []
+    for i, sp in enumerate(part_specs, 1):
+        slot_lines.append(
+            f"{i}. slot_index={sp.get('slot_index', i)} | bai_hoc={sp.get('bai_hoc')} | "
+            f"concept_id={sp.get('concept_id', '')} | muc_do={sp.get('muc_do', 'TH')} | "
+            f"yeu_cau={sp.get('level_requirement') or sp.get('ten_khai_niem') or ''} | "
+            f"operator={sp.get('operator_id', '')} ({sp.get('operator_huong_dan', '')}) | "
+            f"boi_canh={sp.get('scenario_tag', '')}"
+        )
+
+    if loai == "MCQ":
+        item_schema = (
+            '{"slot_index": 1, "cau_hoi": "Câu hỏi Python mới hoàn toàn kèm đoạn mã nếu cần", '
+            '"code_mau": "Đoạn mã Python 3 thuần chạy được in ra đáp án bằng print()", '
+            '"A": "...", "B": "...", "C": "...", "D": "...", "dap_an": "A", '
+            '"giai_thich": "Giải thích từng bước", "trich_dan_sgk": "1 câu nguyên văn từ SGK"}'
+        )
+    elif loai == "SHORT_ANSWER":
+        item_schema = (
+            '{"slot_index": 1, "cau_hoi": "Câu hỏi truy vết code Python mới hoàn toàn", '
+            '"code_mau": "Mã Python 3 thuần chạy được có print() in đúng đáp án", '
+            '"dap_an_ngan": "1 giá trị ngắn duy nhất", '
+            '"giai_thich": "Giải thích từng bước", "trich_dan_sgk": "1 câu nguyên văn từ SGK"}'
+        )
+    elif loai == "TRUE_FALSE":
+        item_schema = (
+            '{"slot_index": 1, "cau_hoi_chung": "Tình huống thực tế + đoạn code Python mới hoàn toàn\\nXét các phát biểu sau:", '
+            '"code_mau": "Mã Python 3 thuần định nghĩa đúng biến/hàm của đề (chạy không lỗi)", '
+            '"verify_exprs": ["biểu_thức_bool_a", "biểu_thức_bool_b", "biểu_thức_bool_c", "biểu_thức_bool_d"], '
+            '"a": {"menh_de": "Mức NB", "dap_an": "Đúng", "giai_thich": "..."}, '
+            '"b": {"menh_de": "Mức TH", "dap_an": "Sai", "giai_thich": "..."}, '
+            '"c": {"menh_de": "Mức TH/VD", "dap_an": "Đúng", "giai_thich": "..."}, '
+            '"d": {"menh_de": "Mức VD", "dap_an": "Sai", "giai_thich": "..."}, '
+            '"trich_dan_sgk": "1 câu nguyên văn từ SGK"}'
+        )
+    else:  # ESSAY_CODE
+        item_schema = (
+            '{"slot_index": 1, "tinh_huong": "Bài toán thực tế mới kèm dữ liệu cụ thể (không lộ code)", '
+            '"yeu_cau_hoc_sinh": "Yêu cầu viết chương trình Python lớp 10", '
+            '"code_mau": "Mã Python 3 thuần giải bài toán mẫu (in kết quả bằng print(), không dùng input())", '
+            '"dap_an_mau": "Giống code_mau", '
+            '"tieu_chi_cham_diem": ["Tiêu chí 1 (0.3đ)", "Tiêu chí 2 (0.4đ)", "Tiêu chí 3 (0.3đ)"], '
+            '"trich_dan_sgk": "1 câu nguyên văn từ SGK"}'
+        )
+
+    prompt = (
+        f"VAI TRÒ: Chuyên gia ra đề Tin học 10 (SGK Kết nối tri thức – Chủ đề F, dạng {loai}).\n"
+        f"### TRÍCH YẾU SGK:\n{sgk_block}\n\n"
+        f"### DANH SÁCH {len(part_specs)} CÂU CẦN SÁNG TÁC MỚI (TUYỆT ĐỐI KHÔNG CHỈ ĐỔI SỐ, MỖI CÂU 1 BỐI CẢNH & CẤU TRÚC CODE KHÁC NHAU):\n"
+        + "\n".join(slot_lines)
+        + "\n\n### QUY TẮC BẮT BUỘC:\n"
+        "- Mức NB: cú pháp/nhận diện 1 bước. Mức TH: thêm điều kiện/truy vết 2–3 bước. Mức VD: ghép tầng cấu trúc (for/while + if, hàm, bẫy biên/off-by-one), AST phức tạp hơn hẳn.\n"
+        "- KHÔNG dùng thư viện ngoài (chỉ Python thuần hoặc math/random), KHÔNG dùng open()/eval()/exec()/class/lambda.\n"
+        "- Bắt buộc trả kèm `code_mau` Python chạy được trực tiếp (không cần input()) để hệ thống Sandbox kiểm chứng ngược đáp án.\n"
+        "- Trích dẫn `trich_dan_sgk` sạch, KHÔNG kèm chỉ thị prompt.\n"
+        f"- CHỈ xuất DUY NHẤT 1 JSON dạng:\n{{\"items\": [{item_schema}, ...]}}"
+    )
+    return prompt, estimate_tokens(prompt)
+
+
+def _generate_batch_dynamic(
+    part_specs: list[dict],
+    llm_config: dict | None,
+    *,
+    part_evidences: list[dict] | None = None,
+    min_interval_sec: float = 4.0,
+) -> dict:
+    """
+    Sinh toàn bộ câu hỏi của 1 Phần bằng ĐÚNG 1 request Cloud/LLM duy nhất (Batching) + Reverse Sandbox.
+    Khi gặp HTTP 429: đọc header `Retry-After`, đợi & retry tối đa 2 lần cho giới hạn phút;
+    nếu vẫn lỗi hoặc hết quota ngày -> ném `CloudQuotaExhaustedError` (ẩn tuyệt đối api_key).
+    """
+    if not part_specs:
+        return {
+            "items": [],
+            "failed_slots": [],
+            "cloud_requests": 0,
+            "sandbox_first_pass": 0,
+            "auto_synced_count": 0,
+            "llm_backend_used": get_llm_backend_label(llm_config),
+        }
+
+    cfg = normalize_llm_config(llm_config)
+    api_key = cfg.get("api_key", "")
+    ev_list = part_evidences if isinstance(part_evidences, list) else [{} for _ in part_specs]
+    prompt_text, prompt_tokens = _build_batch_dynamic_prompt(part_specs, ev_list)
+    cloud_requests = 0
+
+    if cfg["backend"] == "cloud":
+        valid_cfg = _validate_cloud_config(cfg)
+        client = _make_openai_client(
+            api_key=valid_cfg["api_key"],
+            base_url=valid_cfg["base_url"],
+            timeout=CLOUD_API_TIMEOUT_SEC,
+        )
+        max_429_retries = 2
+        retry_429_done = 0
+        use_response_format = True
+        use_reasoning_effort = "generativelanguage.googleapis.com" in valid_cfg["base_url"].lower()
+        dropped_compat = False
+        raw_text = ""
+
+        while True:
+            _pace_cloud_batch_request(min_interval_sec)
+            kwargs = _build_cloud_chat_kwargs(
+                DEFAULT_SYSTEM_PROMPT,
+                prompt_text,
+                valid_cfg["model_id"],
+                valid_cfg["base_url"],
+                temperature=0.35,
+                max_tokens=None,
+                use_response_format=use_response_format,
+                use_reasoning_effort=use_reasoning_effort,
+            )
+            cloud_requests += 1
+            try:
+                resp = client.chat.completions.create(**kwargs)
+                choice = resp.choices[0] if getattr(resp, "choices", None) else None
+                msg = getattr(choice, "message", None)
+                content = getattr(msg, "content", "") if msg is not None else ""
+                if isinstance(content, list):
+                    content = "".join(
+                        str(p.get("text", "")) if isinstance(p, dict) else str(getattr(p, "text", ""))
+                        for p in content
+                    )
+                raw_text = str(content or "").strip()
+                break
+            except Exception as exc:
+                status = _extract_http_status_code(exc)
+                safe_err = _sanitize_secret(str(exc), api_key)
+                low_err = safe_err.lower()
+
+                if status == 400 and not dropped_compat and (
+                    "response_format" in low_err or "reasoning_effort" in low_err or "json_object" in low_err
+                ):
+                    dropped_compat = True
+                    if "response_format" in low_err or "json_object" in low_err:
+                        use_response_format = False
+                    if "reasoning_effort" in low_err:
+                        use_reasoning_effort = False
+                    continue
+
+                if status in (401, 403):
+                    raise RuntimeError(
+                        f"Xác thực Cloud API thất bại (HTTP {status}). Vui lòng kiểm tra lại API Key."
+                    ) from None
+                if status == 404:
+                    raise RuntimeError(
+                        f"Không tìm thấy endpoint hoặc Model ID `{valid_cfg['model_id']}` (HTTP 404)."
+                    ) from None
+
+                if status == 429:
+                    is_daily_quota = any(k in low_err for k in ("per day", "daily", "rpd", "billing", "insufficient_quota"))
+                    if is_daily_quota or retry_429_done >= max_429_retries:
+                        raise CloudQuotaExhaustedError(
+                            "Cloud API hết quota hoặc vẫn chạm giới hạn HTTP 429 sau retry."
+                        ) from None
+                    retry_429_done += 1
+                    retry_after = _extract_retry_after_sec(exc)
+                    wait_sec = retry_after if retry_after is not None else max(float(min_interval_sec), 4.0) * retry_429_done
+                    time.sleep(min(wait_sec, 60.0))
+                    continue
+
+                raise RuntimeError(f"Lỗi gọi Cloud API lô: {safe_err[:180]}") from None
+    else:
+        raw_text = call_ollama_json(
+            prompt_text,
+            temperature=0.35,
+            num_predict=max(620, 260 * len(part_specs)),
+            num_ctx=DEFAULT_OLLAMA_NUM_CTX,
+        )
+
+    parsed = _extract_json_object(raw_text)
+    raw_items = parsed.get("items") if isinstance(parsed, dict) else None
+    if not isinstance(raw_items, list):
+        raw_items = []
+
+    by_slot_idx: dict[int, dict] = {}
+    for pos, it in enumerate(raw_items):
+        if not isinstance(it, dict):
+            continue
+        sidx = it.get("slot_index")
+        if isinstance(sidx, int):
+            by_slot_idx[sidx] = it
+        elif pos < len(part_specs):
+            by_slot_idx[int(part_specs[pos].get("slot_index", pos + 1))] = it
+
+    verified_items: list[dict] = []
+    failed_slots: list[dict] = []
+    sb_first_pass = 0
+    auto_synced_cnt = 0
+
+    for idx, (sp, ev) in enumerate(zip(part_specs, ev_list), 1):
+        slot_id = int(sp.get("slot_index", idx))
+        cand_q = by_slot_idx.get(slot_id) or (raw_items[idx - 1] if idx - 1 < len(raw_items) and isinstance(raw_items[idx - 1], dict) else None)
+        loai = str(sp.get("loai_cau_hoi") or "MCQ").strip().upper()
+        muc_do = str(sp.get("muc_do") or "TH").strip().upper()
+        bh = str(sp.get("bai_hoc") or (ev.get("bai_hoc") if isinstance(ev, dict) else "Bài 19"))
+        nlc_codes = list(sp.get("chi_bao_NLc") or [])
+        if not nlc_codes:
+            nlc_codes, _ = _get_nlc_and_scoring(normalize_lesson_name(bh), loai)
+
+        if not isinstance(cand_q, dict) or not cand_q:
+            failed_slots.append({"spec": sp, "evidence": ev, "reason": "Thiếu câu hỏi trong phản hồi lô JSON"})
+            continue
+
+        q_clean = dict(cand_q)
+        q_clean.pop("slot_index", None)
+        rv = reverse_verify_dynamic_question(q_clean, loai_cau_hoi=loai, evidence_package=ev, muc_do=muc_do)
+        val_res = rv.get("validation_result") or {}
+        if rv.get("sandbox_verified"):
+            sb_first_pass += 1
+        if rv.get("auto_synced"):
+            auto_synced_cnt += 1
+
+        if rv.get("ok") and not rv.get("needs_replacement") and bool(val_res.get("is_pass", True)):
+            verified_items.append({
+                "bai_hoc": bh,
+                "loai_cau_hoi": loai,
+                "muc_do": muc_do,
+                "chi_bao_NLc": nlc_codes,
+                "chu_de_chi_tiet": str(sp.get("chu_de_chi_tiet") or ""),
+                "phan_bo_y_abcd": sp.get("phan_bo_y_abcd"),
+                "phan_nhanh": sp.get("phan_nhanh"),
+                "yeu_cau_can_dat": sp.get("yeu_cau_can_dat"),
+                "blueprint_id": f"DYN_{sp.get('concept_id', 'CONCEPT')}_{muc_do}_{sp.get('operator_id', 'OP')}",
+                "concept_id": sp.get("concept_id", ""),
+                "operator_id": sp.get("operator_id", ""),
+                "scenario_tag": sp.get("scenario_tag", ""),
+                "question_json": rv["question_json"],
+                "validation_result": val_res,
+                "rubric_9_criteria": val_res.get("rubric_9_criteria", {}),
+                "retry_count": 0,
+                "prompt_tokens": prompt_tokens // max(1, len(part_specs)),
+                "latency_sec": 0.0,
+                "log_timestamp": "",
+                "reverse_sandbox_verified": bool(rv.get("sandbox_verified")),
+                "auto_synced": bool(rv.get("auto_synced")),
+                "sync_notes": list(rv.get("sync_notes") or []),
+                "llm_backend_used": get_llm_backend_label(cfg),
+            })
+        else:
+            failed_slots.append({
+                "spec": sp,
+                "evidence": ev,
+                "reason": rv.get("error") or val_res.get("feedback") or "Không đạt kiểm chứng ngược Sandbox",
+            })
+
+    return {
+        "items": verified_items,
+        "failed_slots": failed_slots,
+        "cloud_requests": cloud_requests,
+        "sandbox_first_pass": sb_first_pass,
+        "auto_synced_count": auto_synced_cnt,
+        "llm_backend_used": get_llm_backend_label(cfg),
+    }
+
+
+def generate_seed_mutated_question(
+    slot: dict,
+    llm_config: dict | None = None,
+    *,
+    pre_retrieved_evidence: dict | None = None,
+    used_blueprint_ids: set[str] | list[str] | None = None,
+    recent_blueprint_ids: set[str] | list[str] | None = None,
+    enable_logging: bool = True,
+) -> dict:
+    """
+    Chế độ Lai hạt giống (Blueprint + Biến dị nâng bậc) tối ưu cho Local Ollama 3B:
+      - Lấy 1 Blueprint gốc làm hạt giống an toàn.
+      - Yêu cầu LLM nâng bậc/thêm tình huống theo `operator_id` + `scenario_tag` và trả kèm `code_mau`.
+      - Kiểm chứng ngược bằng Python Sandbox; nếu biến dị làm gãy code/rớt Rubric -> khôi phục hạt giống gốc.
+    """
+    t0 = time.time()
+    cfg = normalize_llm_config(llm_config)
+    bh = str(slot.get("bai_hoc") or "Bài 19")
+    loai = str(slot.get("loai_cau_hoi") or "MCQ").strip().upper()
+    muc_do = str(slot.get("muc_do") or "TH").strip().upper()
+    ev = pre_retrieved_evidence if isinstance(pre_retrieved_evidence, dict) and pre_retrieved_evidence.get("sgk_chunks") else retrieve_evidence_package(
+        bai_hoc=bh,
+        loai_cau_hoi=loai,
+        chu_de_chi_tiet=str(slot.get("chu_de_chi_tiet") or ""),
+        muc_do=muc_do,
+        max_context_tokens=500,
+    )
+    skeleton = build_verified_skeleton(
+        bai_hoc=bh,
+        loai_cau_hoi=loai,
+        muc_do=muc_do,
+        used_blueprint_ids=set(used_blueprint_ids or []),
+        recent_blueprint_ids=set(recent_blueprint_ids or []),
+        chu_de_chi_tiet=str(slot.get("chu_de_chi_tiet") or ""),
+    )
+    base_q = copy.deepcopy(skeleton.get("question_json") or {})
+    op_hint = str(slot.get("operator_huong_dan") or "Thêm điều kiện hoặc tình huống thực tế phù hợp.")
+    scn_tag = str(slot.get("scenario_tag") or "tinh_huong_hoc_duong")
+    prompt = (
+        f"VAI TRÒ: Biên tập viên Tin học 10 ({bh} - {loai} - bậc {muc_do}).\n"
+        f"### HẠT GIỐNG GỐC:\n{json.dumps(base_q, ensure_ascii=False)[:750]}\n\n"
+        f"### YÊU CẦU BIẾN DỊ (KHÔNG CHỈ ĐỔI SỐ):\n"
+        f"- Toán tử biến dị: {op_hint}\n"
+        f"- Bối cảnh gợi ý: {scn_tag}\n"
+        f"- Giữ đúng định dạng JSON gốc và BẮT BUỘC thêm trường `code_mau` là mã Python 3 thuần chạy được (in đáp án bằng print()).\n"
+        f"- CHỈ xuất DUY NHẤT 1 JSON hợp lệ."
+    )
+    prompt_tokens = estimate_tokens(prompt)
+    used_fb = False
+    backend_label = get_llm_backend_label(cfg)
+    mutated_ok = False
+    final_q = base_q
+    final_val: dict = {}
+    sb_verified = False
+    auto_synced = False
+    sync_notes: list[str] = []
+
+    try:
+        raw_text, _prov, fb_now, backend_label = _invoke_llm_routed(
+            prompt,
+            cfg,
+            temperature=0.25,
+            num_predict=NEURAL_POLISH_NUM_PREDICT.get(loai, 220) + 140,
+            system_prompt=DEFAULT_SYSTEM_PROMPT,
+        )
+        used_fb = fb_now
+        cand = _extract_json_object(raw_text)
+        if cand:
+            rv = reverse_verify_dynamic_question(cand, loai_cau_hoi=loai, evidence_package=ev, muc_do=muc_do)
+            v_cand = rv.get("validation_result") or {}
+            if rv.get("ok") and not rv.get("needs_replacement") and bool(v_cand.get("is_pass", False)):
+                final_q = rv["question_json"]
+                final_val = v_cand
+                sb_verified = bool(rv.get("sandbox_verified"))
+                auto_synced = bool(rv.get("auto_synced"))
+                sync_notes = list(rv.get("sync_notes") or [])
+                mutated_ok = True
+    except Exception:
+        pass
+
+    if not mutated_ok:
+        final_q = _merge_symbolic_and_neural(skeleton, {}, loai, ev)
+        final_val = validate_question(final_q, loai, ev, muc_do=muc_do)
+        sb_verified = bool(final_val.get("sandbox_verified", False))
+
+    final_lesson = skeleton.get("bai_hoc", bh)
+    nlc_codes, _ = _resolve_chi_bao_nlc(ev if final_lesson == bh else None, final_lesson, loai)
+    latency_sec = round(time.time() - t0, 2)
+    log_ts = ""
+    if enable_logging:
+        logged = log_generation_event(
+            bai_hoc=final_lesson,
+            muc_do=muc_do,
+            loai_cau_hoi=loai,
+            rule_pass=bool(final_val.get("tier1", {}).get("passed", False)),
+            sandbox_verified=sb_verified,
+            fuzzy_score=float(final_val.get("diem_chat_luong", 0.0)),
+            retry_count=0,
+            latency_sec=latency_sec,
+            trang_thai_duyet="CHO_DUYET",
+            inference_provider="seed_mutation" if mutated_ok else "seed_blueprint_safe",
+        )
+        log_ts = logged["timestamp"]
+
+    return {
+        "bai_hoc": final_lesson,
+        "loai_cau_hoi": loai,
+        "muc_do": muc_do,
+        "chi_bao_NLc": nlc_codes,
+        "blueprint_id": (
+            f"MUT_{skeleton.get('blueprint_id', '')}_{muc_do}" if mutated_ok else skeleton.get("blueprint_id", "")
+        ),
+        "concept_id": slot.get("concept_id", ""),
+        "operator_id": slot.get("operator_id", ""),
+        "scenario_tag": slot.get("scenario_tag", ""),
+        "question_json": final_q,
+        "validation_result": final_val,
+        "rubric_9_criteria": final_val.get("rubric_9_criteria", {}),
+        "retry_count": 0,
+        "prompt_tokens": prompt_tokens,
+        "latency_sec": latency_sec,
+        "log_timestamp": log_ts,
+        "is_pass": bool(final_val.get("is_pass", False)),
+        "reverse_sandbox_verified": sb_verified,
+        "auto_synced": auto_synced,
+        "sync_notes": sync_notes,
+        "used_local_fallback": used_fb,
+        "llm_backend_used": backend_label,
+        "llm_config": {},
+    }
 
 
 if __name__ == "__main__":

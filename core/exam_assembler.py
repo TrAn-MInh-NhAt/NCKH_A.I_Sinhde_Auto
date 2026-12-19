@@ -7,6 +7,7 @@ import random
 import hashlib
 import tempfile
 import itertools
+import threading
 import requests
 from typing import Any
 
@@ -17,10 +18,20 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 
 from core.generator import (
     generate_question,
+    generate_seed_mutated_question,
+    _generate_batch_dynamic,
+    CloudQuotaExhaustedError,
     OLLAMA_BASE_URL,
     MODEL_NAME,
     is_ollama_temporarily_down,
     mark_ollama_temporarily_down,
+    normalize_llm_config,
+    get_llm_backend_label,
+)
+from core.concept_mutator import (
+    select_mutated_slots,
+    load_recent_concepts,
+    save_recent_concepts,
 )
 from core.retriever import (
     get_exam_matrix,
@@ -40,6 +51,7 @@ except ImportError:
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MATRIX_PATH = os.path.join(BASE_DIR, "data", "ma_tran_de.json")
 RECENT_BLUEPRINTS_PATH = os.path.join(BASE_DIR, "data", "recent_blueprints.json")
+_RECENT_BP_LOCK = threading.Lock()
 
 # Mặc định mẫu đề mini chuẩn kiểm tra nhanh (3 MCQ + 1 TRUE_FALSE + 1 SHORT_ANSWER + 1 ESSAY_CODE)
 DEFAULT_MINI_EXAM_SPECS = [
@@ -69,33 +81,34 @@ def _load_recent_blueprints() -> list[str]:
 
 def _save_recent_blueprints(new_blueprint_ids: list[str]) -> None:
     """Lưu nguyên tử danh sách blueprint_id vào data/recent_blueprints.json, giữ tối đa 90 ID của 5 đề gần nhất."""
-    try:
-        existing = _load_recent_blueprints()
-        clean_new = [str(x).strip() for x in new_blueprint_ids if str(x).strip()]
-        combined = [x for x in existing if x not in set(clean_new)] + clean_new
-        trimmed = combined[-90:]
-        payload = {"recent_blueprints": trimmed}
-        parent = os.path.dirname(os.path.abspath(RECENT_BLUEPRINTS_PATH))
-        os.makedirs(parent, exist_ok=True)
-        if _sm_atomic_write_json is not None:
-            _sm_atomic_write_json(RECENT_BLUEPRINTS_PATH, payload)
-            return
-        fd, tmp_path = tempfile.mkstemp(prefix=".recent_bp_", suffix=".json.tmp", dir=parent)
+    with _RECENT_BP_LOCK:
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, RECENT_BLUEPRINTS_PATH)
-        except Exception:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-            raise
-    except Exception as e:
-        print(f"   ⚠️ Không ghi được recent_blueprints.json ({e})", flush=True)
+            existing = _load_recent_blueprints()
+            clean_new = [str(x).strip() for x in new_blueprint_ids if str(x).strip()]
+            combined = [x for x in existing if x not in set(clean_new)] + clean_new
+            trimmed = combined[-90:]
+            payload = {"recent_blueprints": trimmed}
+            parent = os.path.dirname(os.path.abspath(RECENT_BLUEPRINTS_PATH))
+            os.makedirs(parent, exist_ok=True)
+            if _sm_atomic_write_json is not None:
+                _sm_atomic_write_json(RECENT_BLUEPRINTS_PATH, payload)
+                return
+            fd, tmp_path = tempfile.mkstemp(prefix=".recent_bp_", suffix=".json.tmp", dir=parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, RECENT_BLUEPRINTS_PATH)
+            except Exception:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
+        except Exception as e:
+            print(f"   ⚠️ Không ghi được recent_blueprints.json ({e})", flush=True)
 
 
 _EC_BLUEPRINT_DESCRIPTIONS: dict[str, str] = {
@@ -767,16 +780,23 @@ def assemble_exam(
     max_backfill_rounds: int = 2,
     use_neuro_symbolic: bool = True,
     point_overrides: dict[str, float] | None = None,
+    llm_config: dict | None = None,
+    generation_mode: str = "neuro_symbolic",
+    min_interval_sec: float = 4.0,
 ) -> dict[str, Any]:
     """
-    Ghép một đề kiểm tra hoàn chỉnh theo danh sách yêu cầu (specs) theo kiến trúc 2 PHA tối ưu 4GB VRAM:
-      - PHA 1 (Tiền truy xuất theo lô): Truy xuất toàn bộ ngữ cảnh SGK/Glossary/Template từ ChromaDB
-        cho tất cả ô ma trận, sau đó giải phóng 100% VRAM embedding (`nomic-embed-text`, `keep_alive=0`).
-      - PHA 2 (Sinh & Kiểm định tuần tự): Ghim trọn `llama3.2_tinhoc10` trên 4GB VRAM, dùng ngữ cảnh
-        tiền truy xuất (kèm Hạt giống dữ liệu tươi riêng cho từng ô & Backfill), chạy `exam_critic`
-        và Backfill tối đa 2 vòng đảm bảo đề đủ 100% số câu / trọn vẹn 10.0 điểm.
-      - CUỐI PHIÊN (`finally:`): Luôn giải phóng tức thì `llama3.2_tinhoc10` (`keep_alive=0`) để không chạy ngầm VRAM/RAM.
+    Ghép một đề kiểm tra hoàn chỉnh theo danh sách yêu cầu (specs):
+      - `neuro_symbolic` (mặc định): 157 Blueprints chuẩn nhanh + LLM làm mượt.
+      - `seed_mutation`: Lai hạt giống (Blueprint + Biến dị nâng bậc, cân bằng cho Local Ollama 3B).
+      - `dynamic_batch`: Sinh động sáng tạo + Nâng bậc (1 request/phần + Reverse Sandbox, tối ưu Cloud API).
+      - CUỐI PHIÊN (`finally:`): Chỉ unload `llama3.2_tinhoc10` (`keep_alive=0`) khi dùng Local Ollama
+        hoặc khi đã kích hoạt `used_local_fallback == True`.
     """
+    norm_llm_cfg = normalize_llm_config(llm_config)
+    norm_mode = str(generation_mode or "neuro_symbolic").strip().lower()
+    if norm_mode not in ("neuro_symbolic", "seed_mutation", "dynamic_batch"):
+        norm_mode = "neuro_symbolic"
+    runtime_flags = {"used_local_fallback": False}
     try:
         return _assemble_exam_core(
             specs=specs,
@@ -785,9 +805,14 @@ def assemble_exam(
             max_backfill_rounds=max_backfill_rounds,
             use_neuro_symbolic=use_neuro_symbolic,
             point_overrides=point_overrides,
+            llm_config=norm_llm_cfg,
+            runtime_flags=runtime_flags,
+            generation_mode=norm_mode,
+            min_interval_sec=min_interval_sec,
         )
     finally:
-        _unload_llm_vram()
+        if norm_llm_cfg["backend"] == "ollama" or runtime_flags["used_local_fallback"]:
+            _unload_llm_vram()
         _unload_embedding_vram()
 
 
@@ -798,8 +823,19 @@ def _assemble_exam_core(
     max_backfill_rounds: int = 2,
     use_neuro_symbolic: bool = True,
     point_overrides: dict[str, float] | None = None,
+    llm_config: dict | None = None,
+    runtime_flags: dict | None = None,
+    generation_mode: str = "neuro_symbolic",
+    min_interval_sec: float = 4.0,
 ) -> dict[str, Any]:
     t0 = time.time()
+    norm_llm_cfg = normalize_llm_config(llm_config)
+    flags = runtime_flags if isinstance(runtime_flags, dict) else {"used_local_fallback": False}
+    backend_label = get_llm_backend_label(norm_llm_cfg)
+    cloud_requests_count = 0
+    sandbox_first_pass_count = 0
+    auto_synced_count = 0
+    fallback_items_count = 0
     recent_blueprints = _load_recent_blueprints()
     if recent_blueprints:
         print(f"[CROSS-EXAM] Đã nạp {len(recent_blueprints)} blueprint_id gần nhất từ data/recent_blueprints.json để chống lặp xuyên đề.", flush=True)
@@ -855,7 +891,7 @@ def _assemble_exam_core(
         _unload_embedding_vram()
 
     # ==========================================================================
-    # PHA 2: SINH & KIỂM ĐỊNH TUẦN TỰ TRÊN LLAMA3.2 (VRAM 100% DÀNH CHO LLM)
+    # PHA 2: SINH & KIỂM ĐỊNH (BATCH DYNAMIC / SEED MUTATION / NEURO-SYMBOLIC)
     # ==========================================================================
     t_p2 = time.time()
     draft_items: list[dict] = []
@@ -865,76 +901,255 @@ def _assemble_exam_core(
     used_blueprint_ids: set[str] = set()
     used_in_current_exam: set[str] = set()
     used_question_hashes: set[str] = set()
+    used_concept_records: list[dict[str, str]] = []
 
-    print(f"\n=== PHA 2: SINH & KIỂM ĐỊNH TUẦN TỰ NEURO-SYMBOLIC ({target_count} CÂU - LLAMA3.2 4GB VRAM) ===", flush=True)
-    for idx, (spec, slot_ev) in enumerate(zip(exam_specs, slot_evidences), 1):
-        bai_hoc = spec["bai_hoc"]
-        loai = spec["loai_cau_hoi"].strip().upper()
-        muc_do = spec.get("muc_do", "TH")
-        chi_tiet = spec.get("chu_de_chi_tiet", "")
-
-        if progress_callback:
-            progress_callback(idx, target_count, bai_hoc, loai)
-
-        # Truyền danh sách đoạn mã và blueprint_id đã dùng để bốc thăm không hoàn lại toàn đề
-        lesson_key = slot_ev.get("bai_hoc", bai_hoc.split(":")[0].strip())
-        prior_avoid = list(dict.fromkeys(used_sigs_by_lesson.get(lesson_key, []) + used_sigs_all[-3:]))
-
-        res = generate_question(
-            bai_hoc=bai_hoc,
-            loai_cau_hoi=loai,
-            chu_de_chi_tiet=chi_tiet,
-            muc_do=muc_do,
-            enable_logging=enable_logging,
-            avoid_snippets=prior_avoid,
-            pre_retrieved_evidence=slot_ev,
-            used_blueprint_ids=used_blueprint_ids,
-            recent_blueprint_ids=recent_blueprints,
-            use_neuro_symbolic=use_neuro_symbolic,
+    if generation_mode in ("dynamic_batch", "seed_mutation"):
+        recent_concepts = load_recent_concepts()
+        mutated_slots = select_mutated_slots(
+            exam_specs,
+            recent_history=recent_concepts,
+            allow_level_escalation=True,
         )
-        val_res = res.get("validation_result") or {}
-        bp_id = str(res.get("blueprint_id", "")).strip()
-        item_record = {
-            "bai_hoc": res["bai_hoc"],
-            "loai_cau_hoi": res["loai_cau_hoi"],
-            "muc_do": res["muc_do"],
-            "chi_bao_NLc": res.get("chi_bao_NLc", []),
-            "chu_de_chi_tiet": chi_tiet,
-            "phan_bo_y_abcd": spec.get("phan_bo_y_abcd"),
-            "phan_nhanh": spec.get("phan_nhanh"),
-            "yeu_cau_can_dat": spec.get("yeu_cau_can_dat"),
-            "blueprint_id": bp_id,
-            "question_json": res.get("question_json", {}),
-            "validation_result": val_res,
-            "rubric_9_criteria": val_res.get("rubric_9_criteria", {}),
-            "retry_count": res.get("retry_count", 0),
-            "prompt_tokens": res.get("prompt_tokens", 0),
-            "latency_sec": res.get("latency_sec", 0.0),
-            "log_timestamp": res.get("log_timestamp", ""),
-        }
-        # CHỈ đưa vào đề dự thảo các câu đạt chuẩn 100% (is_pass == True) và KHÔNG trùng lặp
-        stem_hash = _get_item_stem_hash(item_record)
-        is_dup_bp = bool(bp_id and bp_id in used_in_current_exam)
-        is_dup_stem = bool(stem_hash and stem_hash in used_question_hashes)
+        local_fallback_cfg = normalize_llm_config({"backend": "ollama"})
+        switched_to_local_fallback = False
 
-        if bool(val_res.get("is_pass", False)) and not is_dup_bp and not is_dup_stem:
-            draft_items.append(item_record)
-            if bp_id:
-                used_blueprint_ids.add(bp_id)
-                used_in_current_exam.add(bp_id)
-            if stem_hash:
-                used_question_hashes.add(stem_hash)
-            sig = _extract_compact_code_signature(item_record)
-            if sig:
-                used_sigs_by_lesson.setdefault(res["bai_hoc"], []).append(sig)
-                used_sigs_all.append(sig)
-        else:
-            reason = "trùng blueprint/câu dẫn trong đề" if (is_dup_bp or is_dup_stem) else "chưa đạt is_pass=True"
+        if generation_mode == "dynamic_batch":
             print(
-                f"   ↪ [CHẶN LỌT ĐỀ] Câu #{idx} ({res['bai_hoc']} - {loai}) {reason} -> chuyển sang hàng đợi Backfill.",
+                f"\n=== PHA 2: SINH ĐỘNG SÁNG TẠO THEO LÔ ({target_count} CÂU - {backend_label}) ===",
                 flush=True,
             )
-            failed_specs_queue.append(item_record)
+            part_order = ("MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE")
+            grouped_pairs: dict[str, list[tuple[dict, dict]]] = {}
+            for mslot, slot_ev in zip(mutated_slots, slot_evidences):
+                grouped_pairs.setdefault(mslot["loai_cau_hoi"], []).append((mslot, slot_ev))
+
+            done_so_far = 0
+            for ptype in part_order:
+                pairs = grouped_pairs.get(ptype) or []
+                if not pairs:
+                    continue
+                p_specs = [p[0] for p in pairs]
+                p_evs = [p[1] for p in pairs]
+                if progress_callback:
+                    progress_callback(
+                        min(target_count, done_so_far + 1),
+                        target_count,
+                        f"Sinh lô {ptype} ({len(p_specs)} câu)",
+                        ptype,
+                    )
+
+                if not switched_to_local_fallback:
+                    try:
+                        batch_res = _generate_batch_dynamic(
+                            p_specs,
+                            norm_llm_cfg,
+                            part_evidences=p_evs,
+                            min_interval_sec=min_interval_sec,
+                        )
+                        cloud_requests_count += int(batch_res.get("cloud_requests", 0))
+                        sandbox_first_pass_count += int(batch_res.get("sandbox_first_pass", 0))
+                        auto_synced_count += int(batch_res.get("auto_synced_count", 0))
+                        for rec in batch_res.get("items", []):
+                            draft_items.append(rec)
+                            bp_id = str(rec.get("blueprint_id", "")).strip()
+                            if bp_id:
+                                used_blueprint_ids.add(bp_id)
+                                used_in_current_exam.add(bp_id)
+                            used_question_hashes.add(_get_item_stem_hash(rec))
+                            if rec.get("concept_id"):
+                                used_concept_records.append({
+                                    "concept_id": str(rec.get("concept_id", "")),
+                                    "muc_do": str(rec.get("muc_do", "TH")),
+                                    "operator_id": str(rec.get("operator_id", "")),
+                                    "scenario_tag": str(rec.get("scenario_tag", "")),
+                                })
+                        # Sửa/thay thế riêng các slot lẻ bị lỗi kiểm chứng ngược trong lô
+                        for fslot in batch_res.get("failed_slots", []):
+                            sp_f = fslot["spec"]
+                            ev_f = fslot["evidence"]
+                            rep = generate_seed_mutated_question(
+                                sp_f,
+                                llm_config=local_fallback_cfg if switched_to_local_fallback else norm_llm_cfg,
+                                pre_retrieved_evidence=ev_f,
+                                used_blueprint_ids=used_blueprint_ids,
+                                recent_blueprint_ids=recent_blueprints,
+                                enable_logging=enable_logging,
+                            )
+                            if rep.get("used_local_fallback"):
+                                flags["used_local_fallback"] = True
+                            if rep.get("reverse_sandbox_verified"):
+                                sandbox_first_pass_count += 1
+                            if rep.get("auto_synced"):
+                                auto_synced_count += 1
+                            draft_items.append(rep)
+                            bp_id = str(rep.get("blueprint_id", "")).strip()
+                            if bp_id:
+                                used_blueprint_ids.add(bp_id)
+                                used_in_current_exam.add(bp_id)
+                            used_question_hashes.add(_get_item_stem_hash(rep))
+                            if rep.get("concept_id"):
+                                used_concept_records.append({
+                                    "concept_id": str(rep.get("concept_id", "")),
+                                    "muc_do": str(rep.get("muc_do", "TH")),
+                                    "operator_id": str(rep.get("operator_id", "")),
+                                    "scenario_tag": str(rep.get("scenario_tag", "")),
+                                })
+                            fallback_items_count += 1
+                        done_so_far += len(p_specs)
+                        continue
+                    except (CloudQuotaExhaustedError, RuntimeError) as batch_err:
+                        if norm_llm_cfg["backend"] == "cloud" and norm_llm_cfg.get("fallback_local", False):
+                            print(
+                                f"   ⚠️ Lô {ptype} lỗi Cloud API ({batch_err}) -> giữ nguyên {len(draft_items)} câu đã đạt, "
+                                f"chuyển phần {ptype} và các phần còn lại sang Local Ollama (Lai hạt giống).",
+                                flush=True,
+                            )
+                            switched_to_local_fallback = True
+                            flags["used_local_fallback"] = True
+                        else:
+                            raise
+
+                # Fallback phần lỗi + các phần còn lại sang Local Ollama (chế độ Lai hạt giống)
+                for sp_fb, ev_fb in zip(p_specs, p_evs):
+                    rep = generate_seed_mutated_question(
+                        sp_fb,
+                        llm_config=local_fallback_cfg,
+                        pre_retrieved_evidence=ev_fb,
+                        used_blueprint_ids=used_blueprint_ids,
+                        recent_blueprint_ids=recent_blueprints,
+                        enable_logging=enable_logging,
+                    )
+                    flags["used_local_fallback"] = True
+                    fallback_items_count += 1
+                    if rep.get("reverse_sandbox_verified"):
+                        sandbox_first_pass_count += 1
+                    if rep.get("auto_synced"):
+                        auto_synced_count += 1
+                    draft_items.append(rep)
+                    bp_id = str(rep.get("blueprint_id", "")).strip()
+                    if bp_id:
+                        used_blueprint_ids.add(bp_id)
+                        used_in_current_exam.add(bp_id)
+                    used_question_hashes.add(_get_item_stem_hash(rep))
+                    if rep.get("concept_id"):
+                        used_concept_records.append({
+                            "concept_id": str(rep.get("concept_id", "")),
+                            "muc_do": str(rep.get("muc_do", "TH")),
+                            "operator_id": str(rep.get("operator_id", "")),
+                            "scenario_tag": str(rep.get("scenario_tag", "")),
+                        })
+                done_so_far += len(p_specs)
+        else:
+            # Chế độ Lai hạt giống (seed_mutation) — cân bằng cho Local Ollama 3B
+            print(
+                f"\n=== PHA 2: LAI HẠT GIỐNG BIẾN DỊ NÂNG BẬC ({target_count} CÂU - {backend_label}) ===",
+                flush=True,
+            )
+            for idx, (mslot, slot_ev) in enumerate(zip(mutated_slots, slot_evidences), 1):
+                if progress_callback:
+                    progress_callback(idx, target_count, mslot["bai_hoc"], mslot["loai_cau_hoi"])
+                rep = generate_seed_mutated_question(
+                    mslot,
+                    llm_config=norm_llm_cfg,
+                    pre_retrieved_evidence=slot_ev,
+                    used_blueprint_ids=used_blueprint_ids,
+                    recent_blueprint_ids=recent_blueprints,
+                    enable_logging=enable_logging,
+                )
+                if rep.get("used_local_fallback"):
+                    flags["used_local_fallback"] = True
+                    fallback_items_count += 1
+                if rep.get("reverse_sandbox_verified"):
+                    sandbox_first_pass_count += 1
+                if rep.get("auto_synced"):
+                    auto_synced_count += 1
+                draft_items.append(rep)
+                bp_id = str(rep.get("blueprint_id", "")).strip()
+                if bp_id:
+                    used_blueprint_ids.add(bp_id)
+                    used_in_current_exam.add(bp_id)
+                used_question_hashes.add(_get_item_stem_hash(rep))
+                if rep.get("concept_id"):
+                    used_concept_records.append({
+                        "concept_id": str(rep.get("concept_id", "")),
+                        "muc_do": str(rep.get("muc_do", "TH")),
+                        "operator_id": str(rep.get("operator_id", "")),
+                        "scenario_tag": str(rep.get("scenario_tag", "")),
+                    })
+    else:
+        print(f"\n=== PHA 2: SINH & KIỂM ĐỊNH TUẦN TỰ NEURO-SYMBOLIC ({target_count} CÂU - {backend_label}) ===", flush=True)
+        for idx, (spec, slot_ev) in enumerate(zip(exam_specs, slot_evidences), 1):
+            bai_hoc = spec["bai_hoc"]
+            loai = spec["loai_cau_hoi"].strip().upper()
+            muc_do = spec.get("muc_do", "TH")
+            chi_tiet = spec.get("chu_de_chi_tiet", "")
+
+            if progress_callback:
+                progress_callback(idx, target_count, bai_hoc, loai)
+
+            # Truyền danh sách đoạn mã và blueprint_id đã dùng để bốc thăm không hoàn lại toàn đề
+            lesson_key = slot_ev.get("bai_hoc", bai_hoc.split(":")[0].strip())
+            prior_avoid = list(dict.fromkeys(used_sigs_by_lesson.get(lesson_key, []) + used_sigs_all[-3:]))
+
+            res = generate_question(
+                bai_hoc=bai_hoc,
+                loai_cau_hoi=loai,
+                chu_de_chi_tiet=chi_tiet,
+                muc_do=muc_do,
+                enable_logging=enable_logging,
+                avoid_snippets=prior_avoid,
+                pre_retrieved_evidence=slot_ev,
+                used_blueprint_ids=used_blueprint_ids,
+                recent_blueprint_ids=recent_blueprints,
+                use_neuro_symbolic=use_neuro_symbolic,
+                llm_config=norm_llm_cfg,
+            )
+            if res.get("used_local_fallback"):
+                flags["used_local_fallback"] = True
+                fallback_items_count += 1
+            val_res = res.get("validation_result") or {}
+            bp_id = str(res.get("blueprint_id", "")).strip()
+            item_record = {
+                "bai_hoc": res["bai_hoc"],
+                "loai_cau_hoi": res["loai_cau_hoi"],
+                "muc_do": res["muc_do"],
+                "chi_bao_NLc": res.get("chi_bao_NLc", []),
+                "chu_de_chi_tiet": chi_tiet,
+                "phan_bo_y_abcd": spec.get("phan_bo_y_abcd"),
+                "phan_nhanh": spec.get("phan_nhanh"),
+                "yeu_cau_can_dat": spec.get("yeu_cau_can_dat"),
+                "blueprint_id": bp_id,
+                "question_json": res.get("question_json", {}),
+                "validation_result": val_res,
+                "rubric_9_criteria": val_res.get("rubric_9_criteria", {}),
+                "retry_count": res.get("retry_count", 0),
+                "prompt_tokens": res.get("prompt_tokens", 0),
+                "latency_sec": res.get("latency_sec", 0.0),
+                "log_timestamp": res.get("log_timestamp", ""),
+            }
+            # CHỈ đưa vào đề dự thảo các câu đạt chuẩn 100% (is_pass == True) và KHÔNG trùng lặp
+            stem_hash = _get_item_stem_hash(item_record)
+            is_dup_bp = bool(bp_id and bp_id in used_in_current_exam)
+            is_dup_stem = bool(stem_hash and stem_hash in used_question_hashes)
+
+            if bool(val_res.get("is_pass", False)) and not is_dup_bp and not is_dup_stem:
+                draft_items.append(item_record)
+                if bp_id:
+                    used_blueprint_ids.add(bp_id)
+                    used_in_current_exam.add(bp_id)
+                if stem_hash:
+                    used_question_hashes.add(stem_hash)
+                sig = _extract_compact_code_signature(item_record)
+                if sig:
+                    used_sigs_by_lesson.setdefault(res["bai_hoc"], []).append(sig)
+                    used_sigs_all.append(sig)
+            else:
+                reason = "trùng blueprint/câu dẫn trong đề" if (is_dup_bp or is_dup_stem) else "chưa đạt is_pass=True"
+                print(
+                    f"   ↪ [CHẶN LỌT ĐỀ] Câu #{idx} ({res['bai_hoc']} - {loai}) {reason} -> chuyển sang hàng đợi Backfill.",
+                    flush=True,
+                )
+                failed_specs_queue.append(item_record)
 
     print("\n[EXAM_CRITIC] Đang phản biện toàn đề (chống trùng lặp & lộ đáp án chéo)...", flush=True)
     reviewed = exam_critic(draft_items, point_overrides=point_overrides)
@@ -1013,7 +1228,10 @@ def _assemble_exam_core(
                 used_blueprint_ids=used_blueprint_ids,
                 recent_blueprint_ids=recent_blueprints,
                 use_neuro_symbolic=use_neuro_symbolic,
+                llm_config=local_fallback_cfg if (generation_mode in ("dynamic_batch", "seed_mutation") and flags["used_local_fallback"]) else norm_llm_cfg,
             )
+            if res.get("used_local_fallback"):
+                flags["used_local_fallback"] = True
             bf_val = res.get("validation_result") or {}
             bp_id = str(res.get("blueprint_id", "")).strip()
             new_rec = {
@@ -1089,7 +1307,10 @@ def _assemble_exam_core(
                     used_blueprint_ids=used_blueprint_ids,
                     recent_blueprint_ids=recent_blueprints,
                     use_neuro_symbolic=use_neuro_symbolic,
+                    llm_config=norm_llm_cfg,
                 )
+                if res.get("used_local_fallback"):
+                    flags["used_local_fallback"] = True
                 bf_val = res.get("validation_result") or {}
                 if bool(bf_val.get("is_pass", False)):
                     bp_id = str(res.get("blueprint_id", "")).strip()
@@ -1164,6 +1385,17 @@ def _assemble_exam_core(
     reviewed["phase2_generate_sec"] = phase2_sec
     reviewed["tong_thoi_gian_sec"] = round(time.time() - t0, 2)
     reviewed["point_overrides"] = dict(point_overrides) if isinstance(point_overrides, dict) else None
+    reviewed["generation_mode"] = generation_mode
+    reviewed["cloud_requests_count"] = cloud_requests_count
+    reviewed["sandbox_first_pass_count"] = min(len(reviewed.get("items", [])), sandbox_first_pass_count)
+    reviewed["auto_synced_count"] = auto_synced_count
+    reviewed["fallback_items_count"] = fallback_items_count
+    reviewed["used_local_fallback"] = bool(flags["used_local_fallback"])
+    reviewed["llm_backend_used"] = (
+        f"{backend_label} (Fallback Local Ollama: {MODEL_NAME})"
+        if flags["used_local_fallback"] and norm_llm_cfg["backend"] == "cloud"
+        else backend_label
+    )
     reviewed["thang_diem_ap_dung"] = (
         f"Cấu trúc chuẩn 2025-2026 (MCQ {point_map['MCQ']:g}đ | "
         f"Đ/S tối đa {point_map['TRUE_FALSE']:g}đ | "
@@ -1208,6 +1440,9 @@ def _assemble_exam_core(
     if final_accepted_bp:
         _save_recent_blueprints(final_accepted_bp)
         print(f"[CROSS-EXAM] Đã lưu {len(final_accepted_bp)} blueprint_id vào data/recent_blueprints.json để chống lặp cho các đề tiếp theo.", flush=True)
+    if used_concept_records:
+        save_recent_concepts(used_concept_records)
+        print(f"[CONCEPT-MUTATOR] Đã lưu {len(used_concept_records)} bản ghi (concept_id, muc_do, operator, scenario) vào data/recent_concepts.json.", flush=True)
 
     print(
         f"✅ HOÀN TẤT GHÉP ĐỀ: {reviewed['tong_so_cau']}/{target_count} câu đạt | "

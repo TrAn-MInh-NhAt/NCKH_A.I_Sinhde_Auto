@@ -22,6 +22,8 @@ tools/*.part
 # Streamlit secrets & local runtime (.env never committed)
 .streamlit/secrets.toml
 .env
+.env.*
+!.env.example
 student_module/.env
 
 # Runtime cross-process locks, queues & mutable student runtime dir

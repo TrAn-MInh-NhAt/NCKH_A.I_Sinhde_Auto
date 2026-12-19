@@ -5,6 +5,7 @@ import random
 import sqlite3
 import threading
 import contextlib
+import contextvars
 import urllib.request
 from typing import Any
 
@@ -38,7 +39,9 @@ try:
 except ImportError:
     _SHARED_VRAM_COORDINATOR = None
 
-_VRAM_TLS = threading.local()
+_VRAM_DEPTH: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "reentrant_vram_depth", default=0
+)
 _SQLITE_LOCK = threading.RLock()
 
 
@@ -50,24 +53,24 @@ def get_shared_vram_coordinator() -> Any:
 @contextlib.contextmanager
 def reentrant_vram_guard(timeout_sec: float | None = None):
     """
-    Khóa VRAM FIFO liên tiến trình có đếm độ sâu re-entrant theo luồng (thread-local).
-    Ngăn chặn triệt để deadlock trên Windows msvcrt.locking khi app_ui._acquire_vram_slot()
-    gọi lồng vào core.retriever và core.generator trên cùng một luồng.
+    Khóa VRAM FIFO liên tiến trình có đếm độ sâu re-entrant theo contextvars.
+    Ngăn chặn triệt để deadlock trên Windows msvcrt.locking cả khi gọi lồng trên cùng
+    luồng lẫn khi LangGraph chạy node trên worker thread kế thừa ContextVar từ luồng cha.
     """
-    depth = getattr(_VRAM_TLS, "depth", 0)
+    depth = _VRAM_DEPTH.get()
     if depth > 0 or _SHARED_VRAM_COORDINATOR is None:
-        _VRAM_TLS.depth = depth + 1
+        token = _VRAM_DEPTH.set(depth + 1)
         try:
             yield 0.0
         finally:
-            _VRAM_TLS.depth = depth
+            _VRAM_DEPTH.reset(token)
         return
-    _VRAM_TLS.depth = 1
+    token = _VRAM_DEPTH.set(1)
     try:
         with _SHARED_VRAM_COORDINATOR.acquire(timeout_sec=timeout_sec) as wait_ms:
             yield wait_ms
     finally:
-        _VRAM_TLS.depth = 0
+        _VRAM_DEPTH.reset(token)
 
 
 VALID_LESSONS = {f"Bài {i}" for i in range(16, 33)}

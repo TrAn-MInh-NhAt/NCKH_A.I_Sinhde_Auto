@@ -165,6 +165,7 @@ def sanitize_error_message(
         str(_BOOTSTRAP_PATH),
         str(_BOOTSTRAP_PATH.parent),
         sys.executable,
+        getattr(sys, "_base_executable", ""),
         sys.prefix,
         getattr(sys, "base_prefix", ""),
         os.environ.get("USERPROFILE", ""),
@@ -194,6 +195,18 @@ def sanitize_error_message(
     cleaned = _POSIX_PATH_RE.sub("<sandbox>", cleaned)
     cleaned = cleaned.replace("runner_bootstrap.py", "<sandbox>")
     return cleaned[:1000]
+
+
+def _resolve_sandbox_python_executable() -> str:
+    """
+    Trả về đường dẫn trình thông dịch Python thật để tránh lỗi stub launcher của venv
+    trên Windows bị Win32 Job Object (ActiveProcessLimit=1) chặn spawn tiến trình con.
+    """
+    if os.name == "nt":
+        base_exe = getattr(sys, "_base_executable", "")
+        if base_exe and os.path.isfile(base_exe):
+            return str(base_exe)
+    return sys.executable
 
 
 def _build_minimal_env(tmpdir: str) -> dict[str, str]:
@@ -694,7 +707,7 @@ class SubprocessSandbox(SandboxExecutor):
                     json.dump(spec_payload, fh, ensure_ascii=False)
 
                 cmd = [
-                    sys.executable,
+                    _resolve_sandbox_python_executable(),
                     "-I",
                     "-B",
                     "-X",
@@ -998,7 +1011,7 @@ class SubprocessSandbox(SandboxExecutor):
                     json.dump(spec_payload, fh, ensure_ascii=False)
 
                 cmd = [
-                    sys.executable,
+                    _resolve_sandbox_python_executable(),
                     "-I",
                     "-B",
                     "-X",

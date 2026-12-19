@@ -70,13 +70,15 @@ def _ensure_neuro_symbolic_modules_loaded() -> None:
             need_reload = True
         else:
             try:
-                if "use_neuro_symbolic" not in inspect.signature(gen_mod.generate_question).parameters:
+                sig_gen = inspect.signature(gen_mod.generate_question).parameters
+                if "use_neuro_symbolic" not in sig_gen or "llm_config" not in sig_gen:
                     need_reload = True
             except Exception:
                 need_reload = True
     if asm_mod is not None:
         try:
-            if "use_neuro_symbolic" not in inspect.signature(asm_mod.assemble_exam).parameters:
+            sig_asm = inspect.signature(asm_mod.assemble_exam).parameters
+            if "use_neuro_symbolic" not in sig_asm or "llm_config" not in sig_asm or "generation_mode" not in sig_asm:
                 need_reload = True
         except Exception:
             need_reload = True
@@ -98,7 +100,87 @@ def _ensure_neuro_symbolic_modules_loaded() -> None:
 _ensure_neuro_symbolic_modules_loaded()
 
 # --- IMPORT MODULE CỐT LÕI KIẾN TRÚC NEURO-SYMBOLIC ---
-from core.generator import generate_question
+from core.generator import (
+    generate_question,
+    MODEL_NAME as _LOCAL_MODEL_NAME,
+    get_llm_backend_label,
+    test_cloud_api_connection,
+    list_cloud_models,
+)
+
+_CLOUD_PROVIDER_PRESETS: dict[str, dict] = {
+    "Google Gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "models": ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash"],
+    },
+    "Groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "models": ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+    },
+    "Tự cấu hình (Custom OpenAI-compatible)": {
+        "base_url": "",
+        "models": [],
+    },
+}
+
+
+_GEN_MODE_MAP: dict[str, str] = {
+    "Neuro-Symbolic chuẩn (157 Blueprints nhanh)": "neuro_symbolic",
+    "Lai hạt giống (Blueprint + Biến dị nâng bậc)": "seed_mutation",
+    "Sinh động sáng tạo + Nâng bậc (Batch & Reverse Sandbox)": "dynamic_batch",
+}
+
+
+def _get_active_generation_mode() -> tuple[str, str]:
+    label = str(
+        st.session_state.get(
+            "question_gen_mode_label",
+            "Neuro-Symbolic chuẩn (157 Blueprints nhanh)",
+        )
+    )
+    return label, _GEN_MODE_MAP.get(label, "neuro_symbolic")
+
+
+def _get_active_llm_config() -> dict:
+    """Lấy cấu hình LLM của riêng phiên hiện tại (API Key CHỈ lưu trong st.session_state)."""
+    mode_choice = str(st.session_state.get("ai_engine_mode", "Local Ollama"))
+    if mode_choice.startswith("Cloud API"):
+        return {
+            "backend": "cloud",
+            "base_url": str(st.session_state.get("cloud_api_base_url", "")).strip(),
+            "api_key": str(st.session_state.get("cloud_api_key", "")).strip(),
+            "model_id": str(st.session_state.get("cloud_model_id", "")).strip(),
+            "fallback_local": bool(st.session_state.get("cloud_fallback_local", True)),
+        }
+    return {
+        "backend": "ollama",
+        "base_url": "",
+        "api_key": "",
+        "model_id": _LOCAL_MODEL_NAME,
+        "fallback_local": False,
+    }
+
+
+def _get_engine_status_label(cfg: dict) -> str:
+    if cfg.get("backend") == "cloud":
+        mid = str(cfg.get("model_id") or "").strip() or "chưa nhập model"
+        return f"Cloud API ({mid})"
+    return f"Local Ollama ({_LOCAL_MODEL_NAME})"
+
+
+def _is_cloud_blocked_without_key(cfg: dict) -> bool:
+    return (
+        cfg.get("backend") == "cloud"
+        and not str(cfg.get("api_key") or "").strip()
+        and not bool(cfg.get("fallback_local", False))
+    )
+
+
+def _engine_execution_guard(cfg: dict):
+    """Chỉ chiếm khóa GPU toàn phiên khi chạy Local Ollama; Cloud API tự khóa khi chạm embed/fallback."""
+    if cfg.get("backend") == "cloud":
+        return contextlib.nullcontext()
+    return _acquire_vram_slot()
 from core.exam_assembler import (
     assemble_exam,
     export_exam_to_docx,
@@ -414,7 +496,9 @@ def _render_quick_edit_panel(item: dict, idx: int, exam_pkg: dict) -> None:
 
     c_regen, c_edit = st.columns([1, 2.2])
     with c_regen:
-        if st.button(f"Sinh lại riêng Câu {idx}", key=f"regen_q_{idx}", use_container_width=True):
+        active_llm_cfg = _get_active_llm_config()
+        regen_blocked = _is_cloud_blocked_without_key(active_llm_cfg)
+        if st.button(f"Sinh lại riêng Câu {idx}", key=f"regen_q_{idx}", width="stretch", disabled=regen_blocked):
             other_sigs = [
                 _extract_compact_code_signature(x)
                 for j, x in enumerate(exam_pkg.get("items", []), 1)
@@ -426,18 +510,23 @@ def _render_quick_edit_panel(item: dict, idx: int, exam_pkg: dict) -> None:
                 for x in exam_pkg.get("items", [])
                 if str(x.get("blueprint_id", "")).strip()
             }
-            with _acquire_vram_slot():
-                with st.spinner(f"Đang sinh mới riêng Câu {idx} ({bai} – {loai}) bằng Neuro-Symbolic..."):
-                    new_res = generate_question(
-                        bai_hoc=bai,
-                        loai_cau_hoi=loai,
-                        chu_de_chi_tiet=item.get("chu_de_chi_tiet", ""),
-                        muc_do=muc_do,
-                        enable_logging=True,
-                        avoid_snippets=[s for s in other_sigs if s][-5:],
-                        used_blueprint_ids=used_bp_ids,
-                        use_neuro_symbolic=True,
-                    )
+            try:
+                with _engine_execution_guard(active_llm_cfg):
+                    with st.spinner(f"Đang sinh mới riêng Câu {idx} ({bai} – {loai}) bằng {_get_engine_status_label(active_llm_cfg)}..."):
+                        new_res = generate_question(
+                            bai_hoc=bai,
+                            loai_cau_hoi=loai,
+                            chu_de_chi_tiet=item.get("chu_de_chi_tiet", ""),
+                            muc_do=muc_do,
+                            enable_logging=True,
+                            avoid_snippets=[s for s in other_sigs if s][-5:],
+                            used_blueprint_ids=used_bp_ids,
+                            use_neuro_symbolic=True,
+                            llm_config=active_llm_cfg,
+                        )
+            except Exception as regen_err:
+                st.error(str(regen_err))
+                return
             exam_pkg["items"][idx - 1] = {
                 "bai_hoc": new_res["bai_hoc"],
                 "loai_cau_hoi": new_res["loai_cau_hoi"],
@@ -457,6 +546,7 @@ def _render_quick_edit_panel(item: dict, idx: int, exam_pkg: dict) -> None:
                 "prompt_tokens": new_res.get("prompt_tokens", 0),
                 "latency_sec": new_res.get("latency_sec", 0.0),
                 "log_timestamp": new_res.get("log_timestamp", ""),
+                "llm_backend_used": new_res.get("llm_backend_used", get_llm_backend_label(active_llm_cfg)),
             }
             bd, td = _recompute_exam_summary(
                 exam_pkg["items"], _get_point_map(exam_pkg.get("point_overrides"))
@@ -1420,8 +1510,118 @@ if "exam_result" not in st.session_state:
 
 _render_hero_and_bento_stats()
 
-# --- THANH BÊN (SIDEBAR): TIỆN ÍCH NẠP ĐỀ MẪU VÀO NGÂN HÀNG ---
+# --- THANH BÊN (SIDEBAR): CẤU HÌNH AI ENGINE & NẠP ĐỀ MẪU ---
 with st.sidebar:
+    st.markdown("### ⚙️ Cấu hình AI Engine")
+    st.session_state.setdefault("ai_engine_mode", "Local Ollama (Mặc định – RTX 3050 4GB, bảo mật cục bộ)")
+    st.session_state.setdefault("cloud_provider_preset", "Google Gemini")
+    st.session_state.setdefault("cloud_api_base_url", _CLOUD_PROVIDER_PRESETS["Google Gemini"]["base_url"])
+    st.session_state.setdefault("cloud_model_id", _CLOUD_PROVIDER_PRESETS["Google Gemini"]["models"][0])
+    st.session_state.setdefault("cloud_api_key", "")
+    st.session_state.setdefault("cloud_fallback_local", True)
+    st.session_state.setdefault("cloud_loaded_models", [])
+    st.session_state.setdefault("_last_cloud_preset", "Google Gemini")
+
+    engine_mode = st.radio(
+        "Chọn chế độ AI Engine",
+        [
+            "Local Ollama (Mặc định – RTX 3050 4GB, bảo mật cục bộ)",
+            "Cloud API (Tùy chọn – Chuẩn OpenAI-compatible)",
+        ],
+        key="ai_engine_mode",
+    )
+
+    if engine_mode.startswith("Cloud API"):
+        preset_name = st.selectbox(
+            "Nhà cung cấp gợi ý",
+            list(_CLOUD_PROVIDER_PRESETS.keys()),
+            key="cloud_provider_preset",
+        )
+        if preset_name != st.session_state.get("_last_cloud_preset"):
+            preset_info = _CLOUD_PROVIDER_PRESETS[preset_name]
+            st.session_state["cloud_api_base_url"] = preset_info["base_url"]
+            st.session_state["cloud_model_id"] = preset_info["models"][0] if preset_info["models"] else ""
+            st.session_state["cloud_loaded_models"] = []
+            st.session_state["_last_cloud_preset"] = preset_name
+
+        st.text_input(
+            "Base URL",
+            key="cloud_api_base_url",
+            placeholder="https://.../v1",
+        )
+
+        preset_models = _CLOUD_PROVIDER_PRESETS[preset_name]["models"]
+        loaded_models = st.session_state.get("cloud_loaded_models") or []
+        suggested_models = list(dict.fromkeys(loaded_models + preset_models))
+        if suggested_models:
+            picked_model = st.selectbox(
+                "Chọn nhanh Model gợi ý",
+                ["(Giữ giá trị ô nhập bên dưới)"] + suggested_models,
+                index=0,
+                key="cloud_model_quick_pick",
+            )
+            if picked_model != "(Giữ giá trị ô nhập bên dưới)" and picked_model != st.session_state.get("cloud_model_id"):
+                st.session_state["cloud_model_id"] = picked_model
+
+        st.text_input(
+            "Model ID (có thể nhập tự do)",
+            key="cloud_model_id",
+            placeholder="VD: gemini-3.5-flash-lite",
+        )
+        st.text_input(
+            "API Key (chỉ lưu trong phiên hiện tại)",
+            key="cloud_api_key",
+            type="password",
+            placeholder="Dán API Key của riêng bạn...",
+        )
+        st.checkbox(
+            "Tự động chuyển về Local Ollama nếu API lỗi / chạm giới hạn (429)",
+            key="cloud_fallback_local",
+        )
+
+        c_list, c_test = st.columns(2)
+        with c_list:
+            if st.button("Tải danh sách model", width="stretch", key="btn_list_cloud_models"):
+                with st.spinner("Đang tải danh sách model..."):
+                    list_res = list_cloud_models(_get_active_llm_config())
+                if list_res.get("ok"):
+                    st.session_state["cloud_loaded_models"] = list_res.get("models", [])
+                    st.success(list_res.get("message", "Đã tải danh sách model."))
+                else:
+                    st.warning(list_res.get("message", "Không tải được danh sách model."))
+        with c_test:
+            if st.button("Kiểm tra kết nối API", width="stretch", key="btn_test_cloud_api"):
+                with st.spinner("Đang kiểm tra kết nối..."):
+                    test_res = test_cloud_api_connection(_get_active_llm_config())
+                if test_res.get("ok"):
+                    st.success(test_res.get("message", "Kết nối thành công!"))
+                else:
+                    st.error(test_res.get("message", "Kết nối thất bại."))
+
+        if _is_cloud_blocked_without_key(_get_active_llm_config()):
+            st.warning("Chưa nhập API Key và đã tắt tự động chuyển về Local Ollama. Nút sinh đề tạm khóa.")
+
+    st.caption(f"Đang dùng: **{_get_engine_status_label(_get_active_llm_config())}**")
+    st.session_state.setdefault(
+        "question_gen_mode_label",
+        "Neuro-Symbolic chuẩn (157 Blueprints nhanh)",
+    )
+    st.radio(
+        "Chế độ sinh câu hỏi",
+        [
+            "Sinh động sáng tạo + Nâng bậc (Batch & Reverse Sandbox)",
+            "Lai hạt giống (Blueprint + Biến dị nâng bậc)",
+            "Neuro-Symbolic chuẩn (157 Blueprints nhanh)",
+        ],
+        captions=[
+            "Gợi ý dùng với Cloud API (~4 request/đề)",
+            "Cân bằng cho Local Ollama 3B",
+            "Ổn định, không tốn quota API",
+        ],
+        key="question_gen_mode_label",
+    )
+    st.divider()
+
     st.markdown("### 🗄️ Ngân Hàng Đề Thi")
     st.caption("Quét và nạp thêm đề kiểm tra từ thư mục `data/sample_exams/`")
     if st.button("📥 Nạp thêm đề từ thư mục data/sample_exams", use_container_width=True, type="secondary"):
@@ -1469,18 +1669,26 @@ with tab_teacher:
                 loai_label = st.selectbox("Dạng câu hỏi", list(LOAI_MAP.keys()), index=0)
                 chi_tiet = st.text_input("Trọng tâm bổ sung (tùy chọn)", placeholder="VD: câu lệnh if-else kiểm tra số chẵn lẻ")
 
-                if st.button("Sinh câu hỏi", type="primary", use_container_width=True):
-                    with _acquire_vram_slot():
-                        with st.spinner("Đang chạy Neuro-Symbolic Agentic RAG 2 tầng kiểm định (an toàn 4GB VRAM)..."):
-                            res = generate_question(
-                                bai_hoc=bai_hoc_sel,
-                                loai_cau_hoi=LOAI_MAP[loai_label],
-                                chu_de_chi_tiet=chi_tiet,
-                                muc_do=MUC_DO_MAP[muc_do_label],
-                                enable_logging=True,
-                                use_neuro_symbolic=True,
-                            )
-                            st.session_state.single_result = res
+                active_llm_cfg = _get_active_llm_config()
+                single_blocked = _is_cloud_blocked_without_key(active_llm_cfg)
+                if single_blocked:
+                    st.warning("Vui lòng nhập API Key Cloud API ở Sidebar hoặc bật tự động chuyển về Local Ollama.")
+                if st.button("Sinh câu hỏi", type="primary", width="stretch", disabled=single_blocked):
+                    try:
+                        with _engine_execution_guard(active_llm_cfg):
+                            with st.spinner(f"Đang chạy Neuro-Symbolic Agentic RAG bằng {_get_engine_status_label(active_llm_cfg)}..."):
+                                res = generate_question(
+                                    bai_hoc=bai_hoc_sel,
+                                    loai_cau_hoi=LOAI_MAP[loai_label],
+                                    chu_de_chi_tiet=chi_tiet,
+                                    muc_do=MUC_DO_MAP[muc_do_label],
+                                    enable_logging=True,
+                                    use_neuro_symbolic=True,
+                                    llm_config=active_llm_cfg,
+                                )
+                                st.session_state.single_result = res
+                    except Exception as gen_err:
+                        st.error(str(gen_err))
 
                 logs = read_logs()
                 if logs:
@@ -1623,33 +1831,43 @@ with tab_teacher:
                             })
                             cursor += 1
 
-            st.success("⚡ Engine: Neuro-Symbolic Agentic RAG (157 Blueprints Active)")
-            if st.button("Sinh đề thi theo Ma trận & Chạy kiểm định", type="primary", use_container_width=True):
+            active_llm_cfg = _get_active_llm_config()
+            active_gen_label, active_gen_mode = _get_active_generation_mode()
+            exam_blocked = _is_cloud_blocked_without_key(active_llm_cfg)
+            st.success(f"⚡ Engine: Neuro-Symbolic Agentic RAG (157 Blueprints Active) | {_get_engine_status_label(active_llm_cfg)} | {active_gen_label}")
+            if exam_blocked:
+                st.warning("Vui lòng nhập API Key Cloud API ở Sidebar hoặc bật tự động chuyển về Local Ollama trước khi sinh đề.")
+            if st.button("Sinh đề thi theo Ma trận & Chạy kiểm định", type="primary", width="stretch", disabled=exam_blocked):
                 if not active_specs:
                     st.warning("Vui lòng chọn Preset hoặc chọn ít nhất 1 bài học và tổng số câu > 0.")
                 else:
-                    with _acquire_vram_slot():
-                        prog_bar = st.progress(0, text="Đang khởi tạo pipeline Neuro-Symbolic 2 pha (an toàn 4GB VRAM)...")
+                    try:
+                        with _engine_execution_guard(active_llm_cfg):
+                            prog_bar = st.progress(0, text=f"Đang khởi tạo pipeline Neuro-Symbolic 2 pha ({_get_engine_status_label(active_llm_cfg)})...")
 
-                        def _on_progress(cur, tot, bh, ltype):
-                            if str(bh).startswith("Pha 1"):
-                                pct = min(15, int((cur / max(tot, 1)) * 15))
-                                prog_bar.progress(pct, text=f"{bh} ({cur}/{tot} – {ltype})...")
-                            else:
-                                pct = min(99, 15 + int(((cur - 1) / max(tot, 1)) * 84))
-                                prog_bar.progress(pct, text=f"Pha 2 – Neuro-Symbolic đang sinh câu {cur}/{tot}: {bh} ({ltype})...")
+                            def _on_progress(cur, tot, bh, ltype):
+                                if str(bh).startswith("Pha 1"):
+                                    pct = min(15, int((cur / max(tot, 1)) * 15))
+                                    prog_bar.progress(pct, text=f"{bh} ({cur}/{tot} – {ltype})...")
+                                else:
+                                    pct = min(99, 15 + int(((cur - 1) / max(tot, 1)) * 84))
+                                    prog_bar.progress(pct, text=f"Pha 2 – {active_gen_label} ({cur}/{tot}): {bh} ({ltype})...")
 
-                        exam_pkg = assemble_exam(
-                            specs=active_specs,
-                            enable_logging=True,
-                            progress_callback=_on_progress,
-                            use_neuro_symbolic=True,
-                            point_overrides=active_point_overrides,
-                        )
-                        exam_pkg["meta_ten_ky_thi"] = active_exam_title
-                        exam_pkg["meta_thoi_gian"] = active_time_str
-                        prog_bar.progress(100, text=f"Hoàn tất ghép đề ({exam_pkg['tong_so_cau']} câu | {exam_pkg['tong_diem']} điểm).")
-                        st.session_state.exam_result = exam_pkg
+                            exam_pkg = assemble_exam(
+                                specs=active_specs,
+                                enable_logging=True,
+                                progress_callback=_on_progress,
+                                use_neuro_symbolic=True,
+                                point_overrides=active_point_overrides,
+                                llm_config=active_llm_cfg,
+                                generation_mode=active_gen_mode,
+                            )
+                            exam_pkg["meta_ten_ky_thi"] = active_exam_title
+                            exam_pkg["meta_thoi_gian"] = active_time_str
+                            prog_bar.progress(100, text=f"Hoàn tất ghép đề ({exam_pkg['tong_so_cau']} câu | {exam_pkg['tong_diem']} điểm).")
+                            st.session_state.exam_result = exam_pkg
+                    except Exception as asm_err:
+                        st.error(str(asm_err))
 
         exam_pkg = st.session_state.exam_result
         if exam_pkg:
@@ -1689,6 +1907,16 @@ with tab_teacher:
             )
 
             with st.expander("Báo cáo Kiểm định Toàn đề (Exam Critic) & Phân bổ điểm", expanded=False):
+                if exam_pkg.get("llm_backend_used"):
+                    st.write(f"- **AI Engine đã sử dụng:** {exam_pkg['llm_backend_used']}")
+                if exam_pkg.get("generation_mode"):
+                    st.write(
+                        f"- **Chế độ sinh câu hỏi:** `{exam_pkg['generation_mode']}` | "
+                        f"Request Cloud: **{exam_pkg.get('cloud_requests_count', 0)}** | "
+                        f"Sandbox lượt đầu: **{exam_pkg.get('sandbox_first_pass_count', 0)}/{exam_pkg.get('tong_so_cau', 0)}** | "
+                        f"Tự đồng bộ đáp án: **{exam_pkg.get('auto_synced_count', 0)}** | "
+                        f"Fallback: **{exam_pkg.get('fallback_items_count', 0)}**"
+                    )
                 for note in exam_pkg.get("critic_notes", []):
                     st.write(f"- {note}")
                 st.json(exam_pkg.get("bang_diem_chi_tiet", {}))

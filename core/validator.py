@@ -2146,6 +2146,241 @@ def validate_question(
     }
 
 
+def _norm_rv_value(val: Any) -> str:
+    """Chuẩn hóa giá trị để so khớp stdout Sandbox với đáp án MCQ / SHORT_ANSWER."""
+    s = str(val or "").strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        s = s[1:-1].strip()
+    s = re.sub(r"\s+", " ", s)
+    if re.fullmatch(r"-?\d+\.0+", s):
+        s = s.split(".", 1)[0]
+    return s
+
+
+def _extract_tf_verify_exprs(q: dict) -> list[str]:
+    """Lấy danh sách 4 biểu thức kiểm chứng chân lý cho a, b, c, d nếu LLM có trả verify_exprs."""
+    raw = q.get("verify_exprs")
+    out: list[str] = []
+    if isinstance(raw, dict):
+        for k in ("a", "b", "c", "d"):
+            out.append(str(raw.get(k, "")).strip())
+    elif isinstance(raw, (list, tuple)) and len(raw) >= 4:
+        for item in raw[:4]:
+            out.append(str(item).strip())
+    return out
+
+
+def _is_safe_verify_expr(expr: str) -> bool:
+    """Kiểm tra biểu thức chân lý chỉ là biểu thức Python đơn an toàn (không import/exec/open)."""
+    if not expr or len(expr) > 220:
+        return False
+    for pat, _desc in FORBIDDEN_PYTHON_PATTERNS:
+        if re.search(pat, expr, flags=re.IGNORECASE):
+            return False
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in {"eval", "exec", "open", "compile", "__import__", "input"}:
+                return False
+    return True
+
+
+def reverse_verify_dynamic_question(
+    q: dict,
+    loai_cau_hoi: str | None = None,
+    evidence_package: dict | None = None,
+    muc_do: str = "TH",
+    timeout_sec: float = 2.0,
+) -> dict[str, Any]:
+    """
+    Kiểm chứng ngược (Reverse Sandbox Verification) câu hỏi sinh động từ LLM:
+      - Chạy `code_mau` (hoặc `dap_an_mau` / code trích từ câu hỏi) qua `core.sandbox.cham_code_python`.
+      - MCQ / SHORT_ANSWER đọc hiểu code: đối chiếu stdout thật với đáp án LLM; nếu lệch thì tự đồng bộ
+        đáp án đúng và cập nhật kết luận tính toán trong `giai_thich` bằng stdout thật.
+      - TRUE_FALSE: nếu có `verify_exprs`, chạy trên cùng môi trường biến của `code_mau` để chốt Đúng/Sai.
+      - ESSAY_CODE: xác nhận `code_mau` biên dịch và chạy ra kết quả mẫu không ngoại lệ.
+      - Giữ nguyên bộ lọc prompt leak trích dẫn SGK và chấm `rubric_9_criteria` khi có `evidence_package`.
+    """
+    import copy
+
+    q_out = copy.deepcopy(q) if isinstance(q, dict) else {}
+    loai = str(loai_cau_hoi or q_out.get("loai_cau_hoi") or "MCQ").strip().upper()
+    sync_notes: list[str] = []
+    auto_synced = False
+    sandbox_verified = False
+    stdout_val = ""
+    err_msg = ""
+    needs_replacement = False
+
+    # Làm sạch prompt leak trong trich_dan_sgk trước tiên
+    if isinstance(evidence_package, dict) and evidence_package.get("sgk_chunks"):
+        clean_cite = _clean_sgk_citation(str(q_out.get("trich_dan_sgk", "")).strip())
+        if len(clean_cite) < 15 or _compute_sgk_citation_overlap(clean_cite, evidence_package) < 0.45:
+            vlist = _extract_verbatim_sgk_sentences(evidence_package, max_sentences=1)
+            if vlist:
+                clean_cite = _clean_sgk_citation(vlist[0])
+        q_out["trich_dan_sgk"] = clean_cite
+    else:
+        q_out["trich_dan_sgk"] = _clean_sgk_citation(str(q_out.get("trich_dan_sgk", "")).strip())
+
+    # Lấy mã Python kiểm chứng
+    code_mau = str(q_out.get("code_mau") or "").strip()
+    if not code_mau and loai == "ESSAY_CODE":
+        code_mau = str(q_out.get("dap_an_mau") or "").strip()
+    if not code_mau:
+        stem = str(q_out.get("cau_hoi_chung") if loai == "TRUE_FALSE" else q_out.get("cau_hoi", ""))
+        snips = _extract_executable_python_snippets(stem)
+        if snips:
+            code_mau = snips[0]
+
+    # Chuẩn hóa code fence nếu LLM lỡ bọc ```python ... ```
+    if code_mau:
+        m_fence = re.search(r"```(?:python|py)?\s*([\s\S]*?)\s*```", code_mau, flags=re.IGNORECASE)
+        if m_fence:
+            code_mau = m_fence.group(1).strip()
+
+    stem_low = str(
+        q_out.get("cau_hoi_chung") if loai == "TRUE_FALSE" else q_out.get("cau_hoi", "")
+    ).lower()
+    is_non_output_q = any(cue in stem_low for cue in _NON_OUTPUT_QUESTION_CUES) and not any(
+        cue in stem_low for cue in _OUTPUT_QUESTION_CUES
+    )
+
+    if code_mau:
+        has_forbidden = any(
+            re.search(pat, code_mau, flags=re.IGNORECASE) for pat, _desc in FORBIDDEN_PYTHON_PATTERNS
+        )
+        if has_forbidden:
+            err_msg = "code_mau chứa cú pháp/thư viện vượt cấp hoặc không an toàn."
+            needs_replacement = True
+        else:
+            sb = cham_code_python(code_mau, timeout_sec=float(timeout_sec))
+            if sb.get("trang_thai") == "THÀNH CÔNG":
+                sandbox_verified = True
+                stdout_val = str(sb.get("ket_qua_in_ra", "")).strip()
+            else:
+                err_msg = str(sb.get("loi_he_thong") or sb.get("trang_thai") or "Lỗi thực thi Sandbox")
+                needs_replacement = True
+    else:
+        if loai in ("ESSAY_CODE", "SHORT_ANSWER"):
+            err_msg = "Thiếu code_mau để kiểm chứng ngược qua Sandbox."
+            needs_replacement = True
+
+    # Đồng bộ ngược đáp án theo từng dạng câu hỏi
+    if sandbox_verified and loai == "MCQ":
+        if stdout_val and not is_non_output_q:
+            norm_out = _norm_rv_value(stdout_val)
+            matched_keys = [
+                k for k in ("A", "B", "C", "D")
+                if _norm_rv_value(q_out.get(k, "")) == norm_out and str(q_out.get(k, "")).strip()
+            ]
+            cur_ans = str(q_out.get("dap_an", "")).strip().upper()
+            if len(matched_keys) == 1:
+                if matched_keys[0] != cur_ans:
+                    old_ans = cur_ans or "?"
+                    q_out["dap_an"] = matched_keys[0]
+                    auto_synced = True
+                    sync_notes.append(
+                        f"Tự đồng bộ đáp án MCQ từ {old_ans} -> {matched_keys[0]} theo stdout Sandbox ({stdout_val})."
+                    )
+                    base_exp = str(q_out.get("giai_thich", "")).strip()
+                    q_out["giai_thich"] = (
+                        f"{base_exp} (Kiểm chứng thực thi Python Sandbox: kết quả in ra màn hình là {stdout_val}, "
+                        f"khớp phương án {matched_keys[0]}.)"
+                    ).strip()
+            elif not matched_keys:
+                # stdout không khớp bất kỳ phương án A..D nào -> cần thay thế câu hỏi
+                needs_replacement = True
+                err_msg = f"stdout Sandbox '{stdout_val}' không khớp bất kỳ phương án A/B/C/D nào."
+
+    elif sandbox_verified and loai == "SHORT_ANSWER":
+        if stdout_val:
+            cur_short = str(q_out.get("dap_an_ngan", "")).strip()
+            if _norm_rv_value(cur_short) != _norm_rv_value(stdout_val):
+                q_out["dap_an_ngan"] = stdout_val
+                auto_synced = True
+                sync_notes.append(
+                    f"Tự đồng bộ đáp án ngắn từ '{cur_short}' -> '{stdout_val}' theo stdout Sandbox."
+                )
+                base_exp = str(q_out.get("giai_thich", "")).strip()
+                q_out["giai_thich"] = (
+                    f"{base_exp} (Kiểm chứng thực thi Python Sandbox: kết quả in ra màn hình là {stdout_val}.)"
+                ).strip()
+        else:
+            needs_replacement = True
+            err_msg = "code_mau không in ra giá trị stdout cho câu SHORT_ANSWER."
+
+    elif sandbox_verified and loai == "TRUE_FALSE":
+        exprs = _extract_tf_verify_exprs(q_out)
+        if len(exprs) == 4 and all(_is_safe_verify_expr(e) for e in exprs):
+            verify_lines = [code_mau, "", "_rv_marker = '__TF_RV__'", "_rv_results = []"]
+            for idx_e, expr_e in enumerate(exprs):
+                verify_lines.append("try:")
+                verify_lines.append(f"    _rv_results.append(bool({expr_e}))")
+                verify_lines.append("except Exception:")
+                verify_lines.append("    _rv_results.append(None)")
+            verify_lines.append("print(_rv_marker, _rv_results)")
+            sb_tf = cham_code_python("\n".join(verify_lines), timeout_sec=float(timeout_sec))
+            if sb_tf.get("trang_thai") == "THÀNH CÔNG":
+                raw_tf_out = str(sb_tf.get("ket_qua_in_ra", ""))
+                m_rv = re.search(r"__TF_RV__\s+(\[[^\]]*\])", raw_tf_out)
+                if m_rv:
+                    try:
+                        bool_list = ast.literal_eval(m_rv.group(1))
+                    except Exception:
+                        bool_list = []
+                    if isinstance(bool_list, list) and len(bool_list) == 4:
+                        for k, bval in zip(("a", "b", "c", "d"), bool_list):
+                            if isinstance(bval, bool) and isinstance(q_out.get(k), dict):
+                                expected_lbl = "Đúng" if bval else "Sai"
+                                cur_lbl = str(q_out[k].get("dap_an", "")).strip()
+                                if cur_lbl != expected_lbl:
+                                    q_out[k]["dap_an"] = expected_lbl
+                                    auto_synced = True
+                                    sync_notes.append(
+                                        f"Tự đồng bộ ý {k} từ '{cur_lbl}' -> '{expected_lbl}' qua biểu thức Sandbox."
+                                    )
+                                    old_g = str(q_out[k].get("giai_thich", "")).strip()
+                                    q_out[k]["giai_thich"] = (
+                                        f"{old_g} (Kiểm chứng Sandbox: mệnh đề {k} là {expected_lbl}.)"
+                                    ).strip()
+
+    elif sandbox_verified and loai == "ESSAY_CODE":
+        if not str(q_out.get("dap_an_mau") or "").strip():
+            q_out["dap_an_mau"] = code_mau
+
+    if code_mau and "code_mau" not in q_out:
+        q_out["code_mau"] = code_mau
+
+    # Chấm Rubric 9 tiêu chí khi có evidence_package
+    val_res = None
+    if isinstance(evidence_package, dict):
+        # Lưu bản sao sạch không truyền verify_exprs vào kiểm tra placeholder/code rác
+        val_input = dict(q_out)
+        val_input.pop("verify_exprs", None)
+        val_input.pop("code_mau", None)
+        val_res = validate_question(val_input, loai, evidence_package, muc_do=muc_do)
+        val_res["reverse_sandbox_verified"] = sandbox_verified
+        val_res["auto_synced"] = auto_synced
+        val_res["sync_notes"] = sync_notes
+
+    ok = (not needs_replacement) and (sandbox_verified or is_non_output_q)
+    return {
+        "ok": ok,
+        "sandbox_verified": sandbox_verified,
+        "auto_synced": auto_synced,
+        "sync_notes": sync_notes,
+        "stdout": stdout_val,
+        "error": err_msg,
+        "needs_replacement": needs_replacement,
+        "question_json": q_out,
+        "validation_result": val_res,
+    }
+
+
 if __name__ == "__main__":
     print("=== KIỂM THỬ NHANH CORE/VALIDATOR.PY (HARD GATE + SANDBOX) ===\n")
     mock_ev = {
