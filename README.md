@@ -1,109 +1,118 @@
-# Hệ thống AI Agent Cục Bộ Kết Hợp Kiến Trúc Neuro-Symbolic Hỗ Trợ Sinh và Kiểm Định Đề Kiểm Tra Tin Học 10 – Chủ Đề F
+# Hệ Thống AI Agent Cục Bộ Kết Hợp Kiến Trúc Neuro-Symbolic Hỗ Trợ Sinh, Kiểm Định Đề & Khảo Thí Tin Học 10 – Chủ Đề F
 
-[![Python Version](https://img.shields.io/badge/Python-3.10%20%7C%203.11-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Ollama Local](https://img.shields.io/badge/Ollama-llama3.2_tinhoc10%20(3B)-000000.svg?logo=ollama&logoColor=white)](https://ollama.ai/)
-[![LangGraph](https://img.shields.io/badge/Agent-LangGraph%200.0.39-FF6F00.svg)](https://langchain.com/)
-[![Streamlit UI](https://img.shields.io/badge/Web%20UI-Streamlit%201.67-FF4B4B.svg?logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Hardware](https://img.shields.io/badge/Hardware-RTX%203050%204GB%20VRAM-76B900.svg?logo=nvidia&logoColor=white)](https://nvidia.com/)
-[![Release](https://img.shields.io/badge/Release-v3.0.0-blue.svg)](CHANGELOG.md)
+[![Cloud API](https://img.shields.io/badge/Cloud%20API-OpenAI--Compatible-10A37F.svg)](https://platform.openai.com/)
+[![FastAPI LMS](https://img.shields.io/badge/Web%20LMS-FastAPI%20%2B%20SQLAlchemy-009688.svg?logo=fastapi&logoColor=white)](lms/README.md)
+[![Streamlit & LangGraph](https://img.shields.io/badge/Research%20UI-Streamlit%20%2B%20LangGraph-FF4B4B.svg?logo=streamlit&logoColor=white)](app_ui.py)
+[![Hardware](https://img.shields.io/badge/GPU%20Target-RTX%203050%204GB%20VRAM-76B900.svg?logo=nvidia&logoColor=white)](https://nvidia.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Hệ thống AI Agent hỗ trợ sinh đề thi và kiểm định tự động môn **Tin học 10 (Chủ đề F – Giải quyết vấn đề với sự trợ giúp của máy tính: Lập trình Python, Bài 16 đến Bài 32)** theo định dạng cấu trúc đề kiểm tra mới (Trắc nghiệm nhiều lựa chọn 0,25đ; Trắc nghiệm Đúng/Sai bậc thang 0,1 – 0,25 – 0,5 – 1,0đ; Trả lời ngắn 0,5đ; Tự luận lập trình 1,0đ). 
+Hệ thống nghiên cứu khoa học kết hợp **lõi AI sinh và kiểm định đề Neuro-Symbolic Agentic RAG (`core/`)**, **nền tảng học tập & khảo thí trực tuyến `TinHoc10 LMS` (`lms/`)** và **phân hệ gia sư Socratic cá nhân hóa năng lực (`student_module/`)** dành cho môn **Tin học 10 – Chủ đề F (Giải quyết vấn đề với sự trợ giúp của máy tính: Lập trình Python, Bài 16 đến Bài 32, SGK Kết nối tri thức)** theo chuẩn cấu trúc đề mới 2025–2026 (Trắc nghiệm nhiều lựa chọn `MCQ`; Trắc nghiệm Đúng/Sai bậc thang `0,1 – 0,25 – 0,5 – 1,0đ`; Trả lời ngắn `SHORT_ANSWER`; Tự luận lập trình `ESSAY_CODE`).
 
-Hệ thống vận hành **100% cục bộ (offline)**, tối ưu hóa toàn diện cho phần cứng biên phổ thông **GPU 4GB VRAM**, giải quyết triệt để các hạn chế cố hữu của mô hình ngôn ngữ nhỏ (3B) như ảo giác cú pháp, tính toán sai lệch và lặp lại mô-típ câu hỏi.
+Hệ thống vận hành **100% cục bộ (offline)** trên phần cứng phổ thông **4GB VRAM (RTX 3050)**, đồng thời hỗ trợ tùy chọn **Cloud API (OpenAI-compatible)** theo phiên và chia sẻ trực tuyến qua **Cloudflare Quick Tunnel** cho học sinh làm bài từ xa.
 
 ---
 
 ## 👥 Nhóm Nghiên Cứu & Đơn Vị Thực Hiện
 
-- **Đơn vị:** Khoa Toán - Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng
+- **Đơn vị:** Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng
 - **Lớp sinh hoạt:** 23SPT
 - **Nhóm sinh viên thực hiện:**
-  1. **Trần Minh Nhật**
+  1. **Trần Minh Nhật** (Trưởng nhóm)
   2. **Phạm Kỳ Hải**
   3. **Nguyễn Hữu Lộc**
-- **Giảng viên hướng dẫn:** **ThS. Đoàn Duy Bình**
+- **Giảng viên hướng dẫn:** **TS. Đoàn Duy Bình**
+- **Kho mã nguồn chính thức:** [github.com/TrAn-MInh-NhAt/NCKH_A.I_Sinhde_Auto](https://github.com/TrAn-MInh-NhAt/NCKH_A.I_Sinhde_Auto)
 
 ---
 
-## 🧠 Kiến Trúc Đột Phá: Neuro-Symbolic Agentic RAG
+## 🧠 Kiến Trúc Tổng Thể: Neuro-Symbolic Agentic RAG & Hệ Sinh Thái Khảo Thí
 
-Hệ thống kết hợp sức mạnh suy diễn tất định của tính toán ký hiệu (**Symbolic**) với khả năng diễn đạt ngôn ngữ sư phạm tự nhiên của mô hình ngôn ngữ lớn (**Neural**) qua chu trình khép kín:
+Hệ thống kết hợp sức mạnh suy diễn tất định của tính toán ký hiệu (**Symbolic**), thực thi kiểm chứng trong **Python Sandbox**, và khả năng diễn đạt sư phạm tự nhiên của mô hình ngôn ngữ (**Neural** – cục bộ `llama3.2_tinhoc10` hoặc Cloud API) trong một quy trình khép kín:
 
 ```mermaid
 flowchart TD
-    subgraph UI ["Giao Diện Người Dùng (app_ui.py & launch_public.py)"]
-        GV["Phân hệ Giáo viên\n(Cấu hình ma trận, Sinh đề, Quick Edit, Nạp đề mẫu)"]
-        HS["Phân hệ Học sinh\n(Luyện đề trực tuyến, Chấm điểm tự động, Chạy Code)"]
-        CFT["Cloudflare Tunnel\n(Chia sẻ liên kết truy cập từ xa qua Internet an toàn)"]
+    subgraph Client ["Kênh Truy Cập & Chia Sẻ"]
+        LMS_UI["TinHoc10 LMS (lms/)\nFastAPI + Bento UI (Cổng 8000)"]
+        ST_UI["Giao diện Nghiên cứu (app_ui.py)\nStreamlit + Dual-Vault"]
+        STU_UI["Gia sư Socratic (student_module/)\nLuyện tập & Cá nhân hóa NLc"]
+        CFT["Cloudflare Quick Tunnel\nMở local trước, đăng ký & tự copy link sau"]
     end
 
-    subgraph Core ["Lõi Xử Lý Neuro-Symbolic Agentic RAG (core/)"]
-        SE["Bộ sinh Ký hiệu Tham số hóa\n(157 Blueprints độc nhất, 285 Ánh xạ)"]
-        SB["Python Sandbox Cô lập\n(Thực thi subprocess, Xác minh stdout 100%)"]
-        RET["Truy xuất Ngữ cảnh RAG\n(ChromaDB v2 vector sạch theo bài học)"]
-        LLM["Mô hình Cục bộ llama3.2_tinhoc10\n(Hiệu chỉnh sư phạm & Khóa chuẩn lời giải)"]
-        VAL["Kiểm định 2 Tầng\n(Tầng 1 Hard Gate AST + Tầng 2 Logic mờ Fuzzy)"]
-        ASM["Điều phối & Ghép đề Toàn diện\n(Exam Critic, Chống lặp 5 đề, Xáo trộn câu)"]
-        IMP["Bộ Nạp Đề Kiểm Tra Mẫu\n(exam_importer.py nạp từ data/sample_exams/)"]
+    subgraph Core ["Lõi AI Neuro-Symbolic Agentic RAG (core/)"]
+        SE["Bộ sinh Ký hiệu Tham số hóa\n(157 Blueprints độc nhất · 17 bài học)"]
+        MUT["Toán tử Biến dị & Nâng bậc\n(concept_mutator.py · NB → TH → VD)"]
+        RET["Truy xuất Ngữ cảnh RAG\n(ChromaDB v2 · Khóa chuẩn SGK)"]
+        LLM["Bộ định tuyến LLM\nLocal Ollama 3B / Cloud OpenAI-Compat"]
+        SB["Python Sandbox Cô lập\n(AST Gate + subprocess stdout 100%)"]
+        VAL["Kiểm định Rubric 9 Tiêu chí (C1–C9)\n3 Cổng bắt buộc + Logic mờ"]
+        ASM["Điều phối & Ghép đề (exam_assembler.py)\nLRU 90 chống lặp · Xuất Word .docx / In A4"]
+        IMP["Bộ nạp Đề ngoài (exam_importer.py)\nĐọc .docx, .json, .txt, .md"]
     end
 
-    subgraph Data ["Kho Tri Thức & Lưu Trữ Cục Bộ (data/)"]
-        VDB[("Vector Database\nChromaDB v2 sạch")]
-        GLO["Bộ Từ điển Chuẩn\n(grounded_glossary.json)"]
-        REC["Bộ nhớ Đệm 5 Đề Gần Nhất\n(recent_blueprints.json - Giữ 90 ID)"]
-        BANK["Ngân hàng Câu hỏi Phê duyệt\n(question_bank.json)"]
-        SAMPLE["Thư mục Đề thi Mẫu Mở rộng\n(data/sample_exams/)"]
-        EXP["Xuất Bản in Word .docx\n(Đề học sinh + Hướng dẫn chấm)"]
+    subgraph Data ["Kho Tri Thức & Lưu Trữ"]
+        VDB[("ChromaDB v2\nNgữ cảnh SGK sạch")]
+        GLO["Từ điển Chuẩn & Ma trận\n(grounded_glossary.json, ma_tran_de.json)"]
+        REC["Bộ nhớ Đệm Chống Lặp\n(recent_blueprints.json · 90 ID)"]
+        LMS_DB[("SQLite LMS (lms/storage/lms.db)\nLớp học, Đề thi, Bài nộp, Bảng điểm")]
     end
 
-    CFT --> UI
-    GV --> ASM
-    GV --> IMP
-    IMP --> SAMPLE
-    IMP --> BANK
+    CFT --> LMS_UI
+    LMS_UI -->|Chỉ-đọc + GPU Lock| ASM
+    ST_UI --> ASM
+    ST_UI --> IMP
+    ST_UI --> STU_UI
+    LMS_UI --> LMS_DB
+
     ASM --> SE
-    SE --> SB
-    SE --> RET
-    RET --> VDB
-    RET --> GLO
-    SE & RET --> LLM
+    ASM --> MUT
+    SE & MUT --> SB
+    SE & MUT --> RET
+    RET --> VDB & GLO
+    SE & MUT & RET --> LLM
     LLM --> VAL
     VAL --> SB
-    VAL -->|Đạt chuẩn| ASM
-    VAL -->|Cần sửa| LLM
+    VAL -->|Đạt Rubric C1–C9| ASM
+    VAL -->|Cần hiệu chỉnh| LLM
     ASM --> REC
-    ASM --> EXP
-    HS --> SB
 ```
 
-### Các Trụ Cột Kỹ Thuật Chính:
+### Các Trụ Cột Kỹ Thuật Chính
 
-1. **Bộ sinh Khung bài toán Tham số hóa (`core/symbolic_engine.py` & `core/symbolic_blueprints_ext.py`):**
-   - Sở hữu **157 Blueprint độc nhất** (bao gồm **61** MCQ, **28** TRUE_FALSE, **32** SHORT_ANSWER, **36** ESSAY_CODE) với **285 lượt ánh xạ bài học** phủ kín toàn bộ 17 bài học Chủ đề F (Bài 16 – Bài 32).
-   - Tự động sinh ngẫu nhiên tên biến, phạm vi giá trị biên, xâu ký tự và cấu trúc điều khiển; không bao giờ lặp lại dữ liệu tĩnh.
+1. **Kho 157 Blueprints Tham số hóa (`core/symbolic_engine.py` & `core/symbolic_blueprints_ext.py`):**
+   - Sở hữu **157 Blueprint độc nhất** phủ đều **17 bài học** Chủ đề F (Bài 16–32 SGK Kết nối tri thức): **61 MCQ** | **28 Đúng/Sai** | **32 Trả lời ngắn** | **36 Tự luận lập trình Python**.
+   - Tự động sinh ngẫu nhiên biến số, miền giá trị biên, xâu kí tự và tình huống thực tiễn (điện bậc thang, lọc nhiệt độ cảm biến, kiểm tra mật khẩu, xử lý danh sách/xâu), loại bỏ dữ liệu tĩnh lặp lại.
 
-2. **Môi trường Python Sandbox Cô lập (`core/sandbox.py`):**
-   - Mọi đoạn mã lập trình đều được phân tích cú pháp tĩnh qua `ast.parse()` và thực thi thực tế trong tiến trình con cô lập (`python -I -X utf8`, `timeout=2.0s`).
-   - Kết quả xuất chuẩn (`stdout`) được thu nhận trực tiếp từ máy ảo để làm căn cứ khóa cứng 100% đáp án mẫu và lời giải thích chi tiết, loại trừ hoàn toàn việc mô hình 3B tính nhẩm sai.
+2. **3 Chế độ Sinh Đề Linh hoạt (`core/generator.py` & `core/concept_mutator.py`):**
+   - **Neuro-Symbolic chuẩn (157 Blueprints):** Tốc độ ổn định, hoàn toàn offline, không tốn quota API.
+   - **Lai hạt giống (Seed Mutation):** Dùng Blueprint gốc kết hợp toán tử biến dị để nâng bậc nhận thức (`NB → TH → VD`) và mở rộng bối cảnh.
+   - **Sinh động theo lô + Kiểm chứng ngược (`Batch & Reverse Sandbox`):** Sinh trọn gói theo từng phần (~4 request/đề khi dùng Cloud API), chạy ngược `code_mau` và `verify_exprs` trong Sandbox để chốt lại đáp án và giải thích chuẩn xác.
 
-3. **Cơ chế Kiểm định 2 Tầng (Two-Tier Quality Validation):**
-   - **Tầng 1 – Rule Hard Gate (`core/validator.py`):** Kiểm tra tính hợp lệ cú pháp Python, loại bỏ các thư viện ngoài chương trình, chặn câu hỏi chứa cụm từ rò rỉ đề bài, kiểm tra tính độc lập và đơn trị của các phương án, làm sạch mọi chuỗi chỉ thị prompt rò rỉ trong trích dẫn SGK.
-   - **Tầng 2 – Fuzzy Logic Quality Scoring:** Đánh giá chất lượng sư phạm liên tục trong đoạn $[0.0, 1.0]$ dựa trên 3 trụ cột: Độ gắn kết nguồn ($40\%$), Chất lượng sư phạm ($30\%$) và Độ cân bằng phương án nhiễu ($30\%$).
+3. **Python Sandbox Cô lập & Khóa cứng Lời giải (`core/sandbox.py`):**
+   - Mọi đoạn mã được kiểm tra cú pháp tĩnh bằng `ast.parse()` (whitelist thư viện an toàn, chặn `os`, `sys`, `subprocess`, `open`, `eval`, `exec`) và thực thi cô lập (`timeout=2.0s`).
+   - Kết quả xuất chuẩn (`stdout`) làm căn cứ khóa cứng `verified_explanation` và `verified_tf_explanations`, triệt tiêu **100%** lỗi LLM cỡ nhỏ tính nhẩm sai.
 
-4. **Chống Lặp Xuyên 5 Mã Đề & Xáo Trộn Ngẫu Nhiên Thứ Tự Câu Hỏi:**
-   - Lưu vết tối đa 90 `blueprint_id` của 5 lần sinh gần nhất vào `data/recent_blueprints.json`.
-   - Tự động xáo trộn ngẫu nhiên thứ tự các câu hỏi bên trong từng phần (Phần I, II, III, IV), tạo ra các mã đề có cấu trúc độc lập và khác biệt rõ rệt.
+4. **Kiểm định Rubric 9 Tiêu chí (`C1–C9`) & Chỉ báo Năng lực (`NLc`):**
+   - **3 Cổng bắt buộc (Hard Gates):** `C1_CauTruc_JSON_Schema`, `C2_ThucThi_Sandbox_AST`, `C3_ChongTrung_Va_SachPrompt` (tự động lọc sạch chuỗi chỉ thị prompt hoặc tên riêng rò rỉ trong trích dẫn SGK).
+   - **6 Tiêu chí chất lượng (`C4–C9`):** Bám sát SGK, chuẩn mức độ nhận thức (`NB/TH/VD`), toàn vẹn phương án nhiễu, bối cảnh thực tiễn câu Đúng/Sai tăng dần độ khó `a → b → c → d`, chính xác giải thích và gắn mã chỉ báo năng lực Tin học (`CC1–CS3`).
+   - **Tầng Logic mờ (Fuzzy Quality Score):** Chấm chất lượng sư phạm liên tục trên thang $[0,0; 1,0]$.
 
-5. **Bộ Nạp Đề Kiểm Tra Mẫu Mở Rộng (`core/exam_importer.py`):**
-   - Hỗ trợ giáo viên thả các tệp đề thi mẫu (`.docx`, `.json`, `.txt`, `.md`) vào thư mục `data/sample_exams/` và nạp tự động vào Ngân hàng câu hỏi (`data/question_bank.json`) chỉ bằng 1 cú nhấp chuột trên giao diện Web.
-   - Tuyệt đối giữ nguyên kho vector `data/chroma_db_v2` để bảo đảm độ sạch nguyên bản của ngữ cảnh SGK.
+5. **Nền tảng Web `TinHoc10 LMS` (`lms/`) – Khảo thí Thực chiến:**
+   - **3 phân hệ đầy đủ:**
+     - **Giáo viên (`TEACHER`, mặc định `TS. Đoàn Duy Bình`):** Studio sinh đề AI chạy nền (thanh tiến độ trực tiếp), **xem trước bản in A4 chuẩn gốc**, xuất Word `.docx`, **đưa đề vừa làm xong lên cho học sinh vào làm chỉ với 1 lần bấm**, quản lý lớp & nhập học sinh CSV/XLSX, chấm tay Tự luận Code, biểu đồ phổ điểm & thống kê `NLc`, xuất bảng điểm `.xlsx`/`.csv`.
+     - **Học sinh (`STUDENT`):** Dashboard tiến độ 17 bài học, Kho học liệu Bài 16–32, Phòng thi **Focus Exam Mode** (đồng hồ theo server, tự động lưu nháp, phím tắt `A–D` & `Ctrl+Enter`, chấm bậc thang Đúng/Sai 2025–2026 và chạy thử code Python trong Sandbox).
+     - **Quản trị (`ADMIN`):** Quản lý tài khoản, theo dõi hàng đợi `generation_jobs`, kiểm tra kết nối lõi AI/Ollama, sao lưu CSDL `lms.db`.
+   - **Chia sẻ từ xa thông minh:** Mở web cục bộ `http://127.0.0.1:8000` ngay lập tức, chạy đăng ký **Cloudflare Quick Tunnel** ngầm phía sau rồi **tự động copy link vào Clipboard Windows** để giáo viên gửi ngay cho học sinh.
+
+6. **Quản lý Tài nguyên Biên 4GB VRAM:**
+   - Khóa tuần tự `threading.Lock()` tránh tranh chấp GPU giữa các luồng và tự động giải phóng mô hình (`keep_alive: 0`) ngay sau khi ghép xong đề trong khối `try...finally:`.
 
 ---
 
 ## 📈 Kết Quả Thực Nghiệm & Đối Sánh Hiệu Năng
 
-Thực nghiệm đối sánh được thực hiện trên cùng một hệ thống phần cứng cục bộ (NVIDIA GeForce RTX 3050 4GB VRAM, vi xử lý Intel Core i5, RAM 16GB):
+Thực nghiệm đối sánh (Ablation Study) và đo kiểm trên phần cứng phổ thông (**NVIDIA GeForce RTX 3050 4GB VRAM**, Intel Core i5, RAM 16GB):
 
 ### Bảng 1: Đối sánh 4 Cấu hình Kiến trúc (Ablation Study)
 
@@ -114,7 +123,7 @@ Thực nghiệm đối sánh được thực hiện trên cùng một hệ thố
 | **Config 3: RAG Khóa Bài + 1-Shot** | 41,7% | 41,7% | 75,0% | 6,79s | ~3,8 GB (VRAM Swap) |
 | **Config 4: Neuro-Symbolic Agentic RAG (Đề xuất)** | **100,0%** | **100,0%** | **100,0%** | **4,98s** | **< 3,0 GB (Ổn định)** |
 
-### Bảng 2: Hiệu năng Thực tế Khi Ghép Trọn Bộ Đề (18 Câu – 10,0 Điểm)
+### Bảng 2: Hiệu năng Thực tế Khi Ghép Trọn Bộ Đề Chuẩn (18 Câu – 10,0 Điểm)
 
 | Chỉ số đánh giá | Luồng Thuần LLM Cũ | Luồng Neuro-Symbolic Mới | Mức độ cải thiện |
 | :--- | :---: | :---: | :---: |
@@ -130,49 +139,83 @@ Thực nghiệm đối sánh được thực hiện trên cùng một hệ thố
 
 ```text
 NCKH_A.I_Sinhde_Auto/
-├── app_ui.py                         # Giao diện Web tương tác Streamlit (2 phân hệ: Giáo viên & Học sinh)
-├── launch_public.py                  # Trình khởi chạy kèm đường hầm Cloudflare Tunnel chia sẻ công khai
-├── Start_Share_Web.bat               # Kịch bản khởi động nhanh 1-nhấp chuột trên Windows
-├── Modelfile                         # Cấu hình lượng tử hóa mô hình Ollama (llama3.2_tinhoc10)
-├── requirements.txt                  # Danh mục các thư viện Python cốt lõi của dự án
-├── README.md                         # Báo cáo kỹ thuật và hướng dẫn vận hành hệ thống
+├── Start_TinHoc10_LMS.bat            # Khởi chạy 1-click nền tảng Web LMS (Mở local trước + Cloudflare sau)
+├── Start_Share_Web.bat               # Khởi chạy 1-click giao diện Streamlit kèm Cloudflare Tunnel
+├── app_ui.py                         # Giao diện Web nghiên cứu Streamlit (Giáo viên & Tab Học sinh nhúng)
+├── launch_public.py                  # Trình mở Cloudflare Tunnel & copy link cho giao diện Streamlit
+├── Modelfile                         # Cấu hình khởi tạo mô hình cục bộ Ollama (llama3.2_tinhoc10)
+├── requirements.txt                  # Thư viện Python cho lõi AI & giao diện Streamlit
+├── .env.example                      # Mẫu biến môi trường (Ollama / Cloud API OpenAI-compatible)
+├── CHANGELOG.md                      # Nhật ký thay đổi và phát hành các phiên bản
 ├── LICENSE                           # Giấy phép mã nguồn mở MIT
+├── README.md                         # Tài liệu tổng quan & hướng dẫn vận hành chuẩn NCKH
 │
-├── core/                             # Lõi xử lý Neuro-Symbolic, Agentic RAG & Khảo thí
-│   ├── symbolic_engine.py            # Động cơ ký hiệu gốc: Khung skeleton & điều phối bốc thăm
-│   ├── symbolic_blueprints_ext.py    # Thư viện mở rộng 86 blueprints (tổng 157 blueprints độc nhất)
-│   ├── exam_importer.py              # Bộ quét và nạp đề kiểm tra mẫu (.docx, .json, .txt) vào ngân hàng
-│   ├── generator.py                  # Đồ thị LangGraph điều phối vòng lặp sinh và tự sửa lỗi
-│   ├── validator.py                  # Bộ kiểm định 2 tầng: Tầng 1 Rule Hard Gate & Tầng 2 Logic mờ
-│   ├── retriever.py                  # Bộ truy xuất Evidence Package khóa cứng bài học từ ChromaDB
-│   ├── sandbox.py                    # Môi trường cách ly chạy thử nghiệm mã lệnh Python an toàn
-│   ├── exam_assembler.py             # Bộ ghép đề theo ma trận, phản biện đề exam_critic & xuất Word
-│   ├── ingestion.py                  # Trích xuất văn bản sách, giải mã font và lập chỉ mục Vector DB
-│   ├── drive_form_sync.py            # Đồng bộ chọn lọc mẫu đề và cấu trúc từ Google Drive
-│   └── ocr_onthi.py                  # Xử lý trích xuất văn bản từ các đề thi quét dạng ảnh/PDF
+├── core/                             # Lõi xử lý Neuro-Symbolic, Agentic RAG & Kiểm định
+│   ├── symbolic_engine.py            # Động cơ ký hiệu gốc, bộ lọc mức độ NB/TH/VD & khung đề
+│   ├── symbolic_blueprints_ext.py    # Kho mở rộng đạt tổng 157 Blueprints độc nhất (Bài 16–32)
+│   ├── concept_mutator.py            # Danh mục khái niệm, toán tử nâng bậc & lịch sử biến dị
+│   ├── generator.py                  # Bộ định tuyến Local/Cloud, sinh theo lô Batch & chuẩn hóa JSON
+│   ├── validator.py                  # Kiểm định Rubric 9 tiêu chí (C1–C9), lọc prompt leak & Reverse Sandbox
+│   ├── retriever.py                  # Truy xuất ngữ cảnh SGK từ ChromaDB v2 & từ điển thuật ngữ
+│   ├── sandbox.py                    # Môi trường thực thi Python cô lập AST Gate + subprocess
+│   ├── exam_assembler.py             # Ghép đề, chống lặp LRU 90, xáo trộn câu, giải phóng VRAM & xuất .docx
+│   ├── exam_importer.py              # Bộ bóc tách & nạp đề kiểm tra mẫu (.docx, .json, .txt, .md)
+│   ├── ingestion.py                  # Trích xuất văn bản SGK và lập chỉ mục Vector DB
+│   ├── drive_form_sync.py            # Đồng bộ chọn lọc cấu trúc đề từ Google Drive
+│   └── ocr_onthi.py                  # Hỗ trợ trích xuất văn bản từ đề thi ảnh/PDF
 │
-├── data/                             # Dữ liệu tri thức nền tảng và tệp cấu hình
-│   ├── chroma_db_v2/                 # Cơ sở dữ liệu vector ChromaDB chứa các phân đoạn tri thức sạch
-│   ├── sample_exams/                 # Thư mục lưu trữ các đề thi mẫu của người dùng để nạp thêm
-│   │   └── HUONG_DAN_THEM_DE.txt     # Hướng dẫn thao tác thả đề kiểm tra mẫu
-│   ├── grounded_glossary.json        # Bộ từ điển thuật ngữ lập trình chuẩn hóa
-│   ├── ma_tran_de.json               # Ma trận khung đề thi, thang điểm và bảng ánh xạ chỉ báo năng lực
-│   ├── exam_templates.json           # Khuôn mẫu trình bày cấu trúc câu hỏi và ví dụ mẫu chuẩn
-│   └── recent_blueprints.json        # Bộ nhớ lưu vết 90 blueprint đã sinh chống lặp xuyên 5 đề
+├── lms/                              # Nền tảng Web Học tập & Khảo thí TinHoc10 LMS (FastAPI)
+│   ├── backend/
+│   │   ├── main.py                   # Điểm khởi chạy FastAPI, lifespan & tự động bật Tunnel nền
+│   │   ├── config.py                 # Cấu hình DB, SECRET_KEY, CORE_AI_DIR & storage
+│   │   ├── models.py                 # 10 bảng SQLAlchemy (Users, Classes, Exams, Assignments, Attempts...)
+│   │   ├── auth.py                   # Băm mật khẩu scrypt & session cookie HttpOnly (SameSite=Lax)
+│   │   ├── core_adapter.py           # Lớp bọc chỉ-đọc tới core/ kèm threading.Lock() bảo vệ GPU
+│   │   ├── job_queue.py              # Hàng đợi sinh đề nền & bảo toàn vị trí khối code xen kẽ
+│   │   ├── preview_a4.py             # Kết xuất bản xem trước A4 trắng đen chuẩn gốc (kèm đáp án & NLc)
+│   │   ├── code_grader.py            # Chấm code Python của học sinh qua AST whitelist + subprocess
+│   │   ├── scoring.py                # Chấm MCQ, Đúng/Sai bậc thang 2025–2026 & Trả lời ngắn
+│   │   ├── tunnel_manager.py         # Quản lý Cloudflare Tunnel & tự động copy link vào Clipboard
+│   │   ├── seed.py                   # Dữ liệu khởi tạo (TS. Đoàn Duy Bình, lớp 10A1, 17 bài học, đề mẫu)
+│   │   └── routers/                  # auth, exam, teacher, student, study, admin, tunnel
+│   ├── static/                       # Giao diện Neo-Brutalist Bento (theme.css, layout.css, assign_modal.js...)
+│   ├── templates/                    # 11 trang HTML5 theo 3 vai trò + trang in A4
+│   ├── storage/                      # CSDL SQLite (lms.db), tệp .docx/.xlsx xuất ra & uploads
+│   ├── scripts/                      # launch_lms.py & start_lms.bat
+│   ├── requirements.txt              # Thư viện riêng cho FastAPI LMS
+│   └── README.md                     # Hướng dẫn chi tiết riêng cho phân hệ LMS
 │
-├── experiments/                      # Nhật ký thực nghiệm, bảng số liệu và đề thi mẫu
-│   ├── run_ablation.py               # Kịch bản tự động chạy đối sánh 4 cấu hình thực nghiệm
-│   ├── auto_exam_audit.py            # Kịch bản kiểm toán độc lập chất lượng 8 tiêu chuẩn đề thi
-│   ├── logger.py                     # Trình ghi vết tự động thông số hệ thống ra tệp CSV
-│   ├── ablation_results.xlsx         # Bảng tổng hợp số liệu chi tiết thực nghiệm đối sánh
-│   ├── ablation_charts.png           # Biểu đồ trực quan hóa kết quả 3 tiêu chí thực nghiệm
-│   ├── system_logs.csv               # Tệp nhật ký lưu vết chi tiết từng lượt suy luận của hệ thống
-│   └── sample_exam_neuro_symbolic.docx # Tệp Word đề thi mẫu 18 câu kèm hướng dẫn chấm hoàn chỉnh
+├── student_module/                   # Phân hệ Học sinh Gia sư Socratic 3 Tầng & Cá nhân hóa NLc
+│   ├── app_student.py                # Điểm chạy độc lập trên Streamlit
+│   ├── adaptive/                     # Động cơ làm chủ kiến thức & gợi ý luyện tập (Bài 16–32 × NLc)
+│   ├── tutoring/                     # Máy trạng thái S0–S6 & bộ lọc chống rò rỉ đáp án 3 lớp
+│   ├── sandbox/                      # Cổng kiểm tra AST & chấm tự động
+│   ├── experiments/                  # Kịch bản đánh giá Exp 1–5 & xuất CSV chuẩn SPSS
+│   ├── tests/                        # Bộ kiểm thử đơn vị (unittest)
+│   └── README.md                     # Tài liệu triển khai phân hệ học sinh
 │
-└── docs/                             # Báo cáo học thuật và tài liệu thiết kế kỹ thuật
-    ├── bao_cao_ky_thuat_IMRAD.md     # Bản thảo báo cáo kỹ thuật theo cấu trúc IMRAD quốc tế
-    ├── bao_cao_khac_phuc_loi.md      # Nhật ký chi tiết phát hiện và khắc phục các vấn đề kỹ thuật
-    └── system_diagrams.md            # 6 sơ đồ kiến trúc hệ thống chuẩn xác theo mã nguồn
+├── data/                             # Kho tri thức nền tảng & dữ liệu ngân hàng câu hỏi
+│   ├── chroma_db_v2/                 # Vector Database ChromaDB chứa tri thức SGK Tin học 10 – KNTT
+│   ├── sample_exams/                 # Thư mục thả đề kiểm tra mẫu để nạp bổ sung
+│   ├── grounded_glossary.json        # Từ điển thuật ngữ lập trình Python chuẩn hóa
+│   ├── ma_tran_de.json               # Ma trận khung đề thi & bảng ánh xạ chỉ báo năng lực NLc
+│   ├── exam_templates.json           # Khuôn mẫu trình bày câu hỏi chuẩn
+│   └── recent_blueprints.json        # Bộ nhớ đệm 90 blueprint gần nhất chống lặp xuyên 5 đề
+│
+├── experiments/                      # Kịch bản và kết quả thực nghiệm đối sánh (Ablation & Audit)
+│   ├── run_ablation.py               # Đối sánh tự động 4 cấu hình hệ thống
+│   ├── auto_exam_audit.py            # Kiểm toán độc lập chất lượng đề thi
+│   ├── logger.py                     # Trình ghi vết thông số hệ thống ra CSV
+│   ├── ablation_results.xlsx         # Bảng số liệu tổng hợp thực nghiệm
+│   ├── ablation_charts.png           # Biểu đồ trực quan hóa kết quả đối sánh
+│   └── system_logs.csv               # Nhật ký thực nghiệm
+│
+├── docs/                             # Báo cáo học thuật & sơ đồ kiến trúc hệ thống
+│   ├── bao_cao_ky_thuat_IMRAD.md     # Báo cáo kỹ thuật theo chuẩn IMRAD
+│   ├── bao_cao_khac_phuc_loi.md      # Nhật ký khắc phục các lỗi kỹ thuật
+│   └── system_diagrams.md            # Bộ 6 sơ đồ kiến trúc Mermaid tiếng Việt
+│
+└── tools/                            # Công cụ hỗ trợ (cloudflared.exe, kịch bản tạo báo cáo Word)
 ```
 
 ---
@@ -181,83 +224,105 @@ NCKH_A.I_Sinhde_Auto/
 
 ### 1. Yêu cầu hệ thống
 - **Hệ điều hành:** Windows 10/11 (64-bit), macOS hoặc Linux.
-- **Python:** Phiên bản 3.10 hoặc 3.11.
-- **Phần cứng:** GPU NVIDIA hỗ trợ CUDA với tối thiểu **4GB VRAM** (hệ thống đã kiểm thử ổn định trên RTX 3050).
-- **Ollama:** Cài đặt dịch vụ Ollama cục bộ từ [ollama.ai](https://ollama.ai/).
+- **Python:** Phiên bản `3.10` hoặc `3.11+`.
+- **Phần cứng:** GPU NVIDIA hỗ trợ CUDA với tối thiểu **4GB VRAM** (đã kiểm thử ổn định trên RTX 3050). Nếu dùng chế độ **Cloud API (OpenAI-compatible)** trong Studio, máy không cần GPU mạnh.
+- **Ollama:** Cài đặt dịch vụ Ollama cục bộ tại [ollama.ai](https://ollama.ai/).
 
-### 2. Thiết lập môi trường Python
-
-Mở PowerShell hoặc Terminal tại thư mục dự án:
+### 2. Thiết lập môi trường & Thư viện
 
 ```powershell
-# Di chuyển vào thư mục dự án
+# 1. Di chuyển vào thư mục dự án
 cd D:\AI_Agent_NCKH
 
-# Khởi tạo môi trường ảo
+# 2. Tạo và kích hoạt môi trường ảo
 python -m venv venv
-
-# Kích hoạt môi trường ảo
-# Trên Windows:
 .\venv\Scripts\activate
-# Trên Linux/macOS:
-source venv/bin/activate
+# (Trên Linux/macOS: source venv/bin/activate)
 
-# Cài đặt danh mục thư viện
+# 3. Cài đặt thư viện lõi AI & thư viện cho Web LMS
 pip install -r requirements.txt
+pip install -r lms\requirements.txt
 ```
 
-### 3. Khởi tạo mô hình ngôn ngữ cục bộ
+*(Tùy chọn)* Nếu muốn cấu hình sẵn biến môi trường cho Cloud API, sao chép tệp mẫu:
 
-Đảm bảo dịch vụ Ollama đang hoạt động, sau đó tải mô hình cơ sở và khởi tạo mô hình chuyên biệt:
+```powershell
+Copy-Item .env.example .env
+```
+
+### 3. Khởi tạo mô hình ngôn ngữ cục bộ (Ollama)
 
 ```bash
-# Tải mô hình nền tảng
+# Tải mô hình nền tảng và mô hình nhúng vector
 ollama pull llama3.2:3b
 ollama pull nomic-embed-text:latest
 
-# Khởi tạo mô hình chuyên môn hóa từ Modelfile
+# Khởi tạo mô hình chuyên môn hóa Tin học 10 từ Modelfile
 ollama create llama3.2_tinhoc10 -f Modelfile
 ```
 
-### 4. Khởi chạy ứng dụng
+### 4. Khởi chạy hệ thống
 
-#### Lựa chọn A – Khởi chạy cục bộ (Local Web UI):
-```bash
+#### Lựa chọn A – Nền tảng Web `TinHoc10 LMS` đầy đủ (Khuyên dùng)
+Nhấp đúp tệp **`Start_TinHoc10_LMS.bat`** ngay tại thư mục gốc (hoặc chạy trong PowerShell):
+
+```powershell
+cd D:\AI_Agent_NCKH
+.\Start_TinHoc10_LMS.bat
+```
+
+- Trình duyệt mở ngay lập tức địa chỉ cục bộ **`http://127.0.0.1:8000`** mà không phải chờ đợi.
+- Tiến trình **Cloudflare Quick Tunnel** tự động đăng ký đường dẫn công khai ở chế độ nền sau vài giây, hiển thị ngay trên thanh trạng thái giao diện Giáo viên và **tự động copy vào Clipboard Windows** (chỉ cần nhấn `Ctrl + V` để gửi cho học sinh vào làm bài).
+
+**Tài khoản Demo Local khởi tạo sẵn trong `lms/`:**
+
+| Vai trò | Email | Mật khẩu mặc định | Ghi chú |
+| :--- | :--- | :--- | :--- |
+| **Giáo viên (`TEACHER`)** | `gv.tinhoc@tinhoc10.edu.vn` | `Teacher@123` | **TS. Đoàn Duy Bình** – Phụ trách lớp `10A1` (mã lớp `TIN10A1`) |
+| **Học sinh (`STUDENT`)** | `hs01@tinhoc10.edu.vn` .. `hs08@tinhoc10.edu.vn` | `Student@123` | `hs01`–`hs06` có sẵn bài nộp mẫu; HS mới có thể tự đăng ký với mã lớp `TIN10A1` |
+| **Quản trị (`ADMIN`)** | `admin@tinhoc10.edu.vn` | `Admin@123` | Quản lý tài khoản, hàng đợi AI và sao lưu `lms.db` |
+
+> **Lưu ý bảo mật:** Vui lòng đổi các mật khẩu mặc định và thiết lập `SECRET_KEY` riêng trong `lms/.env` trước khi triển khai công khai lâu dài.
+
+#### Lựa chọn B – Giao diện Nghiên cứu Streamlit (`app_ui.py`)
+
+```powershell
+# Chạy cục bộ tại http://localhost:8501
 streamlit run app_ui.py
-```
-Truy cập trình duyệt tại địa chỉ: `http://localhost:8501`.
 
-#### Lựa chọn B – Khởi chạy chia sẻ từ xa qua Internet (Cloudflare Tunnel):
-Chỉ cần nhấp đúp tệp **`Start_Share_Web.bat`** (trên Windows) hoặc thực hiện lệnh:
-```bash
-python launch_public.py
+# Hoặc chạy kèm Cloudflare Tunnel (1-click trên Windows):
+.\Start_Share_Web.bat
 ```
-Hệ thống sẽ tự động khởi động Streamlit và tạo đường dẫn công khai bảo mật dạng `https://<random-id>.trycloudflare.com` để các thành viên khác có thể truy cập thử nghiệm từ xa trên điện thoại hoặc máy tính khác.
+
+#### Lựa chọn C – Chạy độc lập & Kiểm thử Phân hệ Học sinh (`student_module/`)
+
+```powershell
+# Chạy cổng luyện tập Socratic độc lập
+streamlit run student_module/app_student.py
+
+# Chạy toàn bộ bộ kiểm thử đơn vị của student_module
+python -B -m unittest discover -s student_module/tests -p "test_*.py" -v
+```
 
 ---
 
-## 📝 Nhật Ký Cập Nhật (Changelog)
+## 📝 Nhật Ký Cập Nhật & Giấy Phép
 
-Toàn bộ lịch sử nâng cấp và ghi chú phát hành qua các phiên bản được lưu trữ chi tiết tại tệp [CHANGELOG.md](CHANGELOG.md).
-
----
-
-## 📜 Giấy Phép (License)
-
-Dự án được phân phối theo giấy phép mã nguồn mở **MIT License**. Xem chi tiết tại tệp [LICENSE](LICENSE).
+- Toàn bộ lịch sử phát hành các phiên bản được lưu trữ tại [CHANGELOG.md](CHANGELOG.md).
+- Dự án được phân phối theo giấy phép mã nguồn mở **MIT License** ([LICENSE](LICENSE)).
 
 ---
 
 ## 📑 Trích Dẫn Khoa Học (BibTeX)
 
-Nếu bạn sử dụng mã nguồn, kiến trúc hệ thống hoặc dữ liệu thực nghiệm từ dự án này trong các nghiên cứu khoa học, vui lòng trích dẫn theo định dạng sau:
+Nếu bạn tham khảo mã nguồn, kiến trúc hệ thống hoặc dữ liệu thực nghiệm từ dự án này trong các công trình nghiên cứu, vui lòng trích dẫn:
 
 ```bibtex
 @misc{nckh_ai_sinhde_2026,
   author = {Trần Minh Nhật and Phạm Kỳ Hải and Nguyễn Hữu Lộc},
-  title = {Hệ thống AI Agent cục bộ kết hợp kiến trúc Neuro-Symbolic hỗ trợ sinh và kiểm định đề kiểm tra Tin học 10 – Chủ đề F},
-  howpublished = {Đề tài Nghiên cứu Khoa học Sinh viên, Khoa Toán - Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng},
-  advisor = {Đoàn Duy Bình},
+  title = {Hệ thống AI Agent cục bộ kết hợp kiến trúc Neuro-Symbolic hỗ trợ sinh, kiểm định đề và khảo thí Tin học 10 – Chủ đề F},
+  howpublished = {Đề tài Nghiên cứu Khoa học Sinh viên, Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng},
+  advisor = {TS. Đoàn Duy Bình},
   year = {2026},
   url = {https://github.com/TrAn-MInh-NhAt/NCKH_A.I_Sinhde_Auto}
 }
