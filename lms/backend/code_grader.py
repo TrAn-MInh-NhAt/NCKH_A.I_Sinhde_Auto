@@ -88,7 +88,7 @@ def run_student_code_isolated(
     out_raw = sb_res.stdout or ""
     out_bytes = out_raw.encode("utf-8", errors="replace")
     truncated = len(out_bytes) > MAX_STDOUT_BYTES
-    stdout_str = out_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace").strip()
+    stdout_str = out_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace").rstrip("\r\n")
     if truncated:
         stdout_str += "\n...(đã cắt ở giới hạn 4KB)"
 
@@ -331,9 +331,48 @@ def _is_pure_literal_print_hardcode(code: str) -> bool:
     return has_print
 
 
+def _normalize_test_cases_input(test_cases: list[dict[str, Any]] | dict[str, Any] | None) -> list[dict[str, Any]]:
+    """
+    Chuẩn hóa cả 2 cấu trúc `test_cases_json`:
+    1) `list[dict]` (cấu trúc chuẩn hiện hành của `job_queue.py` và `seed.py`).
+    2) `dict` dạng `{"oracle_mode": ..., "entry_function": ..., "visible_tests": [...], "hidden_tests": [...]}`
+       (được nhánh tương thích trong `student_router.py` và `scoring.py` hỗ trợ).
+    """
+    if isinstance(test_cases, dict):
+        omode = str(test_cases.get("oracle_mode") or test_cases.get("grading_mode") or "").strip()
+        shared_meta = {
+            "grading_mode": omode or "stdin_stdout",
+            "entry_function": str(test_cases.get("entry_function") or ""),
+            "input_var_names": list(test_cases.get("input_var_names") or ()),
+            "allowed_imports": list(test_cases.get("allowed_imports") or ("math",)),
+            "allow_global": bool(test_cases.get("allow_global", True)),
+            "allow_try_except": bool(test_cases.get("allow_try_except", False)),
+            "ast_rubric_checks": dict(test_cases.get("ast_rubric_checks") or {}),
+            "blueprint_id": str(test_cases.get("blueprint_id") or ""),
+            "bai_hoc": str(test_cases.get("bai_hoc") or "Bài 26"),
+        }
+        flattened: list[dict[str, Any]] = []
+        for vis in test_cases.get("visible_tests") or []:
+            if isinstance(vis, dict):
+                row = {**shared_meta, **vis, "is_hidden": False}
+                if omode:
+                    row.setdefault("grading_mode", omode)
+                flattened.append(row)
+        for hid in test_cases.get("hidden_tests") or []:
+            if isinstance(hid, dict):
+                row = {**shared_meta, **hid, "is_hidden": True}
+                if omode:
+                    row.setdefault("grading_mode", omode)
+                flattened.append(row)
+        return flattened
+    if isinstance(test_cases, list):
+        return [tc for tc in test_cases if isinstance(tc, dict)]
+    return []
+
+
 def grade_code_submission(
     code: str,
-    test_cases: list[dict[str, Any]],
+    test_cases: list[dict[str, Any]] | dict[str, Any],
     max_points: float = 1.0,
     *,
     include_hidden: bool = True,
@@ -341,10 +380,11 @@ def grade_code_submission(
     """
     Chấm mã Python theo danh sách `test_cases`:
     - Fail-closed khi `test_cases` rỗng (`score = 0.0`, `MANUAL_GRADING_REQUIRED`).
-    - Tự động ủy quyền sang `AutoGrader` cho toàn bộ 36 Blueprints Oracle (`legacy_var_override`, `function_call`).
+    - Tự động ủy quyền sang `AutoGrader` cho toàn bộ 36 Blueprints Oracle (`legacy_var_override`, `function_call`),
+      hỗ trợ cả `list[dict]` lẫn `dict` (`oracle_mode`).
     - Tương thích ngược 100% với định dạng `{input, expected_output, is_hidden}` có sẵn trong `seed.py` / `lms.db`.
     """
-    raw_cases = [tc for tc in (test_cases or []) if isinstance(tc, dict)]
+    raw_cases = _normalize_test_cases_input(test_cases)
     cases = [tc for tc in raw_cases if include_hidden or not tc.get("is_hidden", False)]
     if not cases:
         return {

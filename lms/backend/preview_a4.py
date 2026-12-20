@@ -19,9 +19,12 @@ def _is_python_line(line: str, prev_was_code: bool = False) -> bool:
             return False
     if prev_was_code and (raw.startswith("    ") or raw.startswith("\t")):
         return True
-    if s.startswith(("def ", "for ", "while ", "if ", "elif ", "else:", "print(", "return ", "import ", "from ", "#")):
+    if s.startswith(("def ", "for ", "while ", "if ", "elif ", "else:", "try:", "except ", "except:", "global ", "print(", "return ", "return", "import ", "from ", "#")):
         return True
-    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*(?:=|\+=|-=|\*=|/=|//=|%=)", s):
+    if re.match(
+        r"^[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*(?:\s*\[[^\]]+\])*)*\s*(?:=|\+=|-=|\*=|/=|//=|%=)",
+        s,
+    ):
         return True
     if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*\([^\n]*\)\s*$", s):
         return True
@@ -32,7 +35,7 @@ def _is_python_line(line: str, prev_was_code: bool = False) -> bool:
 
 def _format_mixed_html(text: str, prefix_bold: str = "") -> str:
     """Chuyển văn bản hỗn hợp (tiếng Việt + mã Python) thành HTML đen trắng chuẩn in ấn A4."""
-    cleaned = str(text or "").replace("```python", "").replace("```py", "").replace("```", "").replace("\r\n", "\n").strip()
+    cleaned = str(text or "").replace("\r\n", "\n").strip()
     if "\\n" in cleaned and "\n" not in cleaned:
         cleaned = cleaned.replace("\\n", "\n")
 
@@ -41,6 +44,7 @@ def _format_mixed_html(text: str, prefix_bold: str = "") -> str:
     code_buf: list[str] = []
     prefix_used = False
     prev_was_code = False
+    in_fence = False
 
     def _flush_code() -> None:
         if code_buf:
@@ -49,9 +53,24 @@ def _format_mixed_html(text: str, prefix_bold: str = "") -> str:
             code_buf.clear()
 
     for raw_line in lines:
-        if not raw_line.strip():
+        stripped_line = raw_line.strip()
+        if re.match(r"^```(?:python|py)?\s*$", stripped_line, flags=re.IGNORECASE):
+            if in_fence:
+                _flush_code()
+                in_fence = False
+                prev_was_code = False
+            else:
+                if prefix_bold and not prefix_used:
+                    parts.append(f'<p class="q-line"><b>{html.escape(prefix_bold.strip())}</b></p>')
+                    prefix_used = True
+                in_fence = True
+                prev_was_code = True
             continue
-        if _is_python_line(raw_line, prev_was_code=prev_was_code):
+        if not stripped_line:
+            if in_fence and code_buf:
+                code_buf.append("")
+            continue
+        if in_fence or _is_python_line(raw_line, prev_was_code=prev_was_code):
             if prefix_bold and not prefix_used:
                 parts.append(f'<p class="q-line"><b>{html.escape(prefix_bold.strip())}</b></p>')
                 prefix_used = True
@@ -63,7 +82,7 @@ def _format_mixed_html(text: str, prefix_bold: str = "") -> str:
             if prefix_bold and not prefix_used:
                 prefix_html = f"<b>{html.escape(prefix_bold)}</b>"
                 prefix_used = True
-            parts.append(f'<p class="q-line">{prefix_html}{html.escape(raw_line.strip())}</p>')
+            parts.append(f'<p class="q-line">{prefix_html}{html.escape(stripped_line)}</p>')
             prev_was_code = False
 
     _flush_code()

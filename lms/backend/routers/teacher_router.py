@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,7 @@ from backend.models import (
     User,
     utcnow,
 )
+from backend.routers.student_router import finalize_attempt_if_expired
 from backend.schemas import (
     AssignmentCreateRequest,
     ClassCreateRequest,
@@ -112,6 +114,14 @@ def teacher_dashboard(
         .all()
     )
     open_assignments = [a for a in raw_open_assignments if _is_assignment_owned_by(a, current_user)]
+    expired_in_progress = (
+        db.query(Attempt)
+        .filter(Attempt.status == "IN_PROGRESS", Attempt.deadline_at <= now)
+        .all()
+    )
+    for exp_att in expired_in_progress:
+        if exp_att.assignment is not None and _is_assignment_owned_by(exp_att.assignment, current_user):
+            finalize_attempt_if_expired(db, exp_att)
     raw_submitted_attempts = (
         db.query(Attempt)
         .filter(Attempt.status.in_(["SUBMITTED", "GRADED", "AUTO_SUBMITTED"]))
@@ -139,6 +149,7 @@ def teacher_dashboard(
         q = ans.question
         if not q:
             continue
+        clean_preview = re.sub(r"\s*\[\[CODE_BLOCK\]\]\s*", " [Mã Python] ", q.stem_html or "").strip()[:90]
         st = q_stats.setdefault(
             q.id,
             {
@@ -148,7 +159,7 @@ def teacher_dashboard(
                 "lesson": q.lesson,
                 "q_type": q.q_type,
                 "cognitive_level": q.cognitive_level,
-                "stem_preview": (q.stem_html or "")[:90],
+                "stem_preview": clean_preview,
                 "total": 0,
                 "wrong": 0,
             },
@@ -335,6 +346,7 @@ async def import_students_csv_xlsx(
     created = 0
     updated = 0
     skipped_non_student = 0
+    skipped_other_class = 0
     default_pw = hash_password("Student@123")
     for r in rows:
         email = (r.get("email") or "").strip().lower()
@@ -350,6 +362,16 @@ async def import_students_csv_xlsx(
             # Chặn ghi đè class_id / student_code lên tài khoản ADMIN hoặc TEACHER
             if existing.role.upper() != "STUDENT":
                 skipped_non_student += 1
+                continue
+            # Chặn Cross-Teacher Student Hijacking: giáo viên khác không được cướp học sinh đang thuộc lớp của GV khác
+            if (
+                current_user.role.upper() != "ADMIN"
+                and existing.class_id is not None
+                and existing.class_id != cls.id
+                and existing.classroom is not None
+                and existing.classroom.teacher_id not in (None, current_user.id)
+            ):
+                skipped_other_class += 1
                 continue
             existing.class_id = cls.id
             if scode:
@@ -374,6 +396,7 @@ async def import_students_csv_xlsx(
         "created": created,
         "updated": updated,
         "skipped_non_student": skipped_non_student,
+        "skipped_other_class": skipped_other_class,
     }
 
 
@@ -388,6 +411,8 @@ def list_assignments(
     for a in items:
         if not _is_assignment_owned_by(a, current_user):
             continue
+        for att in a.attempts:
+            finalize_attempt_if_expired(db, att)
         state = "UPCOMING" if now < a.open_at else ("CLOSED" if now > a.close_at else "OPEN")
         submitted = [att for att in a.attempts if att.status in ("SUBMITTED", "GRADED", "AUTO_SUBMITTED")]
         out.append({
@@ -496,6 +521,8 @@ def assignment_submissions(
         .order_by(Attempt.submitted_at.desc(), Attempt.id.desc())
         .all()
     )
+    for a in attempts:
+        finalize_attempt_if_expired(db, a)
     rows = []
     for a in attempts:
         st = a.student
@@ -539,6 +566,7 @@ def teacher_attempt_detail(
         raise HTTPException(status_code=404, detail="Không tìm thấy bài làm.")
     if att.assignment is not None:
         _assert_assignment_owner(att.assignment, current_user)
+    finalize_attempt_if_expired(db, att)
     ans_map = {a.question_id: a for a in att.answers}
     items = []
     for q in sorted(att.assignment.exam.questions, key=lambda x: x.order_index):
@@ -625,6 +653,8 @@ def assignment_analytics(
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài giao.")
     _assert_assignment_owner(assign, current_user)
+    for a in assign.attempts:
+        finalize_attempt_if_expired(db, a)
     submitted = [
         a for a in assign.attempts
         if a.status in ("SUBMITTED", "GRADED", "AUTO_SUBMITTED") and a.total_score is not None
@@ -712,6 +742,8 @@ def export_assignment_scores(
         .order_by(Attempt.id.asc())
         .all()
     )
+    for a in attempts:
+        finalize_attempt_if_expired(db, a)
     headers = ["STT", "Mã HS", "Họ và tên", "Lớp", "Lần thi", "Trạng thái", "Tổng điểm", "Chuyển tab", "Thời gian nộp", "Nhận xét GV"]
     data_rows = []
     for idx, a in enumerate(attempts, 1):

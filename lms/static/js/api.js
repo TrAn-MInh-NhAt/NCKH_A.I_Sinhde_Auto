@@ -85,6 +85,7 @@ export function isLoopbackHost(hostname = location.hostname) {
 export function renderSafeInlineMd(str) {
   const safe = esc(str ?? "");
   return safe
+    .replace(/^#{2,6}\s+([^\n]+)$/gm, "<strong>$1</strong>")
     .replace(
       /`([^`\n]+)`/g,
       '<code class="mono" style="background:var(--bg-subtle); padding:1px 5px; border-radius:4px; border:1px solid var(--border-soft); font-size:0.92em;">$1</code>'
@@ -96,6 +97,8 @@ function _looksLikePythonLine(line) {
   const raw = String(line || "");
   const trimmed = raw.trim();
   if (!trimmed) return false;
+  if (/^#{2,6}\s+/.test(trimmed)) return false;
+  if (/^(?:[-*•]|\d+\.)\s+/.test(trimmed)) return false;
   if (/^( {2,}|\t)/.test(raw)) return true;
   if (/^(def |for |while |if |elif |else:|try:|except\b|print\s*\(|return\b|import |from |global )/.test(trimmed)) {
     return true;
@@ -110,7 +113,7 @@ function _looksLikePythonLine(line) {
   if (/^[a-zA-Z_][a-zA-Z0-9_.]*\s*\(.*\)\s*$/.test(trimmed)) {
     return true;
   }
-  if (/^#/.test(trimmed)) return true;
+  if (/^#(?!#)/.test(trimmed)) return true;
   return false;
 }
 
