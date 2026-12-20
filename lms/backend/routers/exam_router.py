@@ -185,6 +185,12 @@ def core_status(_user: User = Depends(require_roles("TEACHER", "ADMIN"))):
 def test_cloud_api(payload: CloudLLMConfigInput, _user: User = Depends(require_roles("TEACHER", "ADMIN"))):
     cfg = payload.model_dump()
     cfg["backend"] = "cloud"
+    raw_url = str(cfg.get("base_url") or "").strip()
+    if raw_url:
+        try:
+            cfg["base_url"] = validate_safe_public_https_url(raw_url)
+        except SSRFBlockedError as exc:
+            return {"ok": False, "latency_ms": 0.0, "model": str(cfg.get("model_id") or ""), "message": str(exc)}
     return test_cloud_connection_via_core(cfg)
 
 
@@ -192,6 +198,12 @@ def test_cloud_api(payload: CloudLLMConfigInput, _user: User = Depends(require_r
 def list_cloud_models(payload: CloudLLMConfigInput, _user: User = Depends(require_roles("TEACHER", "ADMIN"))):
     cfg = payload.model_dump()
     cfg["backend"] = "cloud"
+    raw_url = str(cfg.get("base_url") or "").strip()
+    if raw_url:
+        try:
+            cfg["base_url"] = validate_safe_public_https_url(raw_url)
+        except SSRFBlockedError as exc:
+            return {"ok": False, "models": [], "message": str(exc)}
     return list_cloud_models_via_core(cfg)
 
 

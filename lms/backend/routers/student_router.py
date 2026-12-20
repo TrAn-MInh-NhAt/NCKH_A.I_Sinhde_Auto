@@ -84,7 +84,7 @@ def _remap_mcq_explanation_labels(explanation: str, inv_map: dict[str, str]) -> 
     return pattern.sub(_repl, text)
 
 
-def _finalize_attempt_if_expired(db: Session, attempt: Attempt) -> bool:
+def finalize_attempt_if_expired(db: Session, attempt: Attempt) -> bool:
     if attempt.status == "IN_PROGRESS" and utcnow() >= attempt.deadline_at:
         attempt.status = "AUTO_SUBMITTED"
         attempt.submitted_at = utcnow()
@@ -92,6 +92,9 @@ def _finalize_attempt_if_expired(db: Session, attempt: Attempt) -> bool:
         db.commit()
         return True
     return False
+
+
+_finalize_attempt_if_expired = finalize_attempt_if_expired
 
 
 @router.get("/dashboard")

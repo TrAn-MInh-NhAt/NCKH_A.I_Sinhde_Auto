@@ -1449,6 +1449,201 @@ print("SUBPROCESS_RQ3_ISOLATION_OK")
         self.assertNotIn("chromadb", sys.modules)
         self.assertNotIn("langchain_community", sys.modules)
 
+    def test_18_teacher_expired_attempt_finalization_dict_oracle_a4_fence_and_csv_hijack_guard(self) -> None:
+        """
+        Kiểm định hồi quy toàn bộ các lỗi góc biên phát hiện ở vòng phản biện v6:
+        1) Tự động chốt bài quá hạn (`finalize_attempt_if_expired`) ngay trên các endpoint Giáo viên
+           (`/submissions`, `/analytics`, `/export`, `/dashboard`) kể cả khi học sinh không đăng nhập lại;
+           đồng thời không rò rỉ placeholder `[[CODE_BLOCK]]` trên `hardest_questions`.
+        2) `grade_code_submission()` tương thích hoàn toàn với cả `dict` dạng `{"oracle_mode": ...}`.
+        3) Bản xem trước in A4 (`preview_a4._format_mixed_html`) giữ nguyên khối mã Python có phép gán chỉ số
+           danh sách `ds[1] = 12`, gán bộ `a, b = 3, 5` và từ khóa `global`.
+        4) `/api/socratic/sandbox/run` giữ nguyên khoảng trắng đầu dòng 1 (ví dụ tháp sao `'  *'`), áp trần
+           `MAX_CODE_LEN = 16KB`, `MAX_STDOUT_BYTES = 4KB`, và làm sạch `"6DL"` ở cả gợi ý Tầng 3.
+        5) Chặn Giáo viên 2 chiếm đoạt học sinh đang thuộc lớp Giáo viên 1 qua CSV Import (`skipped_other_class`).
+        """
+        from backend.models import Attempt, AttemptAnswer
+        from backend.preview_a4 import _format_mixed_html
+        from student_module.api.lms_bridge_router import _clean_verified_solution_ocr
+
+        # (2) Dict-shaped oracle_mode grading
+        oracle_dict_suite = {
+            "oracle_mode": "function_call",
+            "entry_function": "tong_hai_so",
+            "visible_tests": [
+                {"name": "vis_1", "call_args": [3, 4], "expected_return": 7},
+                {"name": "vis_2", "call_args": [10, 5], "expected_return": 15},
+            ],
+            "hidden_tests": [
+                {"name": "hid_1", "call_args": [0, 0], "expected_return": 0},
+                {"name": "hid_2", "call_args": [-2, 8], "expected_return": 6},
+            ],
+        }
+        g_dict_ok = grade_code_submission(
+            "def tong_hai_so(a, b):\n    return a + b\n",
+            oracle_dict_suite,
+            max_points=1.0,
+        )
+        self.assertEqual(g_dict_ok["status"], "PASS")
+        self.assertEqual(g_dict_ok["score"], 1.0)
+        self.assertEqual(g_dict_ok["passed"], 4)
+
+        # (3) A4 preview fenced code block with ds[1] = 12 & tuple assignment
+        a4_html = _format_mixed_html(
+            "Cho đoạn chương trình:\n```python\nds = [5, 10, 15]\nds[1] = 12\na, b = 1, 2\nprint(ds, a + b)\n```\nKết quả là gì?",
+            prefix_bold="Câu 1. ",
+        )
+        self.assertEqual(a4_html.count('<pre class="py-code">'), 1, a4_html)
+        self.assertIn("ds[1] = 12", a4_html)
+        self.assertNotIn('<p class="q-line">ds[1] = 12</p>', a4_html)
+
+        # (4) Tier-3 solution OCR cleanup helper
+        cleaned_sol = _clean_verified_solution_ocr(
+            {
+                "trich_dan_sgk": "Biểu thức điều kiện nhận giá trị Đúng hoặc 6DL (SGK trang 102).",
+                "verified_explanation": "Nhánh else chạy khi điều kiện là 6DL.",
+            }
+        )
+        self.assertNotIn("6DL", cleaned_sol["trich_dan_sgk"])
+        self.assertNotIn("6DL", cleaned_sol["verified_explanation"])
+
+        # (1) & (5) Teacher auto-finalization of expired IN_PROGRESS attempt + CSV student hijack guard
+        with self.TestSessionLocal() as db:
+            ex = db.query(Exam).first()
+            cls1 = db.query(ClassRoom).order_by(ClassRoom.id.asc()).first()
+            stu1 = db.query(User).filter(User.email == "hs01@tinhoc10.edu.vn").first()
+            stu1.class_id = cls1.id
+            q_first = sorted(ex.questions, key=lambda x: x.order_index)[0]
+            orig_stem = q_first.stem_html
+            q_first.stem_html = "Cho đoạn code sau:\n[[CODE_BLOCK]]\nKết quả in ra là gì?"
+            corr_first = json.loads(q_first.correct_answer_json or "{}")
+
+            exp_assign = Assignment(
+                exam_id=ex.id,
+                class_id=cls1.id,
+                title="Bài thi hết giờ chưa bấm nộp kiểm thử luồng GV",
+                open_at=datetime.utcnow() - timedelta(hours=3),
+                close_at=datetime.utcnow() - timedelta(minutes=20),
+                duration_min=15,
+                max_attempts=1,
+                shuffle_questions=False,
+                shuffle_options=False,
+                show_result_mode="AFTER_CLOSE",
+            )
+            db.add(exp_assign)
+            db.flush()
+            exp_att = Attempt(
+                assignment_id=exp_assign.id,
+                student_id=stu1.id,
+                attempt_no=1,
+                started_at=datetime.utcnow() - timedelta(hours=2),
+                deadline_at=datetime.utcnow() - timedelta(hours=1, minutes=45),
+                status="IN_PROGRESS",
+            )
+            db.add(exp_att)
+            db.flush()
+            db.add(
+                AttemptAnswer(
+                    attempt_id=exp_att.id,
+                    question_id=q_first.id,
+                    answer_json=json.dumps(corr_first, ensure_ascii=False),
+                )
+            )
+
+            t2 = db.query(User).filter(User.email == "teacher2@tinhoc10.edu.vn").first()
+            if not t2:
+                t2 = User(
+                    email="teacher2@tinhoc10.edu.vn",
+                    full_name="Giáo viên Thứ Hai",
+                    password_hash=hash_password("Teacher2@123"),
+                    role="TEACHER",
+                    is_active=True,
+                )
+                db.add(t2)
+                db.flush()
+            cls2 = db.query(ClassRoom).filter(ClassRoom.teacher_id == t2.id).first()
+            if not cls2:
+                cls2 = ClassRoom(
+                    name="10A9_GV2",
+                    grade="10",
+                    join_code="GV2A9",
+                    teacher_id=t2.id,
+                    academic_year="2025-2026",
+                )
+                db.add(cls2)
+                db.flush()
+            db.commit()
+            exp_assign_id = exp_assign.id
+            exp_att_id = exp_att.id
+            cls1_id = cls1.id
+            cls2_id = cls2.id
+            q_first_pts = float(q_first.points)
+
+        try:
+            with self._make_client() as gv1:
+                self._login(gv1, "gv.tinhoc@tinhoc10.edu.vn", "Teacher@123")
+                subs_resp = gv1.get(f"/api/teacher/assignments/{exp_assign_id}/submissions")
+                self.assertEqual(subs_resp.status_code, 200, subs_resp.text)
+                sub_row = next(s for s in subs_resp.json()["submissions"] if s["attempt_id"] == exp_att_id)
+                self.assertEqual(sub_row["status"], "AUTO_SUBMITTED")
+                self.assertAlmostEqual(float(sub_row["total_score"]), q_first_pts, places=2)
+
+                an_resp = gv1.get(f"/api/teacher/assignments/{exp_assign_id}/analytics").json()
+                self.assertEqual(an_resp["summary"]["submitted_count"], 1)
+
+                csv_export = gv1.get(f"/api/teacher/assignments/{exp_assign_id}/export?fmt=csv")
+                self.assertEqual(csv_export.status_code, 200)
+                self.assertIn("AUTO_SUBMITTED", csv_export.content.decode("utf-8-sig"))
+
+                dash_gv1 = gv1.get("/api/teacher/dashboard").json()
+                for hq in dash_gv1.get("hardest_questions", []):
+                    self.assertNotIn("[[CODE_BLOCK]]", hq.get("stem_preview", ""))
+
+                # Sandbox leading whitespace preservation & oversized code guard
+                r_pyr = gv1.post(
+                    "/api/socratic/sandbox/run",
+                    json={"code": "print('  *')\nprint(' ***')\nprint('*****')\n", "stdin": ""},
+                ).json()
+                self.assertTrue(r_pyr["ok"])
+                self.assertEqual(r_pyr["stdout"].splitlines()[0], "  *")
+
+                r_too_long = gv1.post(
+                    "/api/socratic/sandbox/run",
+                    json={"code": "x = 1\n" * 4000, "stdin": ""},
+                ).json()
+                self.assertFalse(r_too_long["ok"])
+                self.assertIn("vượt quá giới hạn", r_too_long["stderr"])
+
+                # Router-level SSRF pre-validation on /api/exams/cloud/test & /models
+                r_ct = gv1.post(
+                    "/api/exams/cloud/test",
+                    json={"base_url": "http://127.0.0.1:8000/v1", "api_key": "sk-x", "model_id": "m"},
+                ).json()
+                self.assertFalse(r_ct["ok"])
+                self.assertIn("SSRF_BLOCKED", r_ct["message"])
+
+            with self._make_client() as gv2:
+                self._login(gv2, "teacher2@tinhoc10.edu.vn", "Teacher2@123")
+                hijack_csv = b"full_name,email,student_code\nStolen HS01,hs01@tinhoc10.edu.vn,STOLEN01\n"
+                r_hijack = gv2.post(
+                    f"/api/teacher/classes/{cls2_id}/import-students",
+                    files={"file": ("hijack.csv", hijack_csv, "text/csv")},
+                )
+                self.assertEqual(r_hijack.status_code, 200, r_hijack.text)
+                self.assertEqual(r_hijack.json()["updated"], 0)
+                self.assertEqual(r_hijack.json()["skipped_other_class"], 1)
+
+            with self.TestSessionLocal() as db:
+                stu1_check = db.query(User).filter(User.email == "hs01@tinhoc10.edu.vn").first()
+                self.assertEqual(stu1_check.class_id, cls1_id)
+                self.assertNotEqual(stu1_check.student_code, "STOLEN01")
+        finally:
+            with self.TestSessionLocal() as db:
+                q_restore = db.query(Question).filter(Question.id == q_first.id).first()
+                if q_restore:
+                    q_restore.stem_html = orig_stem
+                    db.commit()
+
 
 if __name__ == "__main__":
     unittest.main()

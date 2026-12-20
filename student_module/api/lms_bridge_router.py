@@ -121,7 +121,12 @@ def _assert_zero_secret_leak(obj: Any, path: str = "root") -> None:
             _assert_zero_secret_leak(elem, f"{path}[{idx}]")
 
 
-def _compute_ui_hints(session: HintSessionState, sm: SocraticStateMachine) -> dict[str, Any]:
+def _compute_ui_hints(
+    session: HintSessionState,
+    sm: SocraticStateMachine,
+    *,
+    has_transfer_variant: bool = True,
+) -> dict[str, Any]:
     can_t1, msg_t1 = sm.can_request_hint(session, 1)
     can_t2, msg_t2 = sm.can_request_hint(session, 2)
     can_t3, msg_t3 = sm.can_request_hint(session, 3)
@@ -139,8 +144,31 @@ def _compute_ui_hints(session: HintSessionState, sm: SocraticStateMachine) -> di
         "can_ask_concept": can_ask,
         "ask_concept_reason": msg_ask,
         "conceptual_remaining": max(0, MAX_CONCEPTUAL_QUESTIONS - int(session.conceptual_questions_used)),
-        "can_request_transfer": bool(is_terminal or session.transfer_required),
+        "can_request_transfer": bool((is_terminal or session.transfer_required) and has_transfer_variant),
     }
+
+
+def _clean_verified_solution_ocr(sol: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if sol is None or not isinstance(sol, dict):
+        return sol
+    cleaned = dict(sol)
+    for k in ("trich_dan_sgk", "verified_explanation"):
+        if k in cleaned and isinstance(cleaned[k], str):
+            cleaned[k] = clean_sgk_ocr_artifacts(cleaned[k])
+    for map_k in ("tf_explanations", "verified_tf_explanations"):
+        if isinstance(cleaned.get(map_k), dict):
+            cleaned[map_k] = {
+                sk: clean_sgk_ocr_artifacts(sv) if isinstance(sv, str) else sv
+                for sk, sv in cleaned[map_k].items()
+            }
+    return cleaned
+
+
+def _clean_hint_dict_ocr(hint_dict: dict[str, Any]) -> dict[str, Any]:
+    out = dict(hint_dict)
+    if isinstance(out.get("text"), str):
+        out["text"] = clean_sgk_ocr_artifacts(out["text"])
+    return out
 
 
 def _serialize_public_item(pub: PublicItemDTO) -> dict[str, Any]:
@@ -287,7 +315,7 @@ class SocraticSurveySubmitRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# 9 REST ENDPOINTS (/api/socratic/*)
+# 10 REST ENDPOINTS (/api/socratic/*)
 # ---------------------------------------------------------------------------
 @router.get("/catalog")
 def get_socratic_catalog(
@@ -399,12 +427,17 @@ def start_socratic_session(
     else:
         session = bridge.tutor.start_or_resume_session(pid, selected_pub.content_uid)
 
+    has_tv = (
+        bridge.tutor.get_transfer_variant(session) is not None
+        if (session.state in TERMINAL_STATES or session.transfer_required)
+        else False
+    )
     resp = {
         "ok": True,
         "pseudonym_id": pid,
         "session": session.to_dict(),
         "item": _serialize_public_item(selected_pub),
-        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine),
+        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine, has_transfer_variant=has_tv),
     }
     _assert_zero_secret_leak(resp, "session_start_response")
     return resp
@@ -465,24 +498,24 @@ def submit_socratic_attempt(
         db.refresh(lms_log)
         lms_log_id = lms_log.id
 
-    verified_solution = (
+    verified_solution = _clean_verified_solution_ocr(
         bridge.tutor.get_verified_solution(session)
         if session.state in TERMINAL_STATES
         else None
     )
-    if verified_solution is not None and isinstance(verified_solution, dict):
-        if "trich_dan_sgk" in verified_solution:
-            verified_solution["trich_dan_sgk"] = clean_sgk_ocr_artifacts(
-                verified_solution.get("trich_dan_sgk", "")
-            )
+    has_tv = (
+        bridge.tutor.get_transfer_variant(session) is not None
+        if (session.state in TERMINAL_STATES or session.transfer_required)
+        else False
+    )
 
     resp: dict[str, Any] = {
         "ok": True,
         "gate_rejected": gate_rejected,
-        "feedback_message": feedback_msg,
+        "feedback_message": clean_sgk_ocr_artifacts(feedback_msg or ""),
         "diagnosis": diagnosis.to_dict(),
         "session": session.to_dict(),
-        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine),
+        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine, has_transfer_variant=has_tv),
         "lms_practice_log_id": lms_log_id,
         "verified_solution": verified_solution,
     }
@@ -515,23 +548,25 @@ def request_socratic_hint(
     except (StateTransitionError, PermissionError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    verified_solution = (
+    verified_solution = _clean_verified_solution_ocr(
         bridge.tutor.get_verified_solution(session)
         if session.state in TERMINAL_STATES
         else None
     )
     transfer_item = None
-    if int(payload.target_tier) == 3 or session.transfer_required:
+    has_tv = False
+    if int(payload.target_tier) == 3 or session.transfer_required or session.state in TERMINAL_STATES:
         t_pub = bridge.tutor.get_transfer_variant(session)
         if t_pub is not None:
+            has_tv = True
             transfer_item = _serialize_public_item(t_pub)
 
     resp: dict[str, Any] = {
         "ok": True,
         "tier": int(payload.target_tier),
-        "hint_message": hint_msg.to_dict(),
+        "hint_message": _clean_hint_dict_ocr(hint_msg.to_dict()),
         "session": session.to_dict(),
-        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine),
+        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine, has_transfer_variant=has_tv),
         "verified_solution": verified_solution,
         "transfer_item": transfer_item,
     }
@@ -564,9 +599,9 @@ def ask_socratic_concept(
 
     resp = {
         "ok": True,
-        "hint_message": hint_msg.to_dict(),
+        "hint_message": _clean_hint_dict_ocr(hint_msg.to_dict()),
         "session": session.to_dict(),
-        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine),
+        "ui_hints": _compute_ui_hints(session, bridge.tutor.state_machine, has_transfer_variant=False),
     }
     _assert_zero_secret_leak(resp, "concept_ask_response")
     return resp
@@ -597,11 +632,16 @@ def start_transfer_task(
         if payload.start_immediately
         else bridge.tutor.start_or_resume_session(pid, variant_pub.content_uid)
     )
+    has_tv = (
+        bridge.tutor.get_transfer_variant(new_session) is not None
+        if (new_session.state in TERMINAL_STATES or new_session.transfer_required)
+        else False
+    )
     resp = {
         "ok": True,
         "item": _serialize_public_item(variant_pub),
         "session": new_session.to_dict(),
-        "ui_hints": _compute_ui_hints(new_session, bridge.tutor.state_machine),
+        "ui_hints": _compute_ui_hints(new_session, bridge.tutor.state_machine, has_transfer_variant=has_tv),
     }
     _assert_zero_secret_leak(resp, "transfer_task_response")
     return resp
@@ -610,14 +650,49 @@ def start_transfer_task(
 @router.post("/sandbox/run")
 def run_socratic_sandbox(
     payload: SocraticSandboxRunRequest,
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Chạy thử mã ví dụ bài học an toàn qua `SecurityASTGate(allow_global=True)` +
-    `SubprocessSandbox` 4 lớp (128MB RAM Win32 Job Object, chặn sạch `match-case __globals__`).
+    `SubprocessSandbox` 4 lớp (128MB RAM Win32 Job Object, chặn sạch `match-case __globals__`,
+    giới hạn 16KB mã nguồn, 4KB stdout, bảo toàn khoảng trắng đầu dòng ASCII/mẫu hình).
     """
+    from backend.code_grader import MAX_CODE_LEN, MAX_STDOUT_BYTES
+    from student_module.sandbox.executor import sanitize_error_message
+
     bridge = get_lms_student_bridge()
-    inspection = bridge.ast_gate.inspect(payload.code, allow_global=True)
+    pid = resolve_student_pseudonym(current_user)
+    allowed, wait_sec = bridge.storage.check_and_record_rate_limit(
+        f"{pid}:socratic_sandbox",
+        max_per_min=max(30, int(bridge.config.rate_limit_per_min)),
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Bạn bấm chạy thử code quá nhanh. Vui lòng đợi {wait_sec} giây rồi thử lại.",
+        )
+
+    src = str(payload.code or "")
+    if not src.strip():
+        return {
+            "ok": False,
+            "blocked": False,
+            "status": "SYNTAX_ERROR",
+            "stdout": "",
+            "stderr": "Mã nguồn đang trống.",
+            "elapsed_ms": 0.0,
+        }
+    if len(src.encode("utf-8")) > MAX_CODE_LEN:
+        return {
+            "ok": False,
+            "blocked": False,
+            "status": "SYNTAX_ERROR",
+            "stdout": "",
+            "stderr": f"Mã nguồn vượt quá giới hạn {MAX_CODE_LEN} bytes.",
+            "elapsed_ms": 0.0,
+        }
+
+    inspection = bridge.ast_gate.inspect(src, allow_global=True)
     if not inspection.ok:
         is_sec = inspection.error_type == "SECURITY_VIOLATION"
         return {
@@ -630,7 +705,7 @@ def run_socratic_sandbox(
         }
 
     run_res = bridge.sandbox.run_code(
-        payload.code,
+        src,
         stdin=payload.stdin or "",
         timeout_sec=2.0,
         allow_global=True,
@@ -641,12 +716,17 @@ def run_socratic_sandbox(
         "SECURITY_VIOLATION": "SECURITY_BLOCKED",
         "TIME_LIMIT_EXCEEDED": "TIMEOUT",
     }
+    out_bytes = (run_res.stdout or "").encode("utf-8", errors="replace")
+    truncated = len(out_bytes) > MAX_STDOUT_BYTES
+    stdout_str = out_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace").rstrip("\r\n")
+    if truncated:
+        stdout_str += "\n...(đã cắt ở giới hạn 4KB)"
     return {
         "ok": is_ok,
         "blocked": run_res.status == "SECURITY_VIOLATION",
         "status": status_map.get(run_res.status, run_res.status),
-        "stdout": run_res.stdout.strip(),
-        "stderr": run_res.sanitized_error_msg or run_res.stderr,
+        "stdout": stdout_str,
+        "stderr": sanitize_error_message(run_res.sanitized_error_msg or run_res.stderr or "").strip()[:1200],
         "elapsed_ms": round(float(run_res.execution_time_ms), 2),
     }
 
