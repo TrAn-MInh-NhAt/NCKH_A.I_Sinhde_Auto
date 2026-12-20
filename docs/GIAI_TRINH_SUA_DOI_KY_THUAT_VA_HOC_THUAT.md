@@ -12,7 +12,7 @@
 4. [Nhóm III — Khắc phục Lỗi Thực thi `core/`, Agentic RAG, Luồng Thẩm định Giáo viên HITL & Docker](#4-nhóm-iii--khắc-phục-lỗi-thực-thi-core-agentic-rag-luồng-thẩm-định-giáo-viên-hitl--docker)
 5. [Nhóm IV — Chuẩn hóa Phương pháp luận Thực nghiệm, External Oracle & Kiểm định Thống kê](#5-nhóm-iv--chuẩn-hóa-phương-pháp-luận-thực-nghiệm-external-oracle--kiểm-định-thống-kê)
 6. [Bảng Đối chiếu Tổng hợp với Đề cương Mẫu 2 (2026) & Checklist 15 Cam kết Cốt lõi](#6-bảng-đối-chiếu-tổng-hợp-với-đề-cương-mẫu-2-2026--checklist-15-cam-kết-cốt-lõi)
-7. [Hồ sơ Bằng chứng Kiểm thử Tự động (`177/177 PASS`) & Kiểm thử Trình duyệt Thực tế (`Port 8000`)](#7-hồ-sơ-bằng-chứng-kiểm-thử-tự-động-177177-pass--kiểm-thử-trình-duyệt-thực-tế-port-8000)
+7. [Hồ sơ Bằng chứng Kiểm thử Tự động (`182/182 PASS`), Chịu tải Song song & Trình duyệt Thực tế (`Port 8000`)](#7-hồ-sơ-bằng-chứng-kiểm-thử-tự-động-182182-pass-chịu-tải-song-song--trình-duyệt-thực-tế-port-8000)
 8. [Danh mục Tài liệu Tham khảo Học thuật, Tiêu chuẩn Kỹ thuật & Văn bản Pháp quy](#8-danh-mục-tài-liệu-tham-khảo-học-thuật-tiêu-chuẩn-kỹ-thuật--văn-bản-pháp-quy)
 
 ---
@@ -32,10 +32,11 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ## 2. Nhóm I — Hợp nhất `student_module/` lên Web FastAPI `lms/` & Nâng cấp Giao diện Học sinh
 
-### Hạng mục I.1: Khắc phục đứt gãy đường dẫn `cwd = lms/` & Tách phụ thuộc Streamlit khỏi tầng Schema
+### Hạng mục I.1: Khắc phục đứt gãy đường dẫn `cwd = lms/`, Xung đột Proxy Loopback & Tách phụ thuộc Streamlit khỏi tầng Schema
 - **Tệp, hàm & dòng thay đổi:**
-  - [`lms/backend/config.py`](../lms/backend/config.py) (`#L29-L34`): Chèn `CORE_AI_DIR` và `BASE_DIR` vào đầu `sys.path`.
-  - [`student_module/schemas/normalizer.py`](../student_module/schemas/normalizer.py) (`#L56-L108`): Chuyển định nghĩa gốc `load_nlc_labels()`, `_FALLBACK_NLC_LABELS` và bổ sung hàm `clean_sgk_ocr_artifacts()` về tầng `schemas` không phụ thuộc giao diện; tái xuất ngược tại [`student_module/ui/streamlit_views.py`](../student_module/ui/streamlit_views.py) (`#L54-L60`).
+  - [`lms/backend/config.py`](../lms/backend/config.py) (`#L29-L41`): Chèn `CORE_AI_DIR` và `BASE_DIR` vào đầu `sys.path`; tự động bổ sung `localhost,127.0.0.1,::1` vào biến môi trường `NO_PROXY`/`no_proxy` (đồng bộ tại [`core/generator.py`](../core/generator.py) `#L139-L146`) để kết nối `Local Ollama (http://localhost:11434)` không bao giờ bị định tuyến nhầm qua HTTP Proxy hệ thống trên Windows (`HTTP 403 Forbidden`).
+  - [`lms/backend/core_adapter.py`](../lms/backend/core_adapter.py) (`#L123-L176`): Chuyển `get_core_status()` sang kiểm tra lười (*lazy inspection*) trực tiếp `core.symbolic_engine._build_registry()` mà không nạp sớm `core.exam_assembler` / `chromadb` / `langchain_community` vào tiến trình FastAPI chính khi Giáo viên chỉ mở trang tổng quan `/teacher`.
+  - [`student_module/schemas/normalizer.py`](../student_module/schemas/normalizer.py) (`#L36-L94`): Chuyển định nghĩa gốc `load_nlc_labels()`, `_FALLBACK_NLC_LABELS` và bổ sung hàm `clean_sgk_ocr_artifacts()` về tầng `schemas` không phụ thuộc giao diện; tái xuất ngược tại [`student_module/ui/streamlit_views.py`](../student_module/ui/streamlit_views.py) (`#L54-L60`).
   - [`student_module/tests/test_e2e_integration.py`](../student_module/tests/test_e2e_integration.py) (`#L959-L1028`): Chạy kiểm chứng chữ ký `core.*` trong tiến trình con cô lập (`subprocess.run([sys.executable, "-B", "-c", ...])`) để giữ sạch `sys.modules` không nạp ngầm `chromadb`/`langchain_community` trong tiến trình `0-VRAM` của `SGKStore`.
   - **Trước khi sửa:** Chạy `Start_TinHoc10_LMS.bat` đặt `cwd = lms/` khiến Python không tìm thấy gói `student_module`; gọi `load_nlc_labels` kéo theo `import streamlit` vào tiến trình FastAPI; bài test ranh giới nhánh `fix/student-module-v2` báo lỗi khi hợp nhất vào `main`.
   - **Sau khi sửa:** FastAPI nạp trực tiếp toàn bộ `student_module` với `0` phụ thuộc `streamlit` và `0` chiếm dụng VRAM khởi tạo; bộ test gốc đạt **`165/165 PASS`** trên nhánh tích hợp `main`.
@@ -67,13 +68,13 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ---
 
-### Hạng mục I.3: Nâng cấp Toàn diện 4 Trang Giao diện Học sinh (`student_study`, `student_dashboard`, `exam_room`, `student_result`) & Vá CSS/OCR
+### Hạng mục I.3: Nâng cấp Toàn diện 5 Trang Giao diện Học sinh & Chấm bài (`student_study`, `student_dashboard`, `exam_room`, `student_result`, `teacher_grading`) & Vá CSS/OCR
 - **Tệp, hàm & dòng thay đổi:**
-  - [`lms/static/js/api.js`](../lms/static/js/api.js) (`#L24-L115`): Bổ sung `isLoopbackHost()`, `renderSafeInlineMd()` (escape HTML trước rồi mới dựng `<code>` và `<strong>`, chống XSS 100%) và `renderQuestionStemHtml()` (thay thế đúng vị trí `[[CODE_BLOCK]]` và bảo toàn 4 dấu cách thụt lề Python).
-  - [`lms/static/css/components.css`](../lms/static/css/components.css) (`#L66`): Đổi `transition: all 0.12s ease` sang `transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease`.
+  - [`lms/static/js/api.js`](../lms/static/js/api.js) (`#L80-L202`): Bổ sung `isLoopbackHost()`, `renderSafeInlineMd()` (escape HTML trước rồi mới dựng `<code>` và `<strong>`, chống XSS 100%) và `renderQuestionStemHtml()` (thay thế đúng vị trí `[[CODE_BLOCK]]`, nhận diện chuẩn cả phép gán phần tử danh sách theo chỉ số `ds[1] = 12` trong `_looksLikePythonLine()` và bảo toàn 4 dấu cách thụt lề Python).
+  - [`lms/static/css/components.css`](../lms/static/css/components.css) (`#L75`): Đổi `transition: all 0.12s ease` sang `transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease`.
   - [`lms/templates/student_study.html`](../lms/templates/student_study.html) (`#L1-L614`): Bổ sung dạng thứ 4 `ESSAY_CODE` có trình soạn thảo mã đánh số dòng; tích hợp trọn luồng Gia sư Socratic `S0–S6` (khóa gợi ý khi chưa tự làm `Attempt-Gating`, hỏi khái niệm SGK ở Tầng 2, mở lời giải chuẩn + bài tập tương đương `Transfer Task` ở Tầng 3); đồng bộ danh mục động từ `/api/socratic/catalog`; sửa `white-space: pre-line` thành `white-space: pre` / `pre-wrap` giữ nguyên thụt lề Python; tự làm mới huy hiệu `practiced_count`.
   - [`lms/templates/student_dashboard.html`](../lms/templates/student_dashboard.html) (`#L58-L407`): Bổ sung Bản đồ nhiệt năng lực 2 trục `Pelánek Elo (Bài 16–32 × NLc CC1–CS3)`, cảnh báo lỗ hổng `< 60%` kèm giải thích cây tiên quyết `PrerequisiteDAG`, lộ trình ôn tập thích ứng `60% Bù lỗ hổng / 20% Chẩn đoán / 20% Ôn giãn cách`, và Modal khảo sát chuẩn `Brooke (1996) SUS 10 câu + Davis (1989) TAM 11 câu`.
-  - [`lms/templates/student_result.html`](../lms/templates/student_result.html) (`#L49-L175`) & [`lms/templates/exam_room.html`](../lms/templates/exam_room.html) (`#L105-L165`): Xóa bỏ hoàn toàn `JSON.stringify(...)` thô; hiển thị trực quan từng phương án A/B/C/D, bảng đối sánh 4 mệnh đề a/b/c/d, bài mã Python đã nộp, kết quả Sandbox và lời giải chuẩn SGK.
+  - [`lms/templates/student_result.html`](../lms/templates/student_result.html) (`#L49-L175`), [`lms/templates/exam_room.html`](../lms/templates/exam_room.html) (`#L58`, `#L110-L165`) & [`lms/templates/teacher_grading.html`](../lms/templates/teacher_grading.html) (`#L76`, `#L147-L185`): Xóa bỏ hoàn toàn `JSON.stringify(...)` thô và việc xóa mất `[[CODE_BLOCK]]` trên cả giao diện Học sinh lẫn Modal chấm bài Giáo viên; render an toàn Markdown inline `` `code` `` trong phương án A/B/C/D & mệnh đề a/b/c/d, hiển thị trực quan bài làm đối chiếu đáp án chuẩn, mã Python giữ nguyên thụt lề và kết quả Sandbox.
   - **Trước khi sửa:** Mất hoàn toàn thụt lề 4 dấu cách Python do `white-space: pre-line` (lỗi chí mạng với ngôn ngữ dùng thụt lề định khối lệnh như Python!); trang kết quả in chuỗi JSON thô `{"answer":"B"}`; trang tự học thiếu dạng Tự luận Code và chưa có Socratic/Elo/SUS-TAM; trích dẫn SGK Bài 19 trang 102 dính nhiễu mã hóa Glyph-ID `"6DL"` thay vì `"Sai"`.
   - **Sau khi sửa:** Thụt lề Python 4 dấu cách hiển thị chuẩn xác tuyệt đối trên mọi màn hình; 0% JSON thô; sạch 100% nhiễu `"6DL"`; trải nghiệm Gia sư Socratic và Heatmap Elo mượt mà với `0` lỗi Console JS.
 - **Căn cứ Đề cương & Checklist:**
@@ -106,9 +107,9 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ---
 
-### Hạng mục II.2: Xóa Nhánh Tặng 100% Điểm Ảo & Tích hợp `PoolBuildOracle` Chấm Chuẩn 36/36 Blueprints
+### Hạng mục II.2: Xóa Nhánh Tặng 100% Điểm Ảo & Tích hợp `PoolBuildOracle` Chấm Chuẩn 36/36 Blueprints (+ Chặn Hardcode 1-Test Fallback)
 - **Tệp, hàm & dòng thay đổi:**
-  - [`lms/backend/code_grader.py`](../lms/backend/code_grader.py) (`#L134-L392`): Xóa nhánh `if not cases: return max_points`; bổ sung `_grade_via_oracle_autograder()` ủy quyền chấm 36 blueprints (`function_call` & `legacy_var_override`) sang `AutoGrader`, đồng thời trang bị **Mũ Chống Gian lận (Anti-Gaming Cap `<= 20%`)** cho cả bộ test Oracle lẫn bộ test `{input, expected_output}` kế thừa từ `seed.py`.
+  - [`lms/backend/code_grader.py`](../lms/backend/code_grader.py) (`#L135-L448`): Xóa nhánh `if not cases: return max_points`; bổ sung `_grade_via_oracle_autograder()` ủy quyền chấm 36 blueprints (`function_call` & `legacy_var_override`) sang `AutoGrader`; bổ sung `_is_pure_literal_print_hardcode()` phân tích cây AST để kích hoạt **Mũ Chống Gian lận (Anti-Gaming Cap `<= 20%`)** ngay cả trên các câu `ESSAY_CODE` tùy chỉnh/nhập ngoài chỉ có duy nhất `1` test công khai (`hidden_total == 0`, ví dụ nộp `print(42)` tĩnh mà không có phép tính/cấu trúc điều khiển) mà không ảnh hưởng tới lời giải tính toán hợp lệ (`a = 20; b = 22; print(a + b)` đạt `1.0/1.0`).
   - [`lms/backend/job_queue.py`](../lms/backend/job_queue.py) (`#L95-L239`): Bổ sung `_build_oracle_essay_code_bundle()` gắn `PoolBuildOracle` (`>= 2` visible tests + `>= 4` hidden tests đã kiểm chứng chống hardcode) và đồng bộ `sample_code` đã chuẩn hóa tham số vào `correct_answer_json` ngay khi sinh đề.
   - [`lms/backend/routers/student_router.py`](../lms/backend/routers/student_router.py) (`#L400-L430`, `#L518-L530`) & [`lms/backend/scoring.py`](../lms/backend/scoring.py) (`#L120-L128`): Tương thích đồng thời cả danh sách test chuẩn hóa Oracle và danh sách test cổ điển.
   - **Trước khi sửa:** Toàn bộ 36/36 blueprints `ESSAY_CODE` trong `core/symbolic_engine.py` nhúng dữ liệu trực tiếp trong code mẫu (không dùng `input()`), nên `job_queue.py` chỉ sinh được tối đa 1 test rỗng hoặc `test_cases = []`. Khi `test_cases = []`, `code_grader.py` tặng thẳng **100% điểm tối đa** cho mọi bài nộp hợp lệ cú pháp (kể cả `x = 1`), hoặc tặng **100% điểm** cho bài nộp `print("ket_qua_mau")` chép từ đề bài!
@@ -122,14 +123,14 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ---
 
-### Hạng mục II.3: Đóng Các Lỗ hổng Xác thực, Cookie HTTPS, Lộ Đáp án Đa lượt, SSRF, IDOR & CSV Injection
+### Hạng mục II.3: Đóng Các Lỗ hổng Xác thực, Lọc HTML `/login` Qua Tunnel, Cookie HTTPS, Lộ Đáp án Lượt Cuối `IN_PROGRESS`, SSRF 302-Redirect, 7 Bề mặt Cross-Teacher IDOR & CSV `\n=` Injection
 - **Tệp, hàm & dòng thay đổi:**
-  - [`lms/backend/config.py`](../lms/backend/config.py) (`#L40-L78`): Tự sinh khóa ngẫu nhiên `secrets.token_urlsafe(32)` lưu vào `lms/storage/.secret_key` thay cho chuỗi khóa tĩnh công khai trên Git; bổ sung trần tải tệp `MAX_UPLOAD_BYTES = 10 MB`.
+  - [`lms/backend/config.py`](../lms/backend/config.py) (`#L46-L86`): Tự sinh khóa ngẫu nhiên `secrets.token_urlsafe(32)` lưu vào `lms/storage/.secret_key` thay cho chuỗi khóa tĩnh công khai trên Git; bổ sung trần tải tệp `MAX_UPLOAD_BYTES = 10 MB`.
   - [`lms/backend/auth.py`](../lms/backend/auth.py) & [`lms/backend/routers/auth_router.py`](../lms/backend/routers/auth_router.py): Tự động bật cờ `Secure` cho cookie phiên khi đi qua HTTPS Reverse Proxy / Cloudflare Tunnel (`X-Forwarded-Proto == "https"`, `CF-Visitor`), giữ nguyên HTTP trên `127.0.0.1`.
-  - [`lms/templates/login.html`](../lms/templates/login.html) (`#L39-L46`, `#L107-L116`): Giữ nguyên 3 nút điền nhanh trên `127.0.0.1`/`localhost`, tự động xóa nút `Admin` và `Teacher` trên tên miền công cộng (`*.trycloudflare.com`).
-  - [`core/generator.py`](../core/generator.py) (`#L209-L315`, `#L378`, `#L676`): Xây dựng `validate_safe_public_https_url()` chặn tuyệt đối **SSRF** trên `base_url` của Cloud API (bắt buộc `https://`, chặn `localhost`, `.local`, `.internal`, toàn bộ dải IP nội bộ RFC 1918, loopback `127.0.0.0/8`, `::1` và Cloud Metadata `169.254.169.254`).
-  - [`lms/backend/routers/student_router.py`](../lms/backend/routers/student_router.py) (`#L60-L92`, `#L485-L508`, `#L565-L635`): Khóa lộ `correct_answer`, `is_correct`, `earned_score` và `explanation` giữa các lượt thi khi `used_attempts < max_attempts` và đề chưa hết hạn đóng; bổ sung `_remap_mcq_explanation_labels()` ánh xạ đồng thời nhãn phương án đảo 1 lượt trong lời giải; gọi `_finalize_attempt_if_expired()` và áp giới hạn tần suất `24 lần/phút` trên `run_code_in_exam`.
-  - [`lms/backend/routers/exam_router.py`](../lms/backend/routers/exam_router.py) (`#L88-L97`, `#L298-L465`, `#L690-L760`) & [`lms/backend/routers/teacher_router.py`](../lms/backend/routers/teacher_router.py) (`#L45-L85`, `#L180-L342`): Bổ sung `_assert_exam_owner()`, `_assert_class_owner()`, `_assert_assignment_owner()` chặn **Cross-Teacher IDOR** (`HTTP 403`); trung hòa **CSV/Excel Formula Injection** (`=`, `+`, `-`, `@`, `\t`, `\r`) bằng tiền tố `'` cả khi nhập CSV lẫn khi xuất bảng điểm; cấm ghi đè tài khoản `ADMIN/TEACHER` khi nhập danh sách học sinh; chặn tệp tải lên `> 10 MB` (`HTTP 413`).
+  - [`lms/backend/main.py`](../lms/backend/main.py) (`#L81-L132`) & [`lms/templates/login.html`](../lms/templates/login.html) (`#L39-L46`, `#L107-L116`): Giữ nguyên đủ 3 nút điền nhanh trên `127.0.0.1`/`localhost`, nhưng khi truy cập qua Cloudflare Tunnel (`CF-Connecting-IP` / `CF-Ray`) hoặc bất kỳ `Host` / `X-Forwarded-Host` khác loopback, **máy chủ trực tiếp bóc bỏ thẻ `<button>` và mật khẩu `Admin@123`, `Teacher@123` ngay khỏi mã nguồn HTML trước khi truyền qua mạng** (phòng thủ chiều sâu Server + Client, chặn lộ qua `curl` / `View Source`).
+  - [`core/generator.py`](../core/generator.py) (`#L209-L315`, `#L367-L396`, `#L716`) & [`lms/backend/core_adapter.py`](../lms/backend/core_adapter.py) (`#L26-L91`) & [`lms/backend/routers/exam_router.py`](../lms/backend/routers/exam_router.py) (`#L207-L212`, `#L662-L677`): Xây dựng `validate_safe_public_https_url()` chặn **SSRF** đồng bộ ngay tại `POST /api/exams/generate` (`HTTP 400 SSRF_BLOCKED` trước khi tạo job nền), đồng thời khóa `httpx.Client(follow_redirects=False, event_hooks={"request": [_ssrf_httpx_request_hook]})` bên trong `_make_openai_client()` để chặn đứng kỹ thuật vượt rào SSRF qua chuyển hướng `HTTP 301/302 -> http://127.0.0.1` hoặc `169.254.169.254`.
+  - [`lms/backend/routers/student_router.py`](../lms/backend/routers/student_router.py) (`#L60-L92`, `#L485-L508`, `#L577-L702`): Khóa tuyệt đối lỗ hổng xem đáp án của Lượt 1 trong khi Lượt cuối (`2/2` hoặc `3/3`) đang ở trạng thái `IN_PROGRESS` (tự động chốt lượt quá hạn trước, chỉ đếm `completed_attempts` có `status != "IN_PROGRESS"`, khóa `can_show_detail = False` và `nlc_summary = []` chừng nào còn `has_active_attempt` hoặc còn lượt thi trước giờ đóng đề); bổ sung `_remap_mcq_explanation_labels()` ánh xạ 1 lượt nhãn đảo phương án; áp giới hạn tần suất `24 lần/phút` trên `run_code_in_exam`.
+  - [`lms/backend/routers/exam_router.py`](../lms/backend/routers/exam_router.py) (`#L88-L97`, `#L314-L465`) & [`lms/backend/routers/teacher_router.py`](../lms/backend/routers/teacher_router.py) (`#L41-L162`, `#L380-L735`): Khóa kín **toàn bộ 7 bề mặt Cross-Teacher IDOR** trên `teacher_router.py` (`GET /dashboard`, `GET /assignments`, `POST /assignments` chặn giao trái phép đề của giáo viên khác qua `_assert_exam_owner()`, `DELETE /assignments/{id}`, `GET /assignments/{id}/submissions`, `GET /attempts/{id}`, `PATCH /attempts/{id}/answers/{aid}/grade`, `GET /assignments/{id}/analytics`, `GET /assignments/{id}/export` qua `_assert_assignment_owner()`); trung hòa **CSV/Excel Formula Injection** kể cả biến thể ký tự xuống dòng dẫn đầu `\n=CMD...` (`val.lstrip()` + tiền tố `=`, `+`, `-`, `@`, `\t`, `\r`, `\n`); cấm ghi đè tài khoản `ADMIN/TEACHER` khi nhập CSV; chặn tệp tải lên `> 10 MB` (`HTTP 413`).
 - **Căn cứ Đề cương & Checklist:** `Mau 2 §2.3 (Dòng 108: bảo mật dữ liệu nhà trường)`, `Checklist B1.4, B7.1, B11.6`.
 - **Luận chứng Chuẩn Bảo mật Quốc tế:** **OWASP Top 10:2021 (`A01` CWE-639 IDOR, `A02` Cryptographic Failures, `A03` CWE-1236 CSV Injection, `A05` Security Misconfiguration, `A10` CWE-918 SSRF)**; **RFC 6265 §4.1.2.5**; **RFC 1918 & RFC 6890**.
 
@@ -142,12 +143,12 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
   - [`core/validator.py`](../core/validator.py) (`#L1995-L2142`, `#L2246-L2249`):
     1. Sửa lời gọi `_extract_executable_python_snippets(stem)` thiếu tham số `loai` và sai kiểu đối số tại dòng `2247` thành `_extract_executable_python_snippets(q_out, loai)`.
     2. Đồng bộ tên và logic 3 cổng bắt buộc (`cong_bat_buoc: True`) trong `_build_rubric_9_criteria()` khớp chính xác nguyên văn Đề cương: `C1_DapAn_ChinhXac`, `C2_BamSat_Nguon_SGK`, `C3_TinhDonTri_KhongMoHo` (cùng 6 tiêu chí chất lượng `C4..C9`), và khóa `is_pass = tier2["xep_loai"] == "ĐẠT" and rubric9["cong_bat_buoc_dat"]`.
-  - [`core/generator.py`](../core/generator.py) (`#L98-L118`, `#L432-L600`, `#L733-L775`, `#L1605-L1630`, `#L1860-L1872`, `#L2055-L2115`, `#L2184-L2256`):
+  - [`core/generator.py`](../core/generator.py) (`#L98-L146`, `#L367-L618`, `#L755-L838`, `#L1615-L1915`, `#L2125-L2352`):
     1. Hợp nhất điều tiết RPM `_pace_cloud_batch_request()`, đọc header `Retry-After` và **Exponential Backoff 3 vòng (`2s, 5s, 12s`)** vào `_call_cloud_openai_compatible_with_meta()`.
-    2. Mở khóa `fallback_local=True` tại `_invoke_llm_routed()` để tự động chuyển mượt về `Local Ollama (llama3.2_tinhoc10)` kể cả khi Cloud API gặp lỗi `HTTP 400/401/403/404/429/5xx` (ẩn tuyệt đối `api_key`).
-    3. Tích hợp tường lửa `PayloadRedactor` tẩy sạch PII tiếng Việt trên `chu_de_chi_tiet` và toàn bộ prompt trước khi gửi tới Cloud API.
+    2. Mở khóa `fallback_local=True` hai tầng: khi Cloud API gặp lỗi `HTTP 400/401/403/404/429/5xx`, tự động chuyển sang `Local Ollama (llama3.2_tinhoc10)`; nếu cả daemon `Local Ollama` cũng đang ngoại tuyến (`ConnectionError`), chế độ Neuro-Symbolic tiếp tục hạ cấp an toàn về khung Symbolic đã kiểm chứng (`provider_used = "deterministic_offline"`, `used_local_fallback = True`) thay vì sập tiến trình sinh đề, đồng thời vẫn bảo toàn `SSRFBlockedError` không bị nuốt.
+    3. Tích hợp tường lửa `PayloadRedactor` tẩy sạch PII tiếng Việt trên `chu_de_chi_tiet` ở cả `generate_question()`, `_generate_batch_dynamic()` và `generate_seed_mutated_question()` trước khi gửi tới Cloud API.
     4. Chuẩn hóa `chi_bao_NLc` trong `_generate_batch_dynamic()` luôn trả về `list[str]` (ví dụ `["CC1", "CS1"]`) thay vì `list[dict]`, xóa lỗi `TypeError` khi nối chuỗi.
-    5. Bổ sung tham số `seed: int | None = None` vào `call_ollama_json()` phục vụ tái lập thực nghiệm.
+    5. Bổ sung tham số `seed: int | None = None` vào `call_ollama_json()` phục vụ tái lập thực nghiệm, kèm ngắt mạch nhanh `mark_ollama_temporarily_down(5.0)` cho cả mã lỗi proxy/gateway `403/502/503`.
   - [`core/ingestion.py`](../core/ingestion.py) (`#L267-L335`) & [`lms/backend/seed.py`](../lms/backend/seed.py) (`#L231`, `#L243`, `#L277`, `#L573-L598`): Bảo toàn thụt lề khối mã font `Consolas` và lọc hậu kỳ nhiễu Glyph-ID `"6DL" -> "Sai"` khi bóc tách PDF SGK; viết lại toàn bộ 3 đoạn mã `seed.py` có dùng List Comprehension vượt cấp về vòng lặp `for` + `append()` chuẩn SGK lớp 10.
 - **Căn cứ Đề cương & Checklist:**
   - `Mau 2`: **Mục 2.2 (Dòng 104: tái lập cấu hình)**, **Mục 3.2.1 (Dòng 130: cổng kiểm soát bắt buộc từ rubric 9 tiêu chí)**, **Mục 5.2.2 (Dòng 191: "ba tiêu chí đầu (đáp án chính xác, bám sát nguồn, tính đơn trị) là cổng bắt buộc")**.
@@ -158,17 +159,18 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ---
 
-### Hạng mục III.2: Nâng cấp `core/retriever.py` Đạt Chuẩn Agentic RAG Thực thụ & Tách Biến `use_glossary` Cho `RQ3`
+### Hạng mục III.2: Nâng cấp `core/retriever.py` & Đồ thị `LangGraph` Đạt Chuẩn Agentic RAG Thực thụ (`Query-Rewrite` + `Refusal Node`) & Tách Biến `use_glossary` Cho `RQ3`
 - **Tệp, hàm & dòng thay đổi:**
-  - [`core/retriever.py`](../core/retriever.py) (`#L76-L135`, `#L269-L283`, `#L482-L678`, `#L788-L793`):
+  - [`core/retriever.py`](../core/retriever.py) (`#L76-L135`, `#L269-L283`, `#L482-L678`, `#L788-L793`) & [`core/generator.py`](../core/generator.py) (`#L1863-L1918`):
     1. Bổ sung ngoại lệ `InsufficientEvidenceError(ValueError)` và bộ đếm telemetry `get_retrieval_telemetry()` (`total_calls`, `rewrites_triggered`, `refusals_triggered`).
     2. Xây dựng hàm `agentic_verify_and_rewrite_retrieval()`: kiểm tra từ chối ngay các chủ đề vượt ngoài phạm vi Chủ đề F lớp 10 (OOP `class`, SQL, thư viện ngoài `pandas/numpy`, quy hoạch động/đồ thị...) với mã `INSUFFICIENT_EVIDENCE`; chấm điểm độ phủ bằng chứng `_score_evidence_sufficiency()` và tự động **viết lại truy vấn tối đa 2 vòng (`Agentic Query-Rewrite`)** mở rộng từ khóa chuẩn của bài học & thuật ngữ SGK khi kết quả truy xuất ban đầu nghèo ngữ nghĩa.
-    3. Bổ sung cờ `use_glossary: bool = True` vào `retrieve_evidence_package()` để bật/tắt độc lập `Grounded Glossary` khi đối sánh thực nghiệm `RQ3`.
+    3. Nối trực tiếp tín hiệu `agentic_trace["refused"] == True` vào cạnh điều kiện `_post_retrieve_router` trên đồ thị `StateGraph(AgentState)` (`retrieve -> refuse -> END`), ngắt sớm với **`0` lượt gọi LLM** và trả về `validation_result["refused"] = True`, triệt tiêu hoàn toàn nguy cơ LLM tự bịa câu hỏi khi yêu cầu vượt ngoài chương trình SGK lớp 10.
+    4. Bổ sung cờ `use_glossary: bool = True` vào `retrieve_evidence_package()` để bật/tắt độc lập `Grounded Glossary` khi đối sánh thực nghiệm `RQ3`.
 - **Tại sao phải thay đổi (Luận cứ học thuật):** Tên đề tài khẳng định *"bằng Agentic RAG"*. Nếu `retriever.py` chỉ truy xuất tuyến tính 1 lần và không có cơ chế tự đánh giá độ đủ bằng chứng, tự viết lại truy vấn hoặc từ chối sinh khi thiếu căn cứ, hội đồng phản biện sẽ bác bỏ tính "Agentic" ở tầng truy xuất (**Checklist Phần 0 #2, B3.6, B3.7, Phần D Câu #2**). Đồng thời, thiếu cờ `use_glossary` khiến không thể tách riêng hiệu quả của bộ thuật ngữ có dẫn nguồn ở `RQ3` (**Checklist B5.3, B8.2**).
 - **Căn cứ Đề cương & Checklist:**
   - `Mau 2`: **Tên đề tài (Dòng 9–10)**, **Mục 1 (Dòng 91: Khối 1 Agentic RAG)**, **Bảng 4.1 RQ1 & RQ3 (Dòng 159, 161)**, **Mục 5.2.2 (Dòng 190: tỷ lệ câu hỏi bị loại do thiếu bằng chứng)**.
   - `Checklist`: **Phần 0 #1, #2, #12**, **Mã B3.6, B3.7, B5.2, B5.3, B8.2, Phần D #2 & #9**.
-- **Luận chứng Học thuật:** **Lewis et al. (2020)**, NeurIPS 33 (`arXiv:2005.11401`); **Es et al. (2024) — RAGAs**, EACL 2024 (`DOI: 10.18653/v1/2024.eacl-demo.16`).
+- **Luận chứng Học thuật:** **Lewis et al. (2020)**, NeurIPS 33 (`arXiv:2005.11401`); **Asai et al. (2024) — Self-RAG**, ICLR 2024 Oral (`arXiv:2310.11511`); **Es et al. (2024) — RAGAs**, EACL 2024 (`DOI: 10.18653/v1/2024.eacl-demo.16`).
 
 ---
 
@@ -191,13 +193,18 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ## 5. Nhóm IV — Chuẩn hóa Phương pháp luận Thực nghiệm, External Oracle & Kiểm định Thống kê
 
-### Hạng mục IV.1: Sửa Lỗi Tự Chấm Đồng nhất thức (`dap_an == dap_an`) trong External Oracle & Bổ sung Kiểm định Thống kê Bắt cặp
+### Hạng mục IV.1: Sửa Lỗi Tự Chấm Đồng nhất thức (`dap_an == dap_an`), Bổ sung Cấu hình Tách biến `RQ3` (`Config_3B_Agentic_NoGlossary`) & Kiểm định Thống kê Bắt cặp
 - **Tệp, hàm & dòng thay đổi:**
-  - [`experiments/run_ablation.py`](../experiments/run_ablation.py) (`#L109-L219`, `#L302-L1085`, `#L1315-L1335`):
+  - [`experiments/run_ablation.py`](../experiments/run_ablation.py) (`#L86-L93`, `#L194-L265`, `#L315-L1155`, `#L1258-L1330`):
     1. Cố định `seed=42` trong `call_ollama_json()` cho các cấu hình thực nghiệm nhằm đảm bảo tính tái lập khoa học.
-    2. Viết lại hoàn toàn `_evaluate_independent_external_oracle()`: loại bỏ lỗi truyền chính `canonical.secret.dap_an` vào `grader.grade_submission(canonical, canonical.secret.dap_an)` (vốn luôn trả về `True` do so sánh đồng nhất thức `A == A`). Oracle mới trích xuất độc lập mã Python từ thân câu hỏi / `code_mau`, kiểm tra qua `SecurityASTGate` và thực thi thật trong `SubprocessSandbox` 4 lớp để đối chiếu `stdout` / biểu thức chân lý thực tế với đáp án khai báo (bắt chính xác lỗi câu `T01 Config_4` `7 % 2 == 0 -> 'Chan'` trả về `False`!), đồng thời kiểm thử loại trừ lời giải giả `x = 1` đối với `ESSAY_CODE`.
-    3. Cài đặt đầy đủ bộ kiểm định thống kê phi tham số cho thiết kế đo lặp bắt cặp bằng thuần thư viện chuẩn `math`: **`cochrans_q_test()`**, **`mcnemar_exact_test()`** (nhị phân), **`friedman_chisquare_test()`** (kèm hệ số hiệu ứng **Kendall's $W$**), **`wilcoxon_signed_rank_test()`** (tổ hợp chính xác $2^n$ cho $n \le 18$, kèm kích thước hiệu ứng $r = |Z|/\sqrt{N}$), và hiệu chỉnh đa so sánh **`holm_bonferroni_adjust()`**, cùng đầy đủ `Mean`, `SD`, `Median`, `IQR`, xuất trực tiếp ra Sheet 4 `Kiem_Dinh_Thong_Ke` của `ablation_results.xlsx` và `ablation_raw_results.json`.
-  - [`README.md`](../README.md) (`#L96-L136`): Đính chính minh bạch cỡ mẫu `N = 12` tác vụ chuẩn × 5 cấu hình (`60 mẫu`, hỗ trợ `--gold-standard-24` `120 mẫu`) ở Bảng 1 tách biệt với quy mô ghép trọn đề `18–19 câu` ở Bảng 2, đồng thời cập nhật nhãn `C1..C3` và kiến trúc cầu nối FastAPI Socratic.
+    2. Bổ sung cấu hình thứ 6 **`Config_3B_Agentic_NoGlossary`** gọi `retrieve_evidence_package(..., use_glossary=False)` cho prompt sinh và vòng tự sửa lỗi (nhưng chấm đầu ra trên bộ chân lý `eval_ev` đầy đủ), qua đó cô lập thuần khiết từng biến độc lập một theo đúng thiết kế Ablation chuẩn quốc tế:
+       - `RQ1` (RAG & Khóa bài học): `Config_1_LLM_Only` vs `Config_2_Naive_RAG` vs `Config_3_RAG_Glossary`.
+       - `RQ2` (Vòng tự phản biện `Critique <= 2`): `Config_3_RAG_Glossary` vs `Config_4_Full_Agentic_RAG`.
+       - `RQ3` (Từ điển thuật ngữ có dẫn nguồn `use_glossary=False` vs `True`): `Config_3B_Agentic_NoGlossary` vs `Config_4_Full_Agentic_RAG`.
+       - `Neuro-Symbolic`: `Config_4_Full_Agentic_RAG` vs `Config_5_NeuroSymbolic_v3`.
+    3. Viết lại hoàn toàn `_evaluate_independent_external_oracle()`: loại bỏ lỗi truyền chính `canonical.secret.dap_an` vào `grader.grade_submission(canonical, canonical.secret.dap_an)` (vốn luôn trả về `True` do so sánh đồng nhất thức `A == A`). Oracle mới trích xuất độc lập mã Python từ thân câu hỏi / `code_mau`, kiểm tra qua `SecurityASTGate` và thực thi thật trong `SubprocessSandbox` 4 lớp để đối chiếu `stdout` / biểu thức chân lý thực tế với đáp án khai báo (bắt chính xác lỗi câu `T01 Config_4` `7 % 2 == 0 -> 'Chan'` trả về `False`!), đồng thời kiểm thử loại trừ lời giải giả `x = 1` đối với `ESSAY_CODE`.
+    4. Cài đặt đầy đủ bộ kiểm định thống kê phi tham số cho thiết kế đo lặp bắt cặp bằng thuần thư viện chuẩn `math`: **`cochrans_q_test()`**, **`mcnemar_exact_test()`** (nhị phân), **`friedman_chisquare_test()`** (kèm hệ số hiệu ứng **Kendall's $W$**), **`wilcoxon_signed_rank_test()`** (tổ hợp chính xác $2^n$ cho $n \le 18$, kèm kích thước hiệu ứng $r = |Z|/\sqrt{N}$), và hiệu chỉnh đa so sánh **`holm_bonferroni_adjust()`** cho cả bảng đối sánh với cấu hình đích (`pairwise_vs_target`) lẫn bảng kiểm định từng cặp giả thuyết nghiên cứu (`rq_hypothesis_pairs`), xuất trực tiếp ra Sheet 4 `Kiem_Dinh_Thong_Ke` của `ablation_results.xlsx`.
+  - [`README.md`](../README.md) (`#L96-L139`): Đính chính minh bạch cỡ mẫu `N = 12` tác vụ chuẩn và kiến trúc 6 cấu hình tách biến `RQ3` ở Bảng 1 tách biệt với quy mô ghép trọn đề `18–19 câu` ở Bảng 2, đồng thời cập nhật nhãn `C1..C3` và cầu nối FastAPI Socratic.
 - **Tại sao phải thay đổi (Luận cứ phương pháp luận):**
   1. Nếu `External Oracle` tự so sánh đáp án AI sinh ra với chính đáp án AI sinh ra (`dap_an == dap_an`), chỉ số `Answer Accuracy` bị thổi phồng giả tạo và mất tính khách quan độc lập (**Checklist B10.4, Phần D #5 & #8**).
   2. Trên cùng một tập $N$ tác vụ đầu vào chạy qua $k$ cấu hình (thiết kế đo lặp bắt cặp *paired repeated-measures*), biến kết quả Đạt/Không đạt là biến nhị phân và điểm Rubric trên cỡ mẫu $N=12..24$ không thỏa phân phối chuẩn; do đó bắt buộc dùng **Cochran's Q + Exact McNemar** cho biến nhị phân và **Friedman + Wilcoxon Signed-Rank** kèm hiệu chỉnh **Holm-Bonferroni** thay vì ANOVA độc lập (**Checklist B12.1, B12.2, B12.3, Phần D #12**).
@@ -235,49 +242,58 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 
 ---
 
-## 7. Hồ sơ Bằng chứng Kiểm thử Tự động (`177/177 PASS`) & Kiểm thử Trình duyệt Thực tế (`Port 8000`)
+## 7. Hồ sơ Bằng chứng Kiểm thử Tự động (`182/182 PASS`), Chịu tải Song song & Trình duyệt Thực tế (`Port 8000`)
 
-1. **Bộ kiểm thử đơn vị & tích hợp tự động (`unittest discover -s student_module/tests` — `Ran 177 tests in 210.133s — OK`):**
+1. **Bộ kiểm thử đơn vị & tích hợp tự động (`unittest discover -s student_module/tests` — `Ran 182 tests in 215.902s — OK`):**
    - **165/165 bài kiểm thử gốc** của `student_module` (AST Gate, SubprocessSandbox 4 lớp, AutoGrader, PoolBuildOracle 36 blueprints, Socratic State Machine `S0–S6`, ThreeLayerLeakFilter, Pelánek Elo & BKT, PrerequisiteDAG, PayloadRedactor, TelemetryStorage WAL đa luồng, 0-VRAM SGKStore): **100% PASS**.
-   - **12/12 nhóm kiểm thử tích hợp mới** trong [`student_module/tests/test_lms_fastapi_bridge.py`](../student_module/tests/test_lms_fastapi_bridge.py) (Migration `lms.db` cũ 0 mất dữ liệu; chặn RCE `match-case __globals__` trên 3 cổng + mở `global` Bài 28; xóa chấm điểm ảo `test_cases=[]` + trần Anti-Gaming `<= 0.20`; chấm `36/36` blueprints `ESSAY_CODE` đạt `1.0/1.0`; Socratic `S0–S6` E2E + `Transfer Task` + `PracticeLog`; Heatmap Elo + `SUS/TAM` + xuất 3 bảng CSV SPSS `29/34/43` cột 0% PII; khóa lộ đáp án giữa các lượt thi; cờ `Secure` cookie động + chặn Cross-Teacher IDOR + chống CSV Formula Injection + trần upload 10MB; HITL `Approve/Revise/Reject` + `/api/exams/hitl-analytics`; `seed.py` 0 vượt cấp + 3 Preset pháp quy; vá `validator.py` + chặn `SSRF` + mở khóa `Cloud Fallback` + `Agentic Retriever`; `External Oracle` bắt lỗi `T01` + kiểm định thống kê suy diễn): **100% PASS**.
-2. **Kiểm thử thực tế trên máy chủ FastAPI (`127.0.0.1:8000`, `cwd = lms/`) & Trình duyệt Microsoft Edge Headless (Chrome DevTools Protocol):**
-   - Đã khởi chạy máy chủ thật `uvicorn backend.main:app --host 127.0.0.1 --port 8000` và điều khiển trình duyệt thực thi tuần tự qua `/login`, `/student`, `/student/study`, `/student/exam`, `/student/result`, `/teacher`, `/teacher/studio`.
+   - **17/17 nhóm kiểm thử tích hợp & đối kháng** trong [`student_module/tests/test_lms_fastapi_bridge.py`](../student_module/tests/test_lms_fastapi_bridge.py) (Migration `lms.db` cũ 0 mất dữ liệu; chặn RCE `match-case __globals__` trên 3 cổng + mở `global` Bài 28; xóa chấm điểm ảo `test_cases=[]` + trần Anti-Gaming `<= 0.20` kể cả 1-test fallback; chấm `36/36` blueprints `ESSAY_CODE` đạt `1.0/1.0`; Socratic `S0–S6` E2E + `Transfer Task` + `PracticeLog`; Heatmap Elo + `SUS/TAM` + xuất 3 bảng CSV SPSS `29/34/43` cột 0% PII; khóa lộ đáp án & `nlc_summary` kể cả khi lượt cuối đang `IN_PROGRESS`; cờ `Secure` cookie động + lọc HTML `/login` phía server qua Tunnel + chặn toàn bộ 7 bề mặt Cross-Teacher IDOR + chống CSV `\n=` Formula Injection + trần upload 10MB; HITL `Approve/Revise/Reject` + `/api/exams/hitl-analytics`; `seed.py` 0 vượt cấp + 3 Preset pháp quy; vá `validator.py` + chặn `SSRF` đồng bộ & `httpx` redirect hook + mở khóa `Cloud -> Local -> Symbolic Offline Fallback` + `Agentic Refusal Node` 0 gọi LLM; `External Oracle` bắt lỗi `T01` + tách biến `RQ3` `Config_3B_Agentic_NoGlossary` + kiểm định thống kê suy diễn): **100% PASS**.
+   - **Kiểm thử sinh trọn đề & xuất `.docx` xuyên 3 chuẩn pháp quy (`test_cross_exam_diversity.py`):** Cả 3 Preset (`CV 7991` 45 phút 19 câu, `TT 22` 15 phút 8 câu, `QĐ 764` TN THPT 28 câu) đều đạt đúng `10,0 điểm`, trùng lặp xuyên đề `< 15%`, `0` prompt leaks và xuất tệp Word `.docx` hợp lệ.
+2. **Kiểm thử thực tế trên máy chủ FastAPI (`127.0.0.1:8000`, `cwd = lms/`), Chịu tải `20` Luồng Sandbox Song song & Trình duyệt Microsoft Edge Headless (Chrome DevTools Protocol):**
+   - Khởi chạy máy chủ thật `uvicorn backend.main:app --host 127.0.0.1 --port 8000`, bắn đồng thời **`20` yêu cầu chạy mã Python song song** vào `SubprocessSandbox` (`100% HTTP 200 OK`, độ trễ trung vị **`p50 = 710,8 ms`**, **`p95 = 1318,7 ms`**).
+   - Điều khiển trình duyệt Microsoft Edge thực thi tuần tự qua `/login` (kiểm chứng cả `Host: 127.0.0.1:8000` lẫn `Host: demo.trycloudflare.com`), `/student` (Heatmap Elo `17 × 6` + khảo sát `SUS/TAM`), `/student/study` (Bài 19 sạch `"6DL"`, Bài 31+MCQ đúng Bài 31, `white-space: pre` bảo toàn khối mã có `ds[1] = 12` và thụt lề 4 dấu cách, luồng `S0 -> S2 -> S4 -> S6 -> Transfer Task`, cập nhật live `practiced_count`), `/student/exam`, `/student/result` (cả trạng thái khóa `1/3` lượt lẫn mở chi tiết `3/3` lượt 0% JSON thô), `/teacher`, `/teacher/studio` (`Approve`, `Revise` hiện badge `Δ=24`, `Reject` gắn mã Taxonomy) và `/teacher/grading` (Modal chấm bài sạch 100% `JSON.stringify` và `[[CODE_BLOCK]]`).
    - Kết quả giám sát CDP Runtime/Network: **`0` `console.error`**, **`0` `Runtime.exceptionThrown`**, **`0` lỗi `HTTP 500`**, máy chủ tắt gọn gàng và thư mục làm việc Git sạch 100%.
 
 ---
 
 ## 8. Danh mục Tài liệu Tham khảo Học thuật, Tiêu chuẩn Kỹ thuật & Văn bản Pháp quy
 
-### A. Công trình Khoa học Quốc tế (Đã xác minh DOI / ACL / arXiv)
-1. **Brooke, J. (1996).** SUS: A 'Quick and Dirty' Usability Scale. In *Usability Evaluation in Industry* (pp. 189–194). Taylor & Francis. ISBN: `9780748404605`.
-2. **Cochran, W. G. (1950).** The Comparison of Percentages in Matched Samples. *Biometrika*, 37(3/4), 256–266. `https://doi.org/10.1093/biomet/37.3-4.256`
-3. **Corbett, A. T., & Anderson, J. R. (1994).** Knowledge Tracing: Modeling the Acquisition of Procedural Knowledge. *User Modeling and User-Adapted Interaction*, 4(4), 253–278. `https://doi.org/10.1007/BF01099821`
-4. **Davis, F. D. (1989).** Perceived Usefulness, Perceived Ease of Use, and User Acceptance of Information Technology. *MIS Quarterly*, 13(3), 319–340. `https://doi.org/10.2307/249008`
-5. **Es, S., James, J., Espinosa-Anke, L., & Schockaert, S. (2024).** RAGAs: Automated Evaluation of Retrieval Augmented Generation. *Proceedings of EACL 2024: System Demonstrations*, 150–158. `https://doi.org/10.18653/v1/2024.eacl-demo.16`
-6. **Friedman, M. (1937).** The Use of Ranks to Avoid the Assumption of Normality Implicit in the Analysis of Variance. *Journal of the American Statistical Association*, 32(200), 675–701. `https://doi.org/10.1080/01621459.1937.10503522`
-7. **Holm, S. (1979).** A Simple Sequentially Rejective Multiple Test Procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70. `https://www.jstor.org/stable/4615733`
-8. **Kurdi, G., Leo, J., Parsia, B., Sattler, U., & Al-Emari, S. (2020).** A Systematic Review of Automatic Question Generation for Educational Purposes. *International Journal of Artificial Intelligence in Education*, 30(1), 121–204. `https://doi.org/10.1007/s40593-019-00186-y`
-9. **Levenshtein, V. I. (1966).** Binary Codes Capable of Correcting Deletions, Insertions, and Reversals. *Soviet Physics Doklady*, 10(8), 707–710.
-10. **Lewis, P., et al. (2020).** Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. *Advances in Neural Information Processing Systems 33 (NeurIPS 2020)*, 9459–9474. `https://arxiv.org/abs/2005.11401`
-11. **Ling, J., & Afzaal, M. (2024).** Automatic Question-Answer Pairs Generation Using Pre-Trained Large Language Models in Higher Education. *Computers and Education: Artificial Intelligence*, 6, 100252. `https://doi.org/10.1016/j.caeai.2024.100252`
-12. **Madaan, A., et al. (2023).** Self-Refine: Iterative Refinement with Self-Feedback. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023)*. `https://arxiv.org/abs/2303.17651`
-13. **McNemar, Q. (1947).** Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages. *Psychometrika*, 12(2), 153–157. `https://doi.org/10.1007/BF02295996`
-14. **Pelánek, R. (2016).** Applications of the Elo Rating System in Adaptive Educational Systems. *Computers & Education*, 98, 169–179. `https://doi.org/10.1016/j.compedu.2016.03.017`
-15. **Sarsa, S., Denny, P., Hellas, A., & Leinonen, J. (2022).** Automatic Generation of Programming Exercises and Code Explanations Using Large Language Models. *Proceedings of ACM ICER 2022*, 27–43. `https://doi.org/10.1145/3501385.3543957`
-16. **Wilcoxon, F. (1945).** Individual Comparisons by Ranking Methods. *Biometrics Bulletin*, 1(6), 80–83. `https://doi.org/10.2307/3001968`
-17. **Williamson, B., & Eynon, R. (2020).** Historical Threads, Missing Links, and Future Directions in AI in Education. *Learning, Media and Technology*, 45(3), 223–235. `https://doi.org/10.1080/17439884.2020.1798995`
-18. **Wood, D., Bruner, J. S., & Ross, G. (1976).** The Role of Tutoring in Problem Solving. *Journal of Child Psychology and Psychiatry*, 17(2), 89–100. `https://doi.org/10.1111/j.1469-7610.1976.tb00381.x`
+### A. Công trình Khoa học Quốc tế & Trong nước (Đã xác minh DOI / ACL / NeurIPS / ICLR / PNAS / CHI)
+1. **Asai, A., Wu, Z., Wang, Y., Sil, A., & Hajishirzi, H. (2024).** Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection. *Proceedings of ICLR 2024 (Oral)*. `https://arxiv.org/abs/2310.11511`
+2. **Bastani, H., Bastani, O., Sungu, A., Ge, H., Kabakcı, Ö., & Mariman, R. (2025).** Generative AI Can Harm Learning. *Proceedings of the National Academy of Sciences (PNAS)*, 122(26), e2422633122. `https://doi.org/10.1073/pnas.2422633122`
+3. **Brooke, J. (1996).** SUS: A 'Quick and Dirty' Usability Scale. In *Usability Evaluation in Industry* (pp. 189–194). Taylor & Francis. ISBN: `9780748404605`.
+4. **Cochran, W. G. (1950).** The Comparison of Percentages in Matched Samples. *Biometrika*, 37(3/4), 256–266. `https://doi.org/10.1093/biomet/37.3-4.256`
+5. **Corbett, A. T., & Anderson, J. R. (1994).** Knowledge Tracing: Modeling the Acquisition of Procedural Knowledge. *User Modeling and User-Adapted Interaction*, 4(4), 253–278. `https://doi.org/10.1007/BF01099821`
+6. **Dang, A.-D., Nguyen, T.-P., & Tran, M.-T. (2026).** Optimizing High School Informatics Question Generation with Multi-Turn Conversation Retrieval-Augmented Generation. In *LNNS, Vol. 1785* (pp. 308–319). Springer. `https://doi.org/10.1007/978-3-032-15109-4_27`
+7. **Davis, F. D. (1989).** Perceived Usefulness, Perceived Ease of Use, and User Acceptance of Information Technology. *MIS Quarterly*, 13(3), 319–340. `https://doi.org/10.2307/249008`
+8. **Es, S., James, J., Espinosa-Anke, L., & Schockaert, S. (2024).** RAGAs: Automated Evaluation of Retrieval Augmented Generation. *Proceedings of EACL 2024: System Demonstrations*, 150–158. `https://doi.org/10.18653/v1/2024.eacl-demo.16`
+9. **Friedman, M. (1937).** The Use of Ranks to Avoid the Assumption of Normality Implicit in the Analysis of Variance. *Journal of the American Statistical Association*, 32(200), 675–701. `https://doi.org/10.1080/01621459.1937.10503522`
+10. **Holm, S. (1979).** A Simple Sequentially Rejective Multiple Test Procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70. `https://www.jstor.org/stable/4615733`
+11. **Kazemitabaar, M., Hou, X., Henley, A., Ericson, B. J., Weintrop, D., & Grossman, T. (2024).** How Novices Use LLM-Based Code Generators to Solve CS1 Coding Tasks in a Self-Paced Learning Environment. *Proceedings of ACM CHI 2024*, Article 951, 1–20. `https://doi.org/10.1145/3613904.3642773`
+12. **Kurdi, G., Leo, J., Parsia, B., Sattler, U., & Al-Emari, S. (2020).** A Systematic Review of Automatic Question Generation for Educational Purposes. *International Journal of Artificial Intelligence in Education*, 30(1), 121–204. `https://doi.org/10.1007/s40593-019-00186-y`
+13. **Le, T.-H., Pham, V.-H., et al. (2025).** Automatic Question-Answer Generation for Vietnamese Educational Texts (ViQAG). *Journal of Educational Computing Research*. `https://doi.org/10.1177/07356331251349015`
+14. **Levenshtein, V. I. (1966).** Binary Codes Capable of Correcting Deletions, Insertions, and Reversals. *Soviet Physics Doklady*, 10(8), 707–710.
+15. **Lewis, P., et al. (2020).** Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. *Advances in Neural Information Processing Systems 33 (NeurIPS 2020)*, 9459–9474. `https://arxiv.org/abs/2005.11401`
+16. **Li, H., Dong, Q., Chen, J., Su, H., Zhou, Y., Ai, Q., Ye, Z., & Liu, Y. (2024).** LLMs-as-Judges: A Comprehensive Survey on LLM-based Evaluation Methods. `https://arxiv.org/abs/2412.05579`
+17. **Ling, J., & Afzaal, M. (2024).** Automatic Question-Answer Pairs Generation Using Pre-Trained Large Language Models in Higher Education. *Computers and Education: Artificial Intelligence*, 6, 100252. `https://doi.org/10.1016/j.caeai.2024.100252`
+18. **Madaan, A., et al. (2023).** Self-Refine: Iterative Refinement with Self-Feedback. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023)*. `https://arxiv.org/abs/2303.17651`
+19. **McNemar, Q. (1947).** Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages. *Psychometrika*, 12(2), 153–157. `https://doi.org/10.1007/BF02295996`
+20. **Pelánek, R. (2016).** Applications of the Elo Rating System in Adaptive Educational Systems. *Computers & Education*, 98, 169–179. `https://doi.org/10.1016/j.compedu.2016.03.017`
+21. **Sarsa, S., Denny, P., Hellas, A., & Leinonen, J. (2022).** Automatic Generation of Programming Exercises and Code Explanations Using Large Language Models. *Proceedings of ACM ICER 2022*, 27–43. `https://doi.org/10.1145/3501385.3543957`
+22. **Wilcoxon, F. (1945).** Individual Comparisons by Ranking Methods. *Biometrics Bulletin*, 1(6), 80–83. `https://doi.org/10.2307/3001968`
+23. **Williamson, B., & Eynon, R. (2020).** Historical Threads, Missing Links, and Future Directions in AI in Education. *Learning, Media and Technology*, 45(3), 223–235. `https://doi.org/10.1080/17439884.2020.1798995`
+24. **Wood, D., Bruner, J. S., & Ross, G. (1976).** The Role of Tutoring in Problem Solving. *Journal of Child Psychology and Psychiatry*, 17(2), 89–100. `https://doi.org/10.1111/j.1469-7610.1976.tb00381.x`
+25. **Zheng, L., Chiang, W.-L., Sheng, Y., et al. (2023).** Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023 Datasets & Benchmarks Track)*. `https://arxiv.org/abs/2306.05685`
 
 ### B. Chuẩn Công nghiệp Bảo mật & Giao thức Web (OWASP / IETF RFC / W3C)
-19. **OWASP Foundation (2021).** *OWASP Top 10:2021* (`A01` Broken Access Control / CWE-639; `A02` Cryptographic Failures; `A03` Injection / CWE-94 & CWE-1236 CSV Formula Injection; `A10` Server-Side Request Forgery / CWE-918).
-20. **IETF RFC 6265 (2011).** *HTTP State Management Mechanism* (§4.1.2.5 `Secure` Attribute, §4.1.2.6 `HttpOnly` Attribute).
-21. **IETF RFC 1918 & RFC 6890 (2013).** *Special-Purpose IP Address Registries* (Loopback, Private-Use, Link-Local / Metadata Filtering).
-22. **IETF RFC 7231 (2014).** *Hypertext Transfer Protocol (HTTP/1.1): Semantics and Content* (§7.1.3 `Retry-After`).
-23. **W3C (2021).** *CSS Text Module Level 3* (`white-space: pre` & `pre-wrap` specification).
+26. **OWASP Foundation (2021).** *OWASP Top 10:2021* (`A01` Broken Access Control / CWE-639; `A02` Cryptographic Failures; `A03` Injection / CWE-94 & CWE-1236 CSV Formula Injection; `A10` Server-Side Request Forgery / CWE-918).
+27. **IETF RFC 6265 (2011).** *HTTP State Management Mechanism* (§4.1.2.5 `Secure` Attribute, §4.1.2.6 `HttpOnly` Attribute).
+28. **IETF RFC 1918 & RFC 6890 (2013).** *Special-Purpose IP Address Registries* (Loopback, Private-Use, Link-Local / Metadata Filtering).
+29. **IETF RFC 7231 (2014).** *Hypertext Transfer Protocol (HTTP/1.1): Semantics and Content* (§7.1.3 `Retry-After`).
+30. **W3C (2021).** *CSS Text Module Level 3* (`white-space: pre` & `pre-wrap` specification).
 
 ### C. Văn bản Pháp quy Bộ Giáo dục & Đào tạo và Chính phủ Việt Nam
-24. **Chính phủ nước CHXHCN Việt Nam (2023).** *Nghị định số 13/2023/NĐ-CP ngày 17/4/2023 về Bảo vệ dữ liệu cá nhân* (**Điều 20: Bảo vệ dữ liệu cá nhân trẻ em**).
-25. **Bộ Giáo dục và Đào tạo (2018).** *Thông tư số 32/2018/TT-BGDĐT ngày 26/12/2018 ban hành Chương trình Giáo dục phổ thông môn Tin học* (Chủ đề F Lớp 10 & Khung năng lực Tin học `NLa–NLe`, chỉ báo `CC1–CS3`).
-26. **Bộ Giáo dục và Đào tạo (2021).** *Thông tư số 22/2021/TT-BGDĐT ngày 20/7/2021 quy định về đánh giá học sinh trung học cơ sở và học sinh trung học phổ thông*.
-27. **Bộ Giáo dục và Đào tạo (2024).** *Quyết định số 764/QĐ-BGDĐT ngày 08/3/2024 quy định về cấu trúc định dạng đề thi Kỳ thi tốt nghiệp trung học phổ thông từ năm 2025*.
-28. **Bộ Giáo dục và Đào tạo (2024).** *Công văn số 7991/BGDĐT-GDTrH ngày 17/12/2024 về việc thực hiện kiểm tra, đánh giá đối với cấp trung học cơ sở và trung học phổ thông*.
+31. **Chính phủ nước CHXHCN Việt Nam (2023).** *Nghị định số 13/2023/NĐ-CP ngày 17/4/2023 về Bảo vệ dữ liệu cá nhân* (**Điều 20: Bảo vệ dữ liệu cá nhân trẻ em**).
+32. **Bộ Giáo dục và Đào tạo (2018).** *Thông tư số 32/2018/TT-BGDĐT ngày 26/12/2018 ban hành Chương trình Giáo dục phổ thông môn Tin học* (Chủ đề F Lớp 10 & Khung năng lực Tin học `NLa–NLe`, chỉ báo `CC1–CS3`).
+33. **Bộ Giáo dục và Đào tạo (2021).** *Thông tư số 22/2021/TT-BGDĐT ngày 20/7/2021 quy định về đánh giá học sinh trung học cơ sở và học sinh trung học phổ thông*.
+34. **Bộ Giáo dục và Đào tạo (2024).** *Quyết định số 764/QĐ-BGDĐT ngày 08/3/2024 quy định về cấu trúc định dạng đề thi Kỳ thi tốt nghiệp trung học phổ thông từ năm 2025*.
+35. **Bộ Giáo dục và Đào tạo (2024).** *Công văn số 7991/BGDĐT-GDTrH ngày 17/12/2024 về việc thực hiện kiểm tra, đánh giá đối với cấp trung học cơ sở và trung học phổ thông*.

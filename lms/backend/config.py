@@ -33,6 +33,12 @@ for _sys_dir in (CORE_AI_DIR, BASE_DIR):
         sys.path.insert(0, str(_sys_dir))
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434").strip().rstrip("/")
+for _np_key in ("NO_PROXY", "no_proxy"):
+    _np_parts = [p.strip() for p in os.environ.get(_np_key, "").split(",") if p.strip()]
+    for _loop_h in ("localhost", "127.0.0.1", "::1"):
+        if _loop_h not in _np_parts:
+            _np_parts.append(_loop_h)
+    os.environ[_np_key] = ",".join(_np_parts)
 
 APP_HOST = os.environ.get("APP_HOST", "127.0.0.1").strip()
 APP_PORT = int(os.environ.get("APP_PORT", "8000"))

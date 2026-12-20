@@ -1093,6 +1093,362 @@ print("SUBPROCESS_ABLATION_STATS_OK")
         self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
         self.assertIn("SUBPROCESS_ABLATION_STATS_OK", proc.stdout)
 
+    def test_13_active_final_attempt_locks_previous_result_and_nlc_summary(self) -> None:
+        """Chặn lỗ hổng xem đáp án của Lượt 1 trong khi Lượt cuối (2/2) vẫn đang IN_PROGRESS."""
+        with self.TestSessionLocal() as db:
+            cls_room = db.query(ClassRoom).first()
+            exam = db.query(Exam).first()
+            active_lock_assign = Assignment(
+                exam_id=exam.id,
+                class_id=cls_room.id,
+                title="Bài thi kiểm thử khóa đáp án khi lượt cuối đang làm",
+                open_at=datetime.utcnow() - timedelta(minutes=10),
+                close_at=datetime.utcnow() + timedelta(days=2),
+                duration_min=45,
+                max_attempts=2,
+                shuffle_questions=False,
+                shuffle_options=True,
+                show_result_mode="IMMEDIATE",
+            )
+            db.add(active_lock_assign)
+            db.commit()
+            assign_id = active_lock_assign.id
+
+        with self._make_client() as client:
+            self._login(client, "hs03@tinhoc10.edu.vn", "Student@123")
+            att1 = client.post(f"/api/student/assignments/{assign_id}/start").json()
+            sub1 = client.post(f"/api/student/attempts/{att1['attempt_id']}/submit", json={"answers": []})
+            self.assertEqual(sub1.status_code, 200)
+
+            # Mở lượt 2/2 (IN_PROGRESS) nhưng CHƯA nộp -> truy vấn lại kết quả lượt 1 phải bị khóa tuyệt đối!
+            att2 = client.post(f"/api/student/assignments/{assign_id}/start").json()
+            self.assertIn("attempt_id", att2)
+            self.assertNotEqual(att2["attempt_id"], att1["attempt_id"])
+
+            res1_during_att2 = client.get(f"/api/student/attempts/{att1['attempt_id']}/result").json()
+            self.assertFalse(res1_during_att2["can_show_detail"])
+            self.assertTrue(res1_during_att2["has_remaining_attempts"])
+            self.assertEqual(res1_during_att2["used_attempts"], 1)
+            self.assertEqual(res1_during_att2["nlc_summary"], [])
+            for item in res1_during_att2["items"]:
+                self.assertNotIn("correct_answer", item)
+                self.assertNotIn("explanation", item)
+                self.assertIsNone(item["is_correct"])
+                self.assertIsNone(item["earned_score"])
+
+            # Sau khi nộp xong lượt 2/2 -> không còn lượt IN_PROGRESS và đã dùng đủ 2/2 lượt -> mở chi tiết
+            sub2 = client.post(f"/api/student/attempts/{att2['attempt_id']}/submit", json={"answers": []})
+            self.assertEqual(sub2.status_code, 200)
+            res1_after_att2 = client.get(f"/api/student/attempts/{att1['attempt_id']}/result").json()
+            self.assertTrue(res1_after_att2["can_show_detail"])
+            self.assertFalse(res1_after_att2["has_remaining_attempts"])
+            self.assertEqual(res1_after_att2["used_attempts"], 2)
+            self.assertTrue(any("correct_answer" in it for it in res1_after_att2["items"]))
+            self.assertGreaterEqual(len(res1_after_att2["nlc_summary"]), 1)
+
+    def test_14_cross_teacher_idor_all_endpoints_newline_csv_and_server_login_html_strip(self) -> None:
+        """Kiểm định chặn Cross-Teacher IDOR trên toàn bộ 7 endpoint, CSV `\\n=` và lọc HTML `/login` qua Tunnel."""
+        from backend.models import Attempt
+        from backend.routers.teacher_router import _sanitize_spreadsheet_cell
+
+        # 1) Chặn CSV Formula Injection với ký tự xuống dòng dẫn đầu `\n=CMD...`
+        self.assertTrue(str(_sanitize_spreadsheet_cell("\n=CMD|' /C calc'!A0")).startswith("'"))
+        self.assertTrue(str(_sanitize_spreadsheet_cell("  \t\r\n+SUM(A1:A2)")).startswith("'"))
+
+        with self.TestSessionLocal() as db:
+            t2 = db.query(User).filter(User.email == "teacher2@tinhoc10.edu.vn").first()
+            if not t2:
+                t2 = User(
+                    email="teacher2@tinhoc10.edu.vn",
+                    full_name="Giáo viên Thứ Hai",
+                    password_hash=hash_password("Teacher2@123"),
+                    role="TEACHER",
+                    is_active=True,
+                )
+                db.add(t2)
+                db.flush()
+            cls2 = db.query(ClassRoom).filter(ClassRoom.teacher_id == t2.id).first()
+            if not cls2:
+                cls2 = ClassRoom(
+                    name="10A9_GV2",
+                    grade="10",
+                    join_code="GV2A9",
+                    teacher_id=t2.id,
+                    academic_year="2025-2026",
+                )
+                db.add(cls2)
+                db.flush()
+            cls2_id = cls2.id
+            exam1 = db.query(Exam).filter(Exam.teacher_id != t2.id).first()
+            assign1 = db.query(Assignment).first()
+            att1 = db.query(Attempt).filter(Attempt.assignment_id == assign1.id).first()
+            db.commit()
+            exam1_id = exam1.id
+            assign1_id = assign1.id
+            att1_id = att1.id if att1 else None
+
+        # Nếu chưa có bài nộp mẫu trên assign1 thì tạo 1 lượt nộp từ hs01
+        if att1_id is None:
+            with self._make_client() as stu_client:
+                self._login(stu_client, "hs01@tinhoc10.edu.vn", "Student@123")
+                st_att = stu_client.post(f"/api/student/assignments/{assign1_id}/start").json()
+                stu_client.post(f"/api/student/attempts/{st_att['attempt_id']}/submit", json={"answers": []})
+                att1_id = st_att["attempt_id"]
+
+        with self._make_client() as t2_client:
+            # 2) Kiểm chứng lọc HTML `/login` phía máy chủ:
+            #    - Localhost giữ đủ 3 nút (Admin@123, Teacher@123, Student@123)
+            #    - Domain công cộng (*.trycloudflare.com hoặc có CF-Connecting-IP) xóa sạch Admin@123 & Teacher@123 khỏi HTML source!
+            r_local_login = t2_client.get("/login", headers={"Host": "127.0.0.1:8000"})
+            self.assertEqual(r_local_login.status_code, 200)
+            self.assertIn("Admin@123", r_local_login.text)
+            self.assertIn("Teacher@123", r_local_login.text)
+            self.assertIn("Student@123", r_local_login.text)
+
+            r_tunnel_login = t2_client.get(
+                "/login",
+                headers={"Host": "demo-ued.trycloudflare.com", "CF-Connecting-IP": "203.0.113.10"},
+            )
+            self.assertEqual(r_tunnel_login.status_code, 200)
+            self.assertNotIn("Admin@123", r_tunnel_login.text)
+            self.assertNotIn("Teacher@123", r_tunnel_login.text)
+            self.assertNotIn("admin@tinhoc10.edu.vn", r_tunnel_login.text)
+            self.assertNotIn('<button type="button" class="btn btn-sm" data-demo-role="ADMIN"', r_tunnel_login.text)
+            self.assertNotIn('<button type="button" class="btn btn-sm" data-demo-role="TEACHER"', r_tunnel_login.text)
+            self.assertIn("Student@123", r_tunnel_login.text)
+
+            # 3) Đăng nhập Giáo viên 2 và kiểm chứng chặn toàn bộ 7 bề mặt Cross-Teacher IDOR
+            self._login(t2_client, "teacher2@tinhoc10.edu.vn", "Teacher2@123")
+
+            r_steal_exam = t2_client.post(
+                "/api/teacher/assignments",
+                json={
+                    "exam_id": exam1_id,
+                    "class_id": cls2_id,
+                    "title": "Giao trái phép đề của GV1",
+                    "open_at": (datetime.utcnow() - timedelta(minutes=5)).isoformat(),
+                    "close_at": (datetime.utcnow() + timedelta(days=1)).isoformat(),
+                    "duration_min": 45,
+                    "max_attempts": 1,
+                    "shuffle_questions": True,
+                    "shuffle_options": True,
+                    "show_result_mode": "AFTER_CLOSE",
+                },
+            )
+            self.assertEqual(r_steal_exam.status_code, 403, r_steal_exam.text)
+
+            r_list_assign = t2_client.get("/api/teacher/assignments").json()
+            leaked_ids = [a["id"] for a in r_list_assign["assignments"] if a["id"] == assign1_id]
+            self.assertEqual(leaked_ids, [])
+
+            r_dash = t2_client.get("/api/teacher/dashboard").json()
+            dash_open_ids = [a["id"] for a in r_dash["open_assignments"] if a["id"] == assign1_id]
+            self.assertEqual(dash_open_ids, [])
+            dash_att_ids = [s["attempt_id"] for s in r_dash["recent_submissions"] if s["attempt_id"] == att1_id]
+            self.assertEqual(dash_att_ids, [])
+
+            self.assertEqual(t2_client.get(f"/api/teacher/assignments/{assign1_id}/submissions").status_code, 403)
+            self.assertEqual(t2_client.get(f"/api/teacher/attempts/{att1_id}").status_code, 403)
+            self.assertEqual(t2_client.get(f"/api/teacher/assignments/{assign1_id}/analytics").status_code, 403)
+            self.assertEqual(t2_client.get(f"/api/teacher/assignments/{assign1_id}/export?fmt=csv").status_code, 403)
+
+    def test_15_sync_ssrf_gate_single_test_antigaming_and_frontend_cleanliness(self) -> None:
+        """Kiểm chứng chặn SSRF đồng bộ trên `/api/exams/generate`, Anti-Gaming 1-test và sạch JSON.stringify UI."""
+        # 1) Anti-Gaming Cap trên bài ESSAY_CODE fallback chỉ có 1 test công khai (hidden_total == 0)
+        single_tc = [{"name": "Test công khai", "input": "", "expected_output": "42", "is_hidden": False}]
+        g_hardcode = grade_code_submission("print(42)\n", single_tc, max_points=1.0)
+        self.assertTrue(g_hardcode["gaming_suspected"])
+        self.assertTrue(g_hardcode["anti_gaming_capped"])
+        self.assertLessEqual(g_hardcode["score"], 0.20)
+
+        g_real_math = grade_code_submission("a = 20\nb = 22\nprint(a + b)\n", single_tc, max_points=1.0)
+        self.assertFalse(g_real_math["gaming_suspected"])
+        self.assertEqual(g_real_math["score"], 1.0)
+
+        # 2) Chặn đồng bộ SSRF ngay tại `POST /api/exams/generate` trước khi tạo job nền (0 nạp chromadb)
+        with self._make_client() as gv_client:
+            self._login(gv_client, "gv.tinhoc@tinhoc10.edu.vn", "Teacher@123")
+            r_ssrf_gen = gv_client.post(
+                "/api/exams/generate",
+                json={
+                    "title": "Test SSRF Generate",
+                    "preset": "15p",
+                    "duration_min": 15,
+                    "lessons": ["Bài 19"],
+                    "levels": ["NB", "TH", "VD"],
+                    "counts": {"MCQ": 4, "TRUE_FALSE": 1, "SHORT_ANSWER": 0, "ESSAY_CODE": 0},
+                    "generation_mode": "neuro_symbolic",
+                    "llm_config": {
+                        "backend": "cloud",
+                        "base_url": "https://127.0.0.1:11434/v1",
+                        "api_key": "sk-test-ssrf",
+                        "model_id": "gpt-4o-mini",
+                        "fallback_local": True,
+                    },
+                },
+            )
+            self.assertEqual(r_ssrf_gen.status_code, 400, r_ssrf_gen.text)
+            self.assertIn("SSRF_BLOCKED", r_ssrf_gen.text)
+
+        self.assertNotIn("chromadb", sys.modules)
+        self.assertNotIn("langchain_community", sys.modules)
+
+        # 3) Rà soát tĩnh `teacher_grading.html`, `exam_room.html` và `api.js`
+        grading_html = (LMS_DIR / "templates" / "teacher_grading.html").read_text(encoding="utf-8")
+        self.assertNotIn("JSON.stringify", grading_html)
+        self.assertNotIn("[[CODE_BLOCK]]", grading_html)
+        self.assertIn("renderQuestionStemHtml", grading_html)
+        exam_room_html = (LMS_DIR / "templates" / "exam_room.html").read_text(encoding="utf-8")
+        self.assertIn("renderSafeInlineMd", exam_room_html)
+        api_js = (LMS_DIR / "static" / "js" / "api.js").read_text(encoding="utf-8")
+        self.assertIn("\\[[^\\]]+\\]", api_js)
+
+    def test_16_agentic_refusal_short_circuit_ssrf_hook_and_cloud_offline_fallback_isolated(self) -> None:
+        """Kiểm chứng trong subprocess: Agentic Refusal ngắt sớm 0 gọi LLM, httpx SSRF hook và Cloud->Offline fallback."""
+        script = r"""
+from unittest.mock import patch
+import httpx
+import requests
+import core.generator as gen
+from core.generator import SSRFBlockedError, _make_openai_client, _ssrf_httpx_request_hook, generate_question
+
+# 1) Hook httpx chặn tuyệt đối URL nội bộ / HTTP nếu xuất hiện qua chuyển hướng và tắt follow_redirects
+client_oai = _make_openai_client("sk-test", "https://api.openai.com/v1", 10.0)
+assert client_oai._client.follow_redirects is False
+blocked_redirect = False
+try:
+    _ssrf_httpx_request_hook(httpx.Request("GET", "http://169.254.169.254/latest/meta-data/"))
+except SSRFBlockedError:
+    blocked_redirect = True
+assert blocked_redirect is True
+
+# 2) Agentic RAG Insufficient-Evidence Refusal phải ngắt ngay sau retrieve_node (0 lần gọi LLM)
+with patch.object(gen, "_invoke_llm_routed", side_effect=AssertionError("Không được phép gọi LLM khi đã Refusal!")) as spy_llm:
+    out_refused = generate_question(
+        bai_hoc="Bài 19",
+        loai_cau_hoi="MCQ",
+        chu_de_chi_tiet="Lập trình hướng đối tượng class kế thừa đa hình OOP",
+        muc_do="VD",
+        enable_logging=False,
+    )
+    assert spy_llm.call_count == 0
+    assert out_refused["is_pass"] is False
+    assert out_refused["question_json"] == {}
+    assert out_refused["validation_result"]["refused"] is True
+    assert out_refused["inference_provider"] == "agentic_insufficient_evidence_refusal"
+
+# 3) Khi Cloud lỗi (401) VÀ Local Ollama cũng đang tắt (ConnectionError) nhưng fallback_local=True:
+#    Neuro-Symbolic phải hạ cấp êm về khung Symbolic đã kiểm chứng (không crash RuntimeError)
+class Err401(Exception):
+    status_code = 401
+
+class FakeComp401:
+    def create(self, **kwargs):
+        raise Err401("401 Invalid API key")
+
+class FakeClient401:
+    def __init__(self):
+        self.chat = type("Chat", (), {"completions": FakeComp401()})()
+
+with patch.object(gen, "_make_openai_client", return_value=FakeClient401()), \
+     patch.object(gen, "call_ollama_json", side_effect=requests.ConnectionError("Ollama offline")):
+    out_fb = generate_question(
+        bai_hoc="Bài 19",
+        loai_cau_hoi="MCQ",
+        muc_do="TH",
+        enable_logging=False,
+        use_neuro_symbolic=True,
+        llm_config={
+            "backend": "cloud",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "sk-HIDDENKEY999",
+            "model_id": "gemini-2.5-flash",
+            "fallback_local": True,
+        },
+    )
+    assert out_fb["is_pass"] is True
+    assert out_fb["used_local_fallback"] is True
+    assert out_fb["inference_provider"] == "deterministic_offline"
+    assert "HIDDENKEY999" not in str(out_fb)
+
+print("SUBPROCESS_REFUSAL_AND_FALLBACK_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("SUBPROCESS_REFUSAL_AND_FALLBACK_OK", proc.stdout)
+        self.assertNotIn("chromadb", sys.modules)
+        self.assertNotIn("langchain_community", sys.modules)
+
+    def test_17_ablation_rq3_glossary_isolation_and_rq_stepwise_stats_isolated(self) -> None:
+        """Kiểm chứng `run_ablation.py` tách biến độc lập `use_glossary=False` cho RQ3 và xuất kiểm định từng cặp RQ."""
+        script = r"""
+from unittest.mock import patch
+import experiments.run_ablation as abl
+from core.retriever import retrieve_evidence_package
+
+assert "Config_3B_Agentic_NoGlossary" in abl.CONFIG_NAMES
+
+ev_full = retrieve_evidence_package("Bài 19", "MCQ", use_glossary=True)
+ev_nogloss = retrieve_evidence_package("Bài 19", "MCQ", use_glossary=False)
+assert len(ev_full["glossary_terms"]) > 0
+assert ev_nogloss["glossary_terms"] == []
+
+seen_prompts = []
+def fake_ollama(prompt_text, **kwargs):
+    seen_prompts.append(prompt_text)
+    return '{"cau_hoi":"Câu lệnh if trong Python dùng để làm gì?","A":"Rẽ nhánh","B":"Lặp","C":"Nhập","D":"Xuất","dap_an":"A","giai_thich":"Kiểm tra điều kiện rẽ nhánh.","trich_dan_sgk":""}'
+
+task = {"id": "T01", "bai_hoc": "Bài 19", "loai_cau_hoi": "MCQ", "muc_do": "NB", "chu_de_chi_tiet": "Câu lệnh rẽ nhánh if"}
+with patch.object(abl, "call_ollama_json", side_effect=fake_ollama), \
+     patch.object(abl, "log_generation_event", return_value={"timestamp": "T"}):
+    res_3b = abl._run_config_3b_agentic_no_glossary(task, ev_nogloss, ev_full)
+    assert seen_prompts, "Phải gọi sinh prompt cho Config_3B"
+    # Prompt của Config_3B dùng ev_nogloss nên mục từ điển thuật ngữ trống ("Không có")
+    assert "(Không có)" in seen_prompts[0] or "glossary" not in seen_prompts[0].lower()
+
+rows = []
+for idx in range(1, 13):
+    for j, c in enumerate(abl.CONFIG_NAMES):
+        rows.append({
+            "Task_ID": f"T{idx:02d}",
+            "Config": c,
+            "External_Oracle_Pass": (j >= 4 or (j >= 2 and idx <= 6)),
+            "Rule_Pass": (j >= 4 or idx <= 5),
+            "Fuzzy_Score": 0.30 + 0.12 * j,
+            "Latency_Sec": 7.5 - 0.4 * j,
+        })
+st = abl.compute_ablation_statistical_tests(rows)
+rq_ids = [x["rq_id"] for x in st["rq_hypothesis_pairs"]]
+assert "RQ3_GroundedGlossary_vs_NoGlossary" in rq_ids
+assert "RQ2_SelfCritique_vs_SinglePass" in rq_ids
+rq3_entry = next(x for x in st["rq_hypothesis_pairs"] if x["rq_id"] == "RQ3_GroundedGlossary_vs_NoGlossary")
+assert "p_holm" in rq3_entry["mcnemar_external_oracle"]
+assert "p_holm" in rq3_entry["wilcoxon_fuzzy_score"]
+
+print("SUBPROCESS_RQ3_ISOLATION_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("SUBPROCESS_RQ3_ISOLATION_OK", proc.stdout)
+        self.assertNotIn("chromadb", sys.modules)
+        self.assertNotIn("langchain_community", sys.modules)
+
 
 if __name__ == "__main__":
     unittest.main()

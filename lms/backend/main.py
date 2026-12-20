@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from backend.config import STATIC_DIR, TEMPLATES_DIR
@@ -78,6 +79,52 @@ def _serve_page(filename: str) -> FileResponse:
     return FileResponse(str(path), media_type="text/html; charset=utf-8")
 
 
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "testserver"}
+_PRIVILEGED_DEMO_BTN_RE = re.compile(
+    r'\s*<button\b[^>]*data-demo-role="(?:TEACHER|ADMIN)"[^>]*>.*?</button>',
+    flags=re.IGNORECASE | re.DOTALL,
+)
+
+
+def _is_loopback_request(request: Request) -> bool:
+    """
+    Chỉ coi là truy cập cục bộ khi KHÔNG đi qua Cloudflare Tunnel (`CF-Connecting-IP` / `CF-Ray`)
+    và header `X-Forwarded-Host` / `Host` thuộc miền loopback.
+    """
+    if request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray"):
+        return False
+    raw_host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or (request.url.hostname or "")
+    )
+    first_host = raw_host.split(",")[0].strip().lower()
+    if first_host.startswith("[") and "]" in first_host:
+        hostname = first_host[: first_host.index("]") + 1]
+    else:
+        hostname = first_host.split(":", 1)[0].strip()
+    return hostname in _LOOPBACK_HOSTS
+
+
+def _serve_login_page(request: Request) -> Response:
+    """
+    Trên `localhost` / `127.0.0.1`: giữ nguyên đủ 3 nút dùng thử (Teacher, Student, Admin).
+    Trên tên miền công cộng (`*.trycloudflare.com`, LAN/WAN): bóc bỏ hoàn toàn nút + mật khẩu
+    `TEACHER` / `ADMIN` ngay từ mã nguồn HTML phía máy chủ (chặn lộ qua `curl` / `View Source`).
+    """
+    if _is_loopback_request(request):
+        return _serve_page("login.html")
+    path: Path = TEMPLATES_DIR / "login.html"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy giao diện login.html")
+    raw_html = path.read_text(encoding="utf-8")
+    sanitized_html = _PRIVILEGED_DEMO_BTN_RE.sub("", raw_html).replace(
+        "Tài khoản dùng thử cục bộ (Click để điền nhanh)",
+        "Tài khoản Học sinh dùng thử",
+    )
+    return HTMLResponse(content=sanitized_html, media_type="text/html; charset=utf-8")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "service": "TinHoc10_LMS"}
@@ -90,13 +137,13 @@ def favicon():
 
 # --- ROUTE CÁC TRANG GIAO DIỆN HTML ---
 @app.get("/")
-def page_root():
-    return _serve_page("login.html")
+def page_root(request: Request):
+    return _serve_login_page(request)
 
 
 @app.get("/login")
-def page_login():
-    return _serve_page("login.html")
+def page_login(request: Request):
+    return _serve_login_page(request)
 
 
 @app.get("/teacher")

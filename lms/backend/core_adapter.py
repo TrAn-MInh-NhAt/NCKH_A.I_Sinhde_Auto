@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import os
+import socket
 import sys
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,74 @@ _CORE_IMPORTED = False
 _CORE_IMPORT_ERROR = ""
 _CACHED_BP_COUNT: int | None = None
 _CACHED_MODES: list[str] | None = None
+
+
+class SSRFBlockedError(ValueError):
+    """Ngoại lệ chặn SSRF khi Base URL Cloud API dùng HTTP hoặc trỏ tới IP nội bộ/loopback/metadata."""
+
+
+def _is_forbidden_ssrf_ip(ip_str: str) -> bool:
+    clean_ip = str(ip_str or "").split("%", 1)[0].strip()
+    addr = ipaddress.ip_address(clean_ip)
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    )
+
+
+def validate_safe_public_https_url(base_url: str) -> str:
+    """Kiểm định chống SSRF thuần stdlib (0 nạp chromadb/langchain) cho tầng FastAPI trước khi xếp hàng đợi."""
+    raw = str(base_url or "").strip()
+    if not raw:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL của Cloud API đang để trống.")
+    parsed = urllib.parse.urlparse(raw)
+    if (parsed.scheme or "").lower() != "https":
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL của Cloud API bắt buộc sử dụng giao thức HTTPS.")
+    if parsed.username or parsed.password:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL không được phép nhúng thông tin xác thực.")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL thiếu tên miền hợp lệ.")
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise SSRFBlockedError("SSRF_BLOCKED: Cổng kết nối trong Base URL không hợp lệ.") from exc
+    if port < 1 or port > 65535:
+        raise SSRFBlockedError("SSRF_BLOCKED: Cổng kết nối trong Base URL nằm ngoài miền 1..65535.")
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(
+        (".local", ".internal", ".localhost", ".lan", ".home.arpa")
+    ):
+        raise SSRFBlockedError(f"SSRF_BLOCKED: Từ chối kết nối tới máy chủ nội bộ '{host}'.")
+    try:
+        if _is_forbidden_ssrf_ip(host):
+            raise SSRFBlockedError(f"SSRF_BLOCKED: Địa chỉ IP '{host}' thuộc dải nội bộ/loopback/metadata bị cấm.")
+        return raw.rstrip("/")
+    except ValueError as exc:
+        if isinstance(exc, SSRFBlockedError):
+            raise
+    try:
+        addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        addr_infos = []
+    for _family, _socktype, _proto, _canon, sockaddr in addr_infos:
+        resolved_ip = str(sockaddr[0]) if sockaddr else ""
+        if resolved_ip:
+            try:
+                if _is_forbidden_ssrf_ip(resolved_ip):
+                    raise SSRFBlockedError(
+                        f"SSRF_BLOCKED: Tên miền '{host}' phân giải ra địa chỉ nội bộ/loopback '{resolved_ip}' bị cấm."
+                    )
+            except ValueError as exc:
+                if isinstance(exc, SSRFBlockedError):
+                    raise
+    return raw.rstrip("/")
 
 
 def _ensure_core_loaded() -> bool:
@@ -50,25 +121,29 @@ def _ensure_core_loaded() -> bool:
 
 
 def get_core_status() -> dict[str, Any]:
-    """Trả về trạng thái kết nối lõi D:\\AI_Agent_NCKH, số Blueprint (không chạy Sandbox) và Ollama."""
+    """Trả về trạng thái kết nối lõi AI, số Blueprint (0 nạp chromadb/langchain_community) và Ollama."""
     global _CACHED_BP_COUNT, _CACHED_MODES
-    loaded = _ensure_core_loaded()
+    core_exists = CORE_AI_DIR.exists() and (CORE_AI_DIR / "core" / "symbolic_engine.py").is_file()
+    if core_exists and str(CORE_AI_DIR) not in sys.path:
+        sys.path.insert(0, str(CORE_AI_DIR))
     bp_count = _CACHED_BP_COUNT or 0
     supported_modes = _CACHED_MODES or ["neuro_symbolic"]
-    if loaded and _CACHED_BP_COUNT is None:
+    core_err = _CORE_IMPORT_ERROR if not core_exists else ""
+    if not core_exists and not core_err:
+        core_err = f"Không tìm thấy thư mục lõi AI tại {CORE_AI_DIR}"
+    if core_exists and _CACHED_BP_COUNT is None:
         try:
             from core.symbolic_engine import _build_registry
 
             reg = _build_registry()
             bp_count = len({fn for fns in reg.values() for fn in fns})
             _CACHED_BP_COUNT = bp_count
-        except Exception:
+        except Exception as exc:
             bp_count = 0
+            core_err = str(exc)
         try:
-            import inspect
-            from core.exam_assembler import assemble_exam
-
-            if "generation_mode" in inspect.signature(assemble_exam).parameters:
+            asm_path = CORE_AI_DIR / "core" / "exam_assembler.py"
+            if asm_path.is_file() and "generation_mode" in asm_path.read_text(encoding="utf-8", errors="ignore"):
                 supported_modes = ["neuro_symbolic", "seed_mutation", "dynamic_batch"]
             _CACHED_MODES = supported_modes
         except Exception:
@@ -90,8 +165,8 @@ def get_core_status() -> dict[str, Any]:
 
     return {
         "core_dir": str(CORE_AI_DIR),
-        "core_available": loaded,
-        "core_error": _CORE_IMPORT_ERROR,
+        "core_available": bool(core_exists and bp_count > 0),
+        "core_error": core_err,
         "blueprint_count": bp_count,
         "supported_modes": supported_modes,
         "ollama_host": OLLAMA_HOST,

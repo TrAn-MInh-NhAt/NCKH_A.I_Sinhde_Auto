@@ -137,6 +137,12 @@ def _snippets_pass_pre_sandbox_security(snippets: list[str]) -> bool:
 # CẤU HÌNH OLLAMA TRỰC TIẾP & BỘ ĐỊNH TUYẾN CLOUD API (OPENAI-COMPATIBLE)
 # ==============================================================================
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+for _np_key in ("NO_PROXY", "no_proxy"):
+    _np_parts = [p.strip() for p in os.environ.get(_np_key, "").split(",") if p.strip()]
+    for _loop_h in ("localhost", "127.0.0.1", "::1"):
+        if _loop_h not in _np_parts:
+            _np_parts.append(_loop_h)
+    os.environ[_np_key] = ",".join(_np_parts)
 MODEL_NAME = "llama3.2_tinhoc10"
 DEFAULT_SYSTEM_PROMPT = (
     "Bạn là trợ lý biên tập sư phạm Tin học 10 (SGK Kết nối tri thức). "
@@ -358,20 +364,32 @@ def _extract_http_status_code(exc: Exception) -> int | None:
     return None
 
 
+def _ssrf_httpx_request_hook(request) -> None:
+    """Chốt chặn SSRF ở tầng transport httpx: kiểm định mọi URL thực thi thực tế và khóa chuyển hướng 30x."""
+    validate_safe_public_https_url(str(request.url))
+
+
 def _make_openai_client(api_key: str, base_url: str, timeout: float):
-    """Khởi tạo openai.OpenAI với timeout rõ ràng và max_retries=0 để tự kiểm soát retry/thông báo."""
+    """Khởi tạo openai.OpenAI với timeout rõ ràng, tắt follow_redirects chống SSRF 302 và max_retries=0."""
     try:
+        import httpx
         import openai
     except ImportError as e:
         raise _CloudAPIError(
-            "Thiếu thư viện `openai`. Hãy chạy `pip install openai python-dotenv`.",
+            "Thiếu thư viện `openai`/`httpx`. Hãy chạy `pip install openai python-dotenv`.",
             is_fatal=True,
         ) from e
+    safe_http_client = httpx.Client(
+        timeout=float(timeout),
+        follow_redirects=False,
+        event_hooks={"request": [_ssrf_httpx_request_hook]},
+    )
     return openai.OpenAI(
         api_key=api_key,
         base_url=base_url,
         timeout=float(timeout),
         max_retries=0,
+        http_client=safe_http_client,
     )
 
 
@@ -812,6 +830,11 @@ def call_ollama_json(
                 raise e
             except requests.RequestException as e:
                 last_err = e
+                resp_obj = getattr(e, "response", None)
+                st_code = getattr(resp_obj, "status_code", None)
+                if st_code in (403, 502, 503):
+                    mark_ollama_temporarily_down(5.0)
+                    raise
                 if http_try == 0:
                     time.sleep(1.0)
                     continue
@@ -1682,15 +1705,23 @@ def generate_node(state: AgentState) -> dict:
             )
             used_fallback = used_fallback or fb_now
             neural_parsed = _extract_json_object(raw_text)
+        except SSRFBlockedError:
+            raise
         except RuntimeError:
-            if llm_cfg["backend"] == "cloud":
+            if llm_cfg["backend"] == "cloud" and not llm_cfg.get("fallback_local", False):
                 raise
             provider_used = "deterministic_offline"
+            if llm_cfg["backend"] == "cloud":
+                used_fallback = True
+                backend_used = f"{get_llm_backend_label(llm_cfg)} (Fallback Local Symbolic)"
             print("   ⚠️ Ollama phản hồi lỗi -> dùng nguyên khung Symbolic + trích dẫn SGK.", flush=True)
         except Exception as e:
-            if llm_cfg["backend"] == "cloud":
+            if llm_cfg["backend"] == "cloud" and not llm_cfg.get("fallback_local", False):
                 raise RuntimeError(_sanitize_secret(str(e), llm_cfg.get("api_key", ""))) from None
             provider_used = "deterministic_offline"
+            if llm_cfg["backend"] == "cloud":
+                used_fallback = True
+                backend_used = f"{get_llm_backend_label(llm_cfg)} (Fallback Local Symbolic)"
             print(f"   ⚠️ Ollama phản hồi lỗi ({e}) -> dùng nguyên khung Symbolic + trích dẫn SGK.", flush=True)
 
         merged_q = _merge_symbolic_and_neural(skeleton, neural_parsed, loai, ev)
@@ -1743,24 +1774,28 @@ def generate_node(state: AgentState) -> dict:
             "used_local_fallback": bool(state.get("used_local_fallback", False)) or fb_now,
             "llm_backend_used": backend_used,
         }
+    except SSRFBlockedError:
+        raise
     except RuntimeError:
-        if llm_cfg["backend"] == "cloud":
+        if llm_cfg["backend"] == "cloud" and not llm_cfg.get("fallback_local", False):
             raise
         return {
             "question_json": {},
             "prompt_tokens": prompt_tokens,
             "inference_provider": "local_ollama_error",
+            "used_local_fallback": bool(state.get("used_local_fallback", False)) or (llm_cfg["backend"] == "cloud"),
             "llm_backend_used": get_llm_backend_label(llm_cfg),
         }
     except Exception as e:
         safe_err = _sanitize_secret(str(e), llm_cfg.get("api_key", ""))
-        if llm_cfg["backend"] == "cloud":
+        if llm_cfg["backend"] == "cloud" and not llm_cfg.get("fallback_local", False):
             raise RuntimeError(safe_err) from None
         print(f"   ❌ Lỗi gọi Ollama: {safe_err}", flush=True)
         return {
             "question_json": {},
             "prompt_tokens": prompt_tokens,
             "inference_provider": "local_ollama_error",
+            "used_local_fallback": bool(state.get("used_local_fallback", False)) or (llm_cfg["backend"] == "cloud"),
             "llm_backend_used": get_llm_backend_label(llm_cfg),
         }
 
@@ -1825,6 +1860,46 @@ def validate_node(state: AgentState) -> dict:
     }
 
 
+def refuse_node(state: AgentState) -> dict:
+    """Nút Từ chối Sinh câu hỏi khi Agentic RAG phát hiện yêu cầu ngoài phạm vi Chủ đề F SGK (Insufficient-Evidence Refusal)."""
+    ev = state.get("evidence_package") or {}
+    trace = ev.get("agentic_trace") if isinstance(ev, dict) else {}
+    reason = str(
+        (trace or {}).get("refusal_reason")
+        or "INSUFFICIENT_EVIDENCE: Chủ đề yêu cầu vượt ngoài phạm vi Chủ đề F SGK Tin học 10."
+    )
+    print(f"[NODE 1B - AGENTIC REFUSAL] Từ chối sinh câu hỏi để chống ảo giác: {reason}", flush=True)
+    refusal_val = {
+        "is_pass": False,
+        "refused": True,
+        "refusal_reason": reason,
+        "diem_chat_luong": 0.0,
+        "xep_loai": "TỪ CHỐI (NGOÀI PHẠM VI SGK)",
+        "sandbox_verified": False,
+        "tier1": {"passed": False, "errors": [reason]},
+        "feedback": reason,
+        "rubric_9_criteria": {"so_tieu_chi_dat": 0, "tong_tieu_chi": 9, "chi_tiet": {}},
+    }
+    return {
+        "question_json": {},
+        "best_question_json": {},
+        "validation_result": refusal_val,
+        "best_validation": refusal_val,
+        "rubric_9_criteria": refusal_val["rubric_9_criteria"],
+        "feedback": reason,
+        "is_pass": False,
+        "inference_provider": "agentic_insufficient_evidence_refusal",
+    }
+
+
+def _post_retrieve_router(state: AgentState) -> str:
+    ev = state.get("evidence_package") or {}
+    trace = ev.get("agentic_trace") if isinstance(ev, dict) else {}
+    if isinstance(trace, dict) and bool(trace.get("refused", False)):
+        return "refuse"
+    return "generate"
+
+
 def _router(state: AgentState) -> str:
     if state["is_pass"]:
         return "end"
@@ -1836,10 +1911,12 @@ def _router(state: AgentState) -> str:
 
 workflow = StateGraph(AgentState)
 workflow.add_node("retrieve", retrieve_node)
+workflow.add_node("refuse", refuse_node)
 workflow.add_node("generate", generate_node)
 workflow.add_node("validate", validate_node)
 workflow.set_entry_point("retrieve")
-workflow.add_edge("retrieve", "generate")
+workflow.add_conditional_edges("retrieve", _post_retrieve_router, {"refuse": "refuse", "generate": "generate"})
+workflow.add_edge("refuse", END)
 workflow.add_edge("generate", "validate")
 workflow.add_conditional_edges("validate", _router, {"generate": "generate", "end": END})
 app = workflow.compile()
@@ -2051,7 +2128,20 @@ def _generate_batch_dynamic(
     cfg = normalize_llm_config(llm_config)
     api_key = cfg.get("api_key", "")
     ev_list = part_evidences if isinstance(part_evidences, list) else [{} for _ in part_specs]
-    prompt_text, prompt_tokens = _build_batch_dynamic_prompt(part_specs, ev_list)
+    safe_part_specs = (
+        [
+            {
+                **sp,
+                "chu_de_chi_tiet": _redact_pii_for_cloud(
+                    str(sp.get("chu_de_chi_tiet") or ""), is_public_prompt=False
+                ),
+            }
+            for sp in part_specs
+        ]
+        if cfg["backend"] == "cloud"
+        else part_specs
+    )
+    prompt_text, prompt_tokens = _build_batch_dynamic_prompt(safe_part_specs, ev_list)
     cloud_requests = 0
 
     if cfg["backend"] == "cloud":
@@ -2252,8 +2342,13 @@ def generate_seed_mutated_question(
     except RuntimeError:
         if cfg["backend"] == "cloud" and not cfg.get("fallback_local", False):
             raise
+        if cfg["backend"] == "cloud":
+            used_fb = True
+            backend_label = f"{get_llm_backend_label(cfg)} (Fallback Local Symbolic)"
     except Exception:
-        pass
+        if cfg["backend"] == "cloud" and cfg.get("fallback_local", False):
+            used_fb = True
+            backend_label = f"{get_llm_backend_label(cfg)} (Fallback Local Symbolic)"
 
     if not mutated_ok:
         final_q = _merge_symbolic_and_neural(skeleton, {}, loai, ev)

@@ -15,12 +15,14 @@ from sqlalchemy.orm import Session
 from backend.auth import require_roles
 from backend.config import MAX_UPLOAD_BYTES, UPLOADS_DIR
 from backend.core_adapter import (
+    SSRFBlockedError,
     export_exam_docx_via_core,
     get_core_status,
     list_cloud_models_via_core,
     parse_uploaded_exam_file,
     regenerate_single_question_via_core,
     test_cloud_connection_via_core,
+    validate_safe_public_https_url,
 )
 from backend.database import get_db
 from backend.job_queue import (
@@ -204,6 +206,12 @@ def start_exam_generation(
     if backend != "cloud":
         backend = "ollama"
         llm_in = {"backend": "ollama", "base_url": "", "api_key": "", "model_id": "llama3.2_tinhoc10", "fallback_local": False}
+    if backend == "cloud":
+        raw_base_url = str(llm_in.get("base_url") or "").strip()
+        try:
+            llm_in["base_url"] = validate_safe_public_https_url(raw_base_url)
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     if backend == "cloud" and not str(llm_in.get("api_key") or "").strip() and not bool(llm_in.get("fallback_local", False)):
         raise HTTPException(
             status_code=400,
@@ -305,7 +313,7 @@ def list_exams(
 ):
     q_exams = db.query(Exam)
     if current_user.role.upper() != "ADMIN":
-        q_exams = q_exams.filter(Exam.teacher_id == current_user.id)
+        q_exams = q_exams.filter((Exam.teacher_id == current_user.id) | (Exam.teacher_id.is_(None)))
     exams = q_exams.order_by(Exam.id.desc()).all()
     out = []
     for ex in exams:
@@ -331,7 +339,7 @@ def get_hitl_analytics(
     """
     q_exams = db.query(Exam)
     if current_user.role.upper() != "ADMIN":
-        q_exams = q_exams.filter(Exam.teacher_id == current_user.id)
+        q_exams = q_exams.filter((Exam.teacher_id == current_user.id) | (Exam.teacher_id.is_(None)))
     exams = q_exams.all()
 
     total_q = 0
@@ -651,6 +659,11 @@ def regenerate_question(
     prev_dwell = float(getattr(q, "review_dwell_sec", 0.0) or 0.0)
     extra_dwell = max(0.0, float((payload.review_dwell_sec if payload else 0.0) or 0.0))
     llm_cfg = payload.llm_config.model_dump() if (payload and payload.llm_config) else None
+    if isinstance(llm_cfg, dict) and str(llm_cfg.get("backend") or "").strip().lower() == "cloud":
+        try:
+            llm_cfg["base_url"] = validate_safe_public_https_url(str(llm_cfg.get("base_url") or ""))
+        except SSRFBlockedError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
     try:
         res = regenerate_single_question_via_core(
             lesson=q.lesson,
@@ -659,6 +672,8 @@ def regenerate_question(
             llm_config=llm_cfg,
         )
     except Exception as exc:
+        if exc.__class__.__name__ == "SSRFBlockedError":
+            raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(status_code=500, detail=f"Lỗi sinh lại câu hỏi: {exc}")
 
     fields = core_item_to_question_fields(

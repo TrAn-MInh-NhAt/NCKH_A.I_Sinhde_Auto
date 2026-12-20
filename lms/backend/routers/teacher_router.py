@@ -38,14 +38,14 @@ from backend.schemas import (
 
 router = APIRouter(prefix="/api/teacher", tags=["Teacher"])
 
-_FORMULA_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 def _sanitize_spreadsheet_cell(val: Any) -> Any:
-    """Chặn lỗ hổng CSV / Excel Formula Injection (OWASP CSV Injection) trên dữ liệu người dùng nhập."""
+    """Chặn lỗ hổng CSV / Excel Formula Injection (OWASP CSV Injection) kể cả tiền tố xuống dòng `\\n=`."""
     if not isinstance(val, str) or not val:
         return val
-    stripped = val.lstrip(" ")
+    stripped = val.lstrip()
     if stripped.startswith(_FORMULA_INJECTION_PREFIXES) or val.startswith(_FORMULA_INJECTION_PREFIXES):
         return f"'{val}"
     return val
@@ -61,16 +61,30 @@ def _assert_class_owner(cls: ClassRoom, current_user: User) -> None:
         )
 
 
-def _assert_assignment_owner(assign: Assignment, current_user: User) -> None:
+def _assert_exam_owner(exam: Exam, current_user: User) -> None:
     if current_user.role.upper() == "ADMIN":
         return
+    if exam.teacher_id is not None and exam.teacher_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn không có quyền giao hoặc phát hành đề thi riêng của giáo viên khác.",
+        )
+
+
+def _is_assignment_owned_by(assign: Assignment, current_user: User) -> bool:
+    if current_user.role.upper() == "ADMIN":
+        return True
     cls_owner = assign.classroom.teacher_id if assign.classroom else None
     exam_owner = assign.exam.teacher_id if assign.exam else None
     owners = {oid for oid in (cls_owner, exam_owner) if oid is not None}
-    if owners and current_user.id not in owners:
+    return (not owners) or (current_user.id in owners)
+
+
+def _assert_assignment_owner(assign: Assignment, current_user: User) -> None:
+    if not _is_assignment_owned_by(assign, current_user):
         raise HTTPException(
             status_code=403,
-            detail="Bạn không có quyền sửa/xóa hoặc chấm điểm bài giao của giáo viên khác.",
+            detail="Bạn không có quyền xem, sửa/xóa, xuất điểm hoặc chấm điểm bài giao của giáo viên khác.",
         )
 
 
@@ -80,28 +94,47 @@ def teacher_dashboard(
     current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     now = utcnow()
-    classes_cnt = db.query(ClassRoom).count()
-    published_exams_cnt = db.query(Exam).filter(Exam.status == "PUBLISHED").count()
-    total_exams_cnt = db.query(Exam).count()
-    open_assignments = (
+    is_admin = current_user.role.upper() == "ADMIN"
+    q_cls = db.query(ClassRoom)
+    q_exam = db.query(Exam)
+    q_jobs = db.query(GenerationJob).filter(GenerationJob.status.in_(["PENDING", "RUNNING"]))
+    if not is_admin:
+        q_cls = q_cls.filter(ClassRoom.teacher_id == current_user.id)
+        q_exam = q_exam.filter((Exam.teacher_id == current_user.id) | (Exam.teacher_id.is_(None)))
+        q_jobs = q_jobs.filter(GenerationJob.teacher_id == current_user.id)
+
+    classes_cnt = q_cls.count()
+    published_exams_cnt = q_exam.filter(Exam.status == "PUBLISHED").count()
+    total_exams_cnt = q_exam.count()
+    raw_open_assignments = (
         db.query(Assignment)
         .filter(Assignment.open_at <= now, Assignment.close_at >= now)
         .all()
     )
-    submitted_attempts = (
+    open_assignments = [a for a in raw_open_assignments if _is_assignment_owned_by(a, current_user)]
+    raw_submitted_attempts = (
         db.query(Attempt)
         .filter(Attempt.status.in_(["SUBMITTED", "GRADED", "AUTO_SUBMITTED"]))
         .order_by(Attempt.submitted_at.desc())
         .all()
     )
+    submitted_attempts = [
+        a for a in raw_submitted_attempts
+        if a.assignment is not None and _is_assignment_owned_by(a.assignment, current_user)
+    ]
+    allowed_attempt_ids = {a.id for a in submitted_attempts}
     scores = [float(a.total_score) for a in submitted_attempts if a.total_score is not None]
     avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
 
-    # Bảng câu hỏi học sinh sai nhiều nhất
+    # Bảng câu hỏi học sinh sai nhiều nhất (chỉ tính trong phạm vi bài giao của giáo viên hiện tại)
     q_stats: dict[int, dict[str, Any]] = {}
-    all_answers = db.query(AttemptAnswer).join(Attempt).filter(
-        Attempt.status.in_(["SUBMITTED", "GRADED", "AUTO_SUBMITTED"])
-    ).all()
+    all_answers = (
+        db.query(AttemptAnswer)
+        .filter(AttemptAnswer.attempt_id.in_(allowed_attempt_ids))
+        .all()
+        if allowed_attempt_ids
+        else []
+    )
     for ans in all_answers:
         q = ans.question
         if not q:
@@ -133,7 +166,7 @@ def teacher_dashboard(
         key=lambda x: (-x["wrong_rate"], -x["wrong"]),
     )[:6]
 
-    pending_jobs = db.query(GenerationJob).filter(GenerationJob.status.in_(["PENDING", "RUNNING"])).count()
+    pending_jobs = q_jobs.count()
     core = get_core_status()
 
     recent_subs = [
@@ -347,12 +380,14 @@ async def import_students_csv_xlsx(
 @router.get("/assignments")
 def list_assignments(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     now = utcnow()
     items = db.query(Assignment).order_by(Assignment.id.desc()).all()
     out = []
     for a in items:
+        if not _is_assignment_owned_by(a, current_user):
+            continue
         state = "UPCOMING" if now < a.open_at else ("CLOSED" if now > a.close_at else "OPEN")
         submitted = [att for att in a.attempts if att.status in ("SUBMITTED", "GRADED", "AUTO_SUBMITTED")]
         out.append({
@@ -388,6 +423,7 @@ def create_assignment(
     if not exam or not cls:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi hoặc lớp học.")
     _assert_class_owner(cls, current_user)
+    _assert_exam_owner(exam, current_user)
     if payload.close_at <= payload.open_at:
         raise HTTPException(status_code=400, detail="Thời gian đóng bài phải sau thời gian mở bài.")
 
@@ -448,11 +484,12 @@ def assignment_submissions(
     assignment_id: int,
     search: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     assign = db.query(Assignment).filter(Assignment.id == assignment_id).first()
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài giao.")
+    _assert_assignment_owner(assign, current_user)
     attempts = (
         db.query(Attempt)
         .filter(Attempt.assignment_id == assignment_id)
@@ -495,11 +532,13 @@ def assignment_submissions(
 def teacher_attempt_detail(
     attempt_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     att = db.query(Attempt).filter(Attempt.id == attempt_id).first()
     if not att:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài làm.")
+    if att.assignment is not None:
+        _assert_assignment_owner(att.assignment, current_user)
     ans_map = {a.question_id: a for a in att.answers}
     items = []
     for q in sorted(att.assignment.exam.questions, key=lambda x: x.order_index):
@@ -580,11 +619,12 @@ def manual_grade_answer(
 def assignment_analytics(
     assignment_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     assign = db.query(Assignment).filter(Assignment.id == assignment_id).first()
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài giao.")
+    _assert_assignment_owner(assign, current_user)
     submitted = [
         a for a in assign.attempts
         if a.status in ("SUBMITTED", "GRADED", "AUTO_SUBMITTED") and a.total_score is not None
@@ -659,11 +699,12 @@ def export_assignment_scores(
     assignment_id: int,
     fmt: str = Query(default="xlsx"),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     assign = db.query(Assignment).filter(Assignment.id == assignment_id).first()
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài giao.")
+    _assert_assignment_owner(assign, current_user)
 
     attempts = (
         db.query(Attempt)

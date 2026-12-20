@@ -114,9 +114,9 @@ flowchart TD
 
 Thực nghiệm đối sánh (Ablation Study) và đo kiểm trên phần cứng phổ thông (**NVIDIA GeForce RTX 3050 4GB VRAM**, Intel Core i5, RAM 16GB):
 
-### Bảng 1: Đối sánh 5 Cấu hình Kiến trúc trên Bộ Tác vụ Chuẩn (`N = 12` tác vụ × 5 cấu hình = 60 mẫu; hỗ trợ `--gold-standard-24` `N = 24` × 5 = 120 mẫu)
+### Bảng 1: Đối sánh Thực nghiệm Kiến trúc trên Bộ Tác vụ Chuẩn (`N = 12` tác vụ; kịch bản `experiments/run_ablation.py` nâng cấp đủ **6 cấu hình** có `Config_3B_Agentic_NoGlossary` tách biến `use_glossary=False` cho `RQ3` = 72 mẫu, hỗ trợ `--gold-standard-24` = 144 mẫu)
 
-> **Ghi chú phương pháp luận:** Bảng 1 đo trên cùng bộ `N = 12` tác vụ chuẩn Chủ đề F (`experiments/run_ablation.py`, `seed=42`, có kiểm định thống kê bắt cặp **Cochran's Q / Exact McNemar** cho biến nhị phân và **Friedman / Wilcoxon Signed-Rank + Holm-Bonferroni** cho biến liên tục), tách bạch rõ `Config 4` (Agentic RAG thuần LLM tự sửa $\le 2$ vòng) và `Config 5` (Neuro-Symbolic Agentic RAG 157 Blueprints), đồng thời kiểm chứng độc lập qua **External Oracle (`SubprocessSandbox`)** tách rời khỏi `core/validator.py`.
+> **Ghi chú phương pháp luận:** Bảng 1 tổng hợp đợt đo đối chứng gốc 5 cấu hình trên cùng bộ `N = 12` tác vụ chuẩn Chủ đề F (`seed=42`); kịch bản `experiments/run_ablation.py` hiện tại đã bổ sung cấu hình thứ 6 `Config_3B_Agentic_NoGlossary` (`use_glossary=False` vs `Config_4_Full_Agentic_RAG` `use_glossary=True` để cô lập độc lập `RQ1 / RQ2 / RQ3`), kiểm định thống kê bắt cặp **Cochran's Q / Exact McNemar** cho biến nhị phân và **Friedman / Wilcoxon Signed-Rank + Holm-Bonferroni** cho biến liên tục (`pairwise_vs_target` & `rq_hypothesis_pairs`), đồng thời chấm độc lập qua **External Oracle (`SubprocessSandbox`)** tách rời khỏi `core/validator.py`.
 
 | Cấu hình thử nghiệm (`N = 12`/cấu hình) | Đạt Tầng 1 (`Rule Pass`) | Đạt Chuẩn Tầng 2 ($\ge 0,75$) | Sandbox Verified | Điểm Logic mờ TB (`Mean`) | Thời gian TB / câu | Mức chiếm dụng VRAM |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
