@@ -63,7 +63,7 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
   - `Mau 2`: **Tóm tắt (Dòng 35–36: "sandbox chấm mã Python và cơ chế gợi ý ba tầng cho người học", từ khóa "Socratic Scaffolding")**, **Mục 1 (Dòng 91: Khối 3 hỗ trợ luyện tập)**, **Bảng 8.1 STT 4 & 5 (Dòng 265–266)**.
   - `Checklist`: **Phần 0 #15**, **Mã B7.1, B7.2, B7.3, B7.4, B7.5, B11.6 (ẩn danh dữ liệu học sinh THPT)**.
 - **Luận chứng Học thuật & Pháp quy:**
-  - Lý thuyết Giàn giáo Sư phạm (*Instructional Scaffolding*): **Wood, Bruner & Ross (1976)** (`DOI: 10.1111/j.1469-7610.1976.tb00381.x`).
+  - Lý thuyết Giàn giáo Sư phạm (*Instructional Scaffolding*) & Tác hại của AI không rào chắn sư phạm: **Wood, Bruner & Ross (1976)** (`DOI: 10.1111/j.1469-7610.1976.tb00381.x`); **Bastani et al. (2025)**, *PNAS* (`DOI: 10.1073/pnas.2422633122`); **Kazemitabaar et al. (2024) — CodeAid**, *ACM CHI 2024* (`DOI: 10.1145/3613904.3642773`).
   - Bảo vệ dữ liệu cá nhân trẻ em & khử định danh trong nghiên cứu giáo dục: **Điều 20 Nghị định 13/2023/NĐ-CP** của Chính phủ Việt Nam.
 
 ---
@@ -81,7 +81,7 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
   - `Mau 2`: **Tóm tắt (Dòng 35–36)**, **Mục 1 (Dòng 91)**, **Bảng 8.1 STT 4 & 5 (Dòng 265–266)**.
   - `Checklist`: **Mã B3.2 (chất lượng giải mã/OCR tiếng Việt), B7.2, B7.4, B7.5, B11.4**.
 - **Luận chứng Học thuật & Tiêu chuẩn:**
-  - Mô hình ước lượng năng lực thích ứng khử đoán mò $P_{\text{guess}}$: **Pelánek (2016)** (`DOI: 10.1016/j.compedu.2016.03.017`) đối chứng cùng **Corbett & Anderson (1994)** (`DOI: 10.1007/BF01099821`).
+  - Mô hình ước lượng năng lực thích ứng khử đoán mò $P_{\text{guess}}$: **Pelánek (2016)** (`DOI: 10.1016/j.compedu.2016.03.017`) đối chứng cùng **Corbett & Anderson (1994/1995)** (`DOI: 10.1007/BF01099821`).
   - Thang đo khả dụng & chấp nhận công nghệ chuẩn quốc tế: **Brooke (1996) SUS** & **Davis (1989) TAM** (`DOI: 10.2307/249008`).
   - Chuẩn hiển thị khoảng trắng mã nguồn: **W3C CSS Text Module Level 3 (`white-space: pre`)**.
 
@@ -154,6 +154,7 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
   - `Mau 2`: **Mục 2.2 (Dòng 104: tái lập cấu hình)**, **Mục 3.2.1 (Dòng 130: cổng kiểm soát bắt buộc từ rubric 9 tiêu chí)**, **Mục 5.2.2 (Dòng 191: "ba tiêu chí đầu (đáp án chính xác, bám sát nguồn, tính đơn trị) là cổng bắt buộc")**.
   - `Checklist`: **Phần 0 #8, #9, #10, #14**, **Mã B1.1, B6.1, B6.2, B6.3, B6.4, B8.6**.
 - **Luận chứng Học thuật & Pháp quy:**
+  - Sinh dữ liệu suy luận bằng kiến trúc Neuro-Symbolic & Định tuyến phân tầng LLM (*LLM Cascading*): **Li, Z. et al. (2024)**, NeurIPS 37 (`arXiv:2412.04857`); **Chen, Zaharia & Zou (2024) — FrugalGPT**, *TMLR* (`arXiv:2305.05176`).
   - Vòng lặp tự phản biện – hiệu chỉnh có điều kiện dừng: **Madaan et al. (2023) — Self-Refine**, NeurIPS 36 (`arXiv:2303.17651`).
   - Chuẩn giao thức điều tiết tải HTTP: **RFC 7231 §7.1.3 (`Retry-After`)**; **Điều 20 Nghị định 13/2023/NĐ-CP**; **Thông tư 32/2018/TT-BGDĐT** (giới hạn cú pháp Python lớp 10 không dùng List Comprehension).
 
@@ -170,7 +171,7 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
 - **Căn cứ Đề cương & Checklist:**
   - `Mau 2`: **Tên đề tài (Dòng 9–10)**, **Mục 1 (Dòng 91: Khối 1 Agentic RAG)**, **Bảng 4.1 RQ1 & RQ3 (Dòng 159, 161)**, **Mục 5.2.2 (Dòng 190: tỷ lệ câu hỏi bị loại do thiếu bằng chứng)**.
   - `Checklist`: **Phần 0 #1, #2, #12**, **Mã B3.6, B3.7, B5.2, B5.3, B8.2, Phần D #2 & #9**.
-- **Luận chứng Học thuật:** **Lewis et al. (2020)**, NeurIPS 33 (`arXiv:2005.11401`); **Asai et al. (2024) — Self-RAG**, ICLR 2024 Oral (`arXiv:2310.11511`); **Es et al. (2024) — RAGAs**, EACL 2024 (`DOI: 10.18653/v1/2024.eacl-demo.16`).
+- **Luận chứng Học thuật:** **Lewis et al. (2020)**, NeurIPS 33 (`arXiv:2005.11401`); **Asai et al. (2024) — Self-RAG**, ICLR 2024 Oral (`arXiv:2310.11511`); **Es et al. (2024) — RAGAs**, EACL 2024 (`DOI: 10.18653/v1/2024.eacl-demo.16`); đối chiếu sinh câu hỏi Tin học & tiếng Việt: **Tran et al. (2023)**, *IEEE FIE* (`DOI: 10.1109/FIE58773.2023.10342898`); **Ngo (2024)**, *JSTIC – PTIT*; **Le, Pham et al. (2025) / Pham, Le et al. (2024) — ViQAG** (`DOI: 10.1007/978-3-031-80943-9_82`; `DOI: 10.1145/3675781`); **Dang et al. (2026)**, *CAEAI* (`DOI: 10.1016/j.caeai.2026.100578`).
 
 ---
 
@@ -252,48 +253,55 @@ Toàn bộ đợt nâng cấp và khắc phục lỗi được thiết kế theo
    - Khởi chạy máy chủ thật `uvicorn backend.main:app --host 127.0.0.1 --port 8000`, bắn đồng thời **`20` yêu cầu chạy mã Python song song** vào `SubprocessSandbox` (`100% HTTP 200 OK`, độ trễ trung vị **`p50 = 710,8 ms`**, **`p95 = 1318,7 ms`**).
    - Điều khiển trình duyệt Microsoft Edge thực thi tuần tự qua `/login` (kiểm chứng cả `Host: 127.0.0.1:8000` lẫn `Host: demo.trycloudflare.com`), `/student` (Heatmap Elo `17 × 6` + khảo sát `SUS/TAM`), `/student/study` (Bài 19 sạch `"6DL"`, Bài 31+MCQ đúng Bài 31, `white-space: pre` bảo toàn khối mã có `ds[1] = 12` và thụt lề 4 dấu cách, luồng `S0 -> S2 -> S4 -> S6 -> Transfer Task`, cập nhật live `practiced_count`), `/student/exam`, `/student/result` (cả trạng thái khóa `1/3` lượt lẫn mở chi tiết `3/3` lượt 0% JSON thô), `/teacher`, `/teacher/studio` (`Approve`, `Revise` hiện badge `Δ=24`, `Reject` gắn mã Taxonomy) và `/teacher/grading` (Modal chấm bài sạch 100% `JSON.stringify` và `[[CODE_BLOCK]]`).
    - Kết quả giám sát CDP Runtime/Network: **`0` `console.error`**, **`0` `Runtime.exceptionThrown`**, **`0` lỗi `HTTP 500`**, máy chủ tắt gọn gàng và thư mục làm việc Git sạch 100%.
+3. **Kiểm thử nghiệm thu đầu-cuối độc lập `52` bước bằng `browser` subagent của Antigravity (`BROWSER_HOST_FACTS`) trên `http://127.0.0.1:8000`:**
+   - Thực thi trọn vẹn `52` bước thao tác người dùng thực tế qua `browser` subagent trực tiếp trên máy chủ `http://127.0.0.1:8000` bao phủ toàn bộ luồng Học sinh & Giáo viên: `/login` (xác thực hiển thị nút điền nhanh trên loopback & phân quyền đăng nhập), `/student` (bảng tổng quan Heatmap năng lực `Pelánek Elo` `17 × 6`, cảnh báo `<60%` kèm `PrerequisiteDAG` và biểu mẫu khảo sát `SUS/TAM`), `/student/study` (luyện tập Gia sư Socratic 3 tầng `S0 -> S6` có `Attempt-Gating`, hỏi khái niệm SGK, `Transfer Task`, kiểm thử trực tiếp dạng tự luận lập trình `ESSAY_CODE` giữ chuẩn thụt lề 4 dấu cách Python), `/student/result?attempt=1` (đối chiếu trang kết quả bài thi sạch 100% chuỗi JSON thô và kiểm soát chặt trạng thái khóa đáp án theo lượt), `/student/exam` (Phòng thi Focus Exam Mode & chạy thử Sandbox), `/teacher` (Dashboard Giáo viên), `/teacher/studio` (thẩm định HITL đầy đủ 3 thao tác `Approve / Revise / Reject` gắn nhãn Taxonomy lỗi + ghi nhận `Levenshtein edit_distance` và `review_dwell_sec`), cùng `/teacher/grading` (chấm bài tự luận & đối chiếu kết quả Sandbox).
+   - Xác thực độc lập bởi `BROWSER_HOST_FACTS`: **`0` ConsoleErrors**, **`0` lỗi HTTP `5xx/4xx`** trên toàn bộ `52` bước điều hướng và tương tác API.
 
 ---
 
 ## 8. Danh mục Tài liệu Tham khảo Học thuật, Tiêu chuẩn Kỹ thuật & Văn bản Pháp quy
 
-### A. Công trình Khoa học Quốc tế & Trong nước (Đã xác minh DOI / ACL / NeurIPS / ICLR / PNAS / CHI)
+### A. Công trình Khoa học Quốc tế & Trong nước (Đã xác minh 100% qua Crossref / arXiv / ACL / NeurIPS / ICLR / PNAS / ACM / IEEE / Elsevier)
 1. **Asai, A., Wu, Z., Wang, Y., Sil, A., & Hajishirzi, H. (2024).** Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection. *Proceedings of ICLR 2024 (Oral)*. `https://arxiv.org/abs/2310.11511`
-2. **Bastani, H., Bastani, O., Sungu, A., Ge, H., Kabakcı, Ö., & Mariman, R. (2025).** Generative AI Can Harm Learning. *Proceedings of the National Academy of Sciences (PNAS)*, 122(26), e2422633122. `https://doi.org/10.1073/pnas.2422633122`
+2. **Bastani, H., Bastani, O., Sungu, A., Ge, H., Kabakcı, Ö., & Mariman, R. (2025).** Generative AI without guardrails can harm learning: Evidence from high school mathematics. *Proceedings of the National Academy of Sciences (PNAS)*, 122(26), e2422633122. `https://doi.org/10.1073/pnas.2422633122`
 3. **Brooke, J. (1996).** SUS: A 'Quick and Dirty' Usability Scale. In *Usability Evaluation in Industry* (pp. 189–194). Taylor & Francis. ISBN: `9780748404605`.
-4. **Cochran, W. G. (1950).** The Comparison of Percentages in Matched Samples. *Biometrika*, 37(3/4), 256–266. `https://doi.org/10.1093/biomet/37.3-4.256`
-5. **Corbett, A. T., & Anderson, J. R. (1994).** Knowledge Tracing: Modeling the Acquisition of Procedural Knowledge. *User Modeling and User-Adapted Interaction*, 4(4), 253–278. `https://doi.org/10.1007/BF01099821`
-6. **Dang, A.-D., Nguyen, T.-P., & Tran, M.-T. (2026).** Optimizing High School Informatics Question Generation with Multi-Turn Conversation Retrieval-Augmented Generation. In *LNNS, Vol. 1785* (pp. 308–319). Springer. `https://doi.org/10.1007/978-3-032-15109-4_27`
-7. **Davis, F. D. (1989).** Perceived Usefulness, Perceived Ease of Use, and User Acceptance of Information Technology. *MIS Quarterly*, 13(3), 319–340. `https://doi.org/10.2307/249008`
-8. **Es, S., James, J., Espinosa-Anke, L., & Schockaert, S. (2024).** RAGAs: Automated Evaluation of Retrieval Augmented Generation. *Proceedings of EACL 2024: System Demonstrations*, 150–158. `https://doi.org/10.18653/v1/2024.eacl-demo.16`
-9. **Friedman, M. (1937).** The Use of Ranks to Avoid the Assumption of Normality Implicit in the Analysis of Variance. *Journal of the American Statistical Association*, 32(200), 675–701. `https://doi.org/10.1080/01621459.1937.10503522`
-10. **Holm, S. (1979).** A Simple Sequentially Rejective Multiple Test Procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70. `https://www.jstor.org/stable/4615733`
-11. **Kazemitabaar, M., Hou, X., Henley, A., Ericson, B. J., Weintrop, D., & Grossman, T. (2024).** How Novices Use LLM-Based Code Generators to Solve CS1 Coding Tasks in a Self-Paced Learning Environment. *Proceedings of ACM CHI 2024*, Article 951, 1–20. `https://doi.org/10.1145/3613904.3642773`
-12. **Kurdi, G., Leo, J., Parsia, B., Sattler, U., & Al-Emari, S. (2020).** A Systematic Review of Automatic Question Generation for Educational Purposes. *International Journal of Artificial Intelligence in Education*, 30(1), 121–204. `https://doi.org/10.1007/s40593-019-00186-y`
-13. **Le, T.-H., Pham, V.-H., et al. (2025).** Automatic Question-Answer Generation for Vietnamese Educational Texts (ViQAG). *Journal of Educational Computing Research*. `https://doi.org/10.1177/07356331251349015`
-14. **Levenshtein, V. I. (1966).** Binary Codes Capable of Correcting Deletions, Insertions, and Reversals. *Soviet Physics Doklady*, 10(8), 707–710.
-15. **Lewis, P., et al. (2020).** Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. *Advances in Neural Information Processing Systems 33 (NeurIPS 2020)*, 9459–9474. `https://arxiv.org/abs/2005.11401`
-16. **Li, H., Dong, Q., Chen, J., Su, H., Zhou, Y., Ai, Q., Ye, Z., & Liu, Y. (2024).** LLMs-as-Judges: A Comprehensive Survey on LLM-based Evaluation Methods. `https://arxiv.org/abs/2412.05579`
-17. **Ling, J., & Afzaal, M. (2024).** Automatic Question-Answer Pairs Generation Using Pre-Trained Large Language Models in Higher Education. *Computers and Education: Artificial Intelligence*, 6, 100252. `https://doi.org/10.1016/j.caeai.2024.100252`
-18. **Madaan, A., et al. (2023).** Self-Refine: Iterative Refinement with Self-Feedback. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023)*. `https://arxiv.org/abs/2303.17651`
-19. **McNemar, Q. (1947).** Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages. *Psychometrika*, 12(2), 153–157. `https://doi.org/10.1007/BF02295996`
-20. **Pelánek, R. (2016).** Applications of the Elo Rating System in Adaptive Educational Systems. *Computers & Education*, 98, 169–179. `https://doi.org/10.1016/j.compedu.2016.03.017`
-21. **Sarsa, S., Denny, P., Hellas, A., & Leinonen, J. (2022).** Automatic Generation of Programming Exercises and Code Explanations Using Large Language Models. *Proceedings of ACM ICER 2022*, 27–43. `https://doi.org/10.1145/3501385.3543957`
-22. **Wilcoxon, F. (1945).** Individual Comparisons by Ranking Methods. *Biometrics Bulletin*, 1(6), 80–83. `https://doi.org/10.2307/3001968`
-23. **Williamson, B., & Eynon, R. (2020).** Historical Threads, Missing Links, and Future Directions in AI in Education. *Learning, Media and Technology*, 45(3), 223–235. `https://doi.org/10.1080/17439884.2020.1798995`
-24. **Wood, D., Bruner, J. S., & Ross, G. (1976).** The Role of Tutoring in Problem Solving. *Journal of Child Psychology and Psychiatry*, 17(2), 89–100. `https://doi.org/10.1111/j.1469-7610.1976.tb00381.x`
-25. **Zheng, L., Chiang, W.-L., Sheng, Y., et al. (2023).** Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023 Datasets & Benchmarks Track)*. `https://arxiv.org/abs/2306.05685`
+4. **Chen, L., Zaharia, M., & Zou, J. (2024).** FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance. *Transactions on Machine Learning Research (TMLR)*. `https://arxiv.org/abs/2305.05176`
+5. **Cochran, W. G. (1950).** The Comparison of Percentages in Matched Samples. *Biometrika*, 37(3/4), 256–266. `https://doi.org/10.1093/biomet/37.3-4.256`
+6. **Corbett, A. T., & Anderson, J. R. (1994/1995).** Knowledge Tracing: Modeling the Acquisition of Procedural Knowledge. *User Modeling and User-Adapted Interaction*, 4(4), 253–278. `https://doi.org/10.1007/BF01099821`
+7. **Dang, Q.-P., Tran-Truong, P. T., Vu, D.-L., Nguyen, S. T. L., Vo, T. N. Q., & Quan, T. T. (2026).** Enhancing large language model performance for automatic zero-shot multiple-choice question answering via single-token logit prompting. *Computers and Education: Artificial Intelligence*, Vol. 10, Article 100578. Elsevier. `https://doi.org/10.1016/j.caeai.2026.100578`
+8. **Davis, F. D. (1989).** Perceived Usefulness, Perceived Ease of Use, and User Acceptance of Information Technology. *MIS Quarterly*, 13(3), 319–340. `https://doi.org/10.2307/249008`
+9. **Es, S., James, J., Espinosa-Anke, L., & Schockaert, S. (2024).** RAGAs: Automated Evaluation of Retrieval Augmented Generation. *Proceedings of EACL 2024: System Demonstrations*, 150–158. `https://doi.org/10.18653/v1/2024.eacl-demo.16`
+10. **Friedman, M. (1937).** The Use of Ranks to Avoid the Assumption of Normality Implicit in the Analysis of Variance. *Journal of the American Statistical Association*, 32(200), 675–701. `https://doi.org/10.1080/01621459.1937.10503522`
+11. **Holm, S. (1979).** A Simple Sequentially Rejective Multiple Test Procedure. *Scandinavian Journal of Statistics*, 6(2), 65–70. `https://www.jstor.org/stable/4615733`
+12. **Kazemitabaar, M., Ye, R., Wang, X., Henley, A. Z., Denny, P., Craig, M., & Grossman, T. (2024).** CodeAid: Evaluating a Classroom Deployment of an LLM-based Programming Assistant that Balances Student and Educator Needs. *Proceedings of ACM CHI 2024*, Article 650, 1–20. `https://doi.org/10.1145/3613904.3642773` (`https://arxiv.org/abs/2401.11314`)
+13. **Kurdi, G., Leo, J., Parsia, B., Sattler, U., & Al-Emari, S. (2020).** A Systematic Review of Automatic Question Generation for Educational Purposes. *International Journal of Artificial Intelligence in Education*, 30(1), 121–204. `https://doi.org/10.1007/s40593-019-00186-y`
+14. **Le, H.-L., Pham, Q.-H., Nguyen, T. H., Vu, H.-T., Nguyen, M.-T., & Phan, X.-H. (2025).** ViQAG: A System for Vietnamese Questions and Answers Generation. In *Lecture Notes in Networks and Systems* (Vol. 1205, pp. 768–783, Springer). `https://doi.org/10.1007/978-3-031-80943-9_82` — cùng **Pham, Q.-H., Le, H.-L., Dang, N. M., Tran, K. T., Tran-Tien, M., Dang, V.-H., Vu, H.-T., Nguyen, M.-T., & Phan, X.-H. (2024).** Towards Vietnamese Question and Answer Generation: An Empirical Study. *ACM TALLIP*, 23(9), Article 132, 1–28. `https://doi.org/10.1145/3675781`
+15. **Levenshtein, V. I. (1966).** Binary Codes Capable of Correcting Deletions, Insertions, and Reversals. *Soviet Physics Doklady*, 10(8), 707–710.
+16. **Lewis, P., Perez, E., Piktus, A., Petroni, F., Karpukhin, V., Goyal, N., Küttler, H., Lewis, M., Yih, W.-t., Rocktäschel, T., Riedel, S., & Kiela, D. (2020).** Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks. *Advances in Neural Information Processing Systems 33 (NeurIPS 2020)*, 9459–9474. `https://arxiv.org/abs/2005.11401`
+17. **Li, H., Dong, Q., Chen, J., Su, H., Zhou, Y., Ai, Q., Ye, Z., & Liu, Y. (2024).** LLMs-as-Judges: A Comprehensive Survey on LLM-based Evaluation Methods. `https://arxiv.org/abs/2412.05579`
+18. **Li, Z., Zhou, Z., Yao, Y., Li, Y.-F., Cao, C., Yang, F., Zhang, X., & Ma, X. (2024).** Neuro-Symbolic Data Generation for Math Reasoning. *Advances in Neural Information Processing Systems 37 (NeurIPS 2024)*. `https://arxiv.org/abs/2412.04857`
+19. **Ling, J., & Afzaal, M. (2024).** Automatic Question-Answer Pairs Generation Using Pre-Trained Large Language Models in Higher Education. *Computers and Education: Artificial Intelligence*, 6, 100252. `https://doi.org/10.1016/j.caeai.2024.100252`
+20. **Madaan, A., Tandon, N., Gupta, P., Hallinan, S., Gao, L., Wiegreffe, S., Alon, U., Dziri, N., Prabhumoye, S., Yang, Y., Gupta, S., Majumder, B. P., Hermann, K., Welleck, S., Yazdanbakhsh, A., & Clark, P. (2023).** Self-Refine: Iterative Refinement with Self-Feedback. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023)*. `https://arxiv.org/abs/2303.17651`
+21. **McNemar, Q. (1947).** Note on the Sampling Error of the Difference Between Correlated Proportions or Percentages. *Psychometrika*, 12(2), 153–157. `https://doi.org/10.1007/BF02295996`
+22. **Ngo, T. D. (2024).** Research on an Automatic Multiple-Choice Questions Generation Method. *JSTIC – PTIT*, 1(4), 96–102. `https://tapchi.ptit.edu.vn/jstic-ptit/index.php/jstic/issue/view/44`
+23. **Pelánek, R. (2016).** Applications of the Elo Rating System in Adaptive Educational Systems. *Computers & Education*, 98, 169–179. `https://doi.org/10.1016/j.compedu.2016.03.017`
+24. **Sarsa, S., Denny, P., Hellas, A., & Leinonen, J. (2022).** Automatic Generation of Programming Exercises and Code Explanations Using Large Language Models. *Proceedings of ACM ICER 2022*, 27–43. `https://doi.org/10.1145/3501385.3543957`
+25. **Tran, A., Angelikas, K., Rama, E., Okechukwu, C., Smith IV, D. H., & MacNeil, S. (2023).** Generating Multiple Choice Questions for Computing Courses Using Large Language Models. *2023 IEEE FIE*, 1–8. `https://doi.org/10.1109/FIE58773.2023.10342898`
+26. **Wilcoxon, F. (1945).** Individual Comparisons by Ranking Methods. *Biometrics Bulletin*, 1(6), 80–83. `https://doi.org/10.2307/3001968`
+27. **Williamson, B., & Eynon, R. (2020).** Historical Threads, Missing Links, and Future Directions in AI in Education. *Learning, Media and Technology*, 45(3), 223–235. `https://doi.org/10.1080/17439884.2020.1798995`
+28. **Wood, D., Bruner, J. S., & Ross, G. (1976).** The Role of Tutoring in Problem Solving. *Journal of Child Psychology and Psychiatry*, 17(2), 89–100. `https://doi.org/10.1111/j.1469-7610.1976.tb00381.x`
+29. **Zheng, L., Chiang, W.-L., Sheng, Y., Zhuang, S., Wu, Z., Zhuang, Y., Lin, Z., Li, Z., Li, D., Xing, E. P., Zhang, H., Gonzalez, J. E., & Stoica, I. (2023).** Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. *Advances in Neural Information Processing Systems 36 (NeurIPS 2023 Datasets & Benchmarks Track)*. `https://arxiv.org/abs/2306.05685`
 
 ### B. Chuẩn Công nghiệp Bảo mật & Giao thức Web (OWASP / IETF RFC / W3C)
-26. **OWASP Foundation (2021).** *OWASP Top 10:2021* (`A01` Broken Access Control / CWE-639; `A02` Cryptographic Failures; `A03` Injection / CWE-94 & CWE-1236 CSV Formula Injection; `A10` Server-Side Request Forgery / CWE-918).
-27. **IETF RFC 6265 (2011).** *HTTP State Management Mechanism* (§4.1.2.5 `Secure` Attribute, §4.1.2.6 `HttpOnly` Attribute).
-28. **IETF RFC 1918 & RFC 6890 (2013).** *Special-Purpose IP Address Registries* (Loopback, Private-Use, Link-Local / Metadata Filtering).
-29. **IETF RFC 7231 (2014).** *Hypertext Transfer Protocol (HTTP/1.1): Semantics and Content* (§7.1.3 `Retry-After`).
-30. **W3C (2021).** *CSS Text Module Level 3* (`white-space: pre` & `pre-wrap` specification).
+30. **OWASP Foundation (2021).** *OWASP Top 10:2021* (`A01` Broken Access Control / CWE-639; `A02` Cryptographic Failures; `A03` Injection / CWE-94 & CWE-1236 CSV Formula Injection; `A10` Server-Side Request Forgery / CWE-918).
+31. **IETF RFC 6265 (2011).** *HTTP State Management Mechanism* (§4.1.2.5 `Secure` Attribute, §4.1.2.6 `HttpOnly` Attribute).
+32. **IETF RFC 1918 & RFC 6890 (2013).** *Special-Purpose IP Address Registries* (Loopback, Private-Use, Link-Local / Metadata Filtering).
+33. **IETF RFC 7231 (2014).** *Hypertext Transfer Protocol (HTTP/1.1): Semantics and Content* (§7.1.3 `Retry-After`).
+34. **W3C (2021).** *CSS Text Module Level 3* (`white-space: pre` & `pre-wrap` specification).
 
 ### C. Văn bản Pháp quy Bộ Giáo dục & Đào tạo và Chính phủ Việt Nam
-31. **Chính phủ nước CHXHCN Việt Nam (2023).** *Nghị định số 13/2023/NĐ-CP ngày 17/4/2023 về Bảo vệ dữ liệu cá nhân* (**Điều 20: Bảo vệ dữ liệu cá nhân trẻ em**).
-32. **Bộ Giáo dục và Đào tạo (2018).** *Thông tư số 32/2018/TT-BGDĐT ngày 26/12/2018 ban hành Chương trình Giáo dục phổ thông môn Tin học* (Chủ đề F Lớp 10 & Khung năng lực Tin học `NLa–NLe`, chỉ báo `CC1–CS3`).
-33. **Bộ Giáo dục và Đào tạo (2021).** *Thông tư số 22/2021/TT-BGDĐT ngày 20/7/2021 quy định về đánh giá học sinh trung học cơ sở và học sinh trung học phổ thông*.
-34. **Bộ Giáo dục và Đào tạo (2024).** *Quyết định số 764/QĐ-BGDĐT ngày 08/3/2024 quy định về cấu trúc định dạng đề thi Kỳ thi tốt nghiệp trung học phổ thông từ năm 2025*.
-35. **Bộ Giáo dục và Đào tạo (2024).** *Công văn số 7991/BGDĐT-GDTrH ngày 17/12/2024 về việc thực hiện kiểm tra, đánh giá đối với cấp trung học cơ sở và trung học phổ thông*.
+35. **Chính phủ nước CHXHCN Việt Nam (2023).** *Nghị định số 13/2023/NĐ-CP ngày 17/4/2023 về Bảo vệ dữ liệu cá nhân* (**Điều 20: Bảo vệ dữ liệu cá nhân trẻ em**).
+36. **Bộ Giáo dục và Đào tạo (2018).** *Thông tư số 32/2018/TT-BGDĐT ngày 26/12/2018 ban hành Chương trình Giáo dục phổ thông môn Tin học* (Chủ đề F Lớp 10 & Khung năng lực Tin học `NLa–NLe`, chỉ báo `CC1–CS3`).
+37. **Bộ Giáo dục và Đào tạo (2021).** *Thông tư số 22/2021/TT-BGDĐT ngày 20/7/2021 quy định về đánh giá học sinh trung học cơ sở và học sinh trung học phổ thông*.
+38. **Bộ Giáo dục và Đào tạo (2024).** *Quyết định số 764/QĐ-BGDĐT ngày 08/3/2024 quy định về cấu trúc định dạng đề thi Kỳ thi tốt nghiệp trung học phổ thông từ năm 2025*.
+39. **Bộ Giáo dục và Đào tạo (2024).** *Công văn số 7991/BGDĐT-GDTrH ngày 17/12/2024 về việc thực hiện kiểm tra, đánh giá đối với cấp trung học cơ sở và trung học phổ thông*.
