@@ -3,13 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cổng Học sinh – TinHoc10 LMS</title>
+  <title>Cổng Học sinh &amp; Bản đồ Năng lực Elo – TinHoc10 LMS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/static/css/theme.css" />
   <link rel="stylesheet" href="/static/css/layout.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
+  <style>
+    .heatmap-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 8px;
+    }
+    .heat-cell {
+      display: block;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1.5px solid var(--border-strong);
+      text-decoration: none;
+      color: var(--ink);
+      transition: transform 0.08s ease;
+    }
+    .heat-cell:hover { transform: translateY(-2px); text-decoration: none; }
+    .band-CRITICAL_GAP { background: rgba(220, 38, 38, 0.12); border-color: #dc2626; }
+    .band-WEAK { background: rgba(234, 88, 12, 0.12); border-color: #ea580c; }
+    .band-DEVELOPING { background: rgba(202, 138, 4, 0.12); border-color: #ca8a04; }
+    .band-MASTERED { background: rgba(22, 163, 74, 0.14); border-color: #16a34a; }
+    .band-LOW_CONFIDENCE { background: rgba(37, 99, 235, 0.09); border-color: #2563eb; }
+    .band-UNASSESSED { background: var(--bg-subtle); border-color: var(--border-soft); }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -20,8 +43,9 @@
           <h1 class="page-title" id="st-heading">Không gian học tập Tin học 10</h1>
           <p class="page-subtitle" id="st-sub">Chủ đề F: Giải quyết vấn đề với sự trợ giúp của máy tính (Bài 16–32).</p>
         </div>
-        <div class="inline-actions">
-          <a class="btn btn-primary" href="/student/study">Mở Kho học liệu &amp; Tự luyện</a>
+        <div class="inline-actions" style="flex-wrap:wrap;">
+          <a class="btn btn-primary" href="/student/study">Mở Phòng Gia sư Socratic</a>
+          <button id="btn-open-survey" class="btn btn-amber btn-sm" type="button">Phiếu Khảo sát SUS/TAM</button>
           <form id="form-join" class="inline-actions">
             <input id="join-code-input" class="form-control mono" style="width:140px;" placeholder="Mã lớp..." />
             <button class="btn btn-sm" type="submit">Vào lớp</button>
@@ -30,6 +54,33 @@
       </div>
 
       <section class="bento-grid" id="st-kpis"></section>
+
+      <!-- Khối Pelánek Elo Mastery Heatmap 2 trục + PrerequisiteDAG + Lộ trình 60/20/20 -->
+      <section class="bento-grid" style="margin-top:16px;">
+        <div class="card card-featured span-8">
+          <div class="card-header" style="flex-wrap:wrap;">
+            <div>
+              <h2 class="card-title">Bản đồ Nhiệt Năng lực Pelánek Elo (Bài 16–32 × NLc CC1–CS3)</h2>
+              <div id="elo-sub-meta" class="muted" style="font-size:12px; margin-top:2px;">Khử đoán mò P_guess · Phạt gợi ý λ(t) · Suy giảm trí nhớ Δt (H=14 ngày)</div>
+            </div>
+            <span class="badge badge-indigo">Ngưỡng chuẩn ≥ 60%</span>
+          </div>
+          <div id="elo-lesson-heatmap" class="heatmap-grid">Đang tính toán năng lực...</div>
+          <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-soft);">
+            <div class="card-title" style="font-size:13.5px; margin-bottom:8px;">6 Chỉ báo Năng lực Tin học (Thông tư 32/2018/TT-BGDĐT)</div>
+            <div id="elo-nlc-bars"></div>
+          </div>
+        </div>
+
+        <div class="card span-4">
+          <div class="card-header">
+            <h2 class="card-title">Lộ trình Thích ứng 60/20/20</h2>
+            <span class="badge badge-amber">PrerequisiteDAG</span>
+          </div>
+          <div id="dag-gap-alerts"></div>
+          <div id="adaptive-plan-list" style="margin-top:8px;">Đang lập lộ trình...</div>
+        </div>
+      </section>
 
       <section class="bento-grid" style="margin-top:16px;" id="assignments">
         <div class="card card-featured span-8">
@@ -41,7 +92,7 @@
         </div>
 
         <div class="card span-4">
-          <div class="card-header"><h2 class="card-title">Gợi ý bài cần ôn lại</h2></div>
+          <div class="card-header"><h2 class="card-title">Gợi ý bài cần ôn nhanh</h2></div>
           <div id="st-recommend-list">Đang tải...</div>
         </div>
 
@@ -61,23 +112,114 @@
     <footer id="app-footer" class="app-footer"></footer>
   </div>
 
+  <!-- Modal Khảo sát Trải nghiệm Học sinh SUS (10 câu) + TAM (11 câu) -->
+  <div id="survey-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:720px; max-height:88vh; overflow-y:auto;">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Phiếu Khảo sát Trải nghiệm Học tập (Chuẩn SUS &amp; TAM)</h3>
+          <div id="survey-privacy-note" class="muted" style="font-size:12px; margin-top:2px;">
+            Ẩn danh 100% theo Điều 20 NĐ 13/2023/NĐ-CP (1 = Hoàn toàn không đồng ý → 5 = Hoàn toàn đồng ý).
+          </div>
+        </div>
+        <button id="close-survey-modal" class="btn btn-sm" type="button">Đóng</button>
+      </div>
+      <form id="form-sus-tam">
+        <div id="survey-questions-container"></div>
+        <div class="form-group" style="margin-top:12px;">
+          <label class="form-label" for="survey-open-fb">Ý kiến góp ý mở (hệ thống tự động lọc thông tin cá nhân PII)</label>
+          <textarea id="survey-open-fb" class="form-textarea" placeholder="Chia sẻ cảm nhận của bạn về Gia sư Socratic 3 tầng và Bản đồ năng lực..."></textarea>
+        </div>
+        <div class="inline-actions" style="justify-content:flex-end;">
+          <button class="btn btn-emerald" type="submit">Gửi phiếu khảo sát nghiên cứu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script type="module">
     import { apiFetch, esc, fmtDateTime, showToast } from "/static/js/api.js";
     import { mountAppShell } from "/static/js/shell.js";
 
+    const SUS_ITEMS = [
+      "1. Em muốn sử dụng hệ thống luyện tập này thường xuyên khi học Python.",
+      "2. Em thấy hệ thống này phức tạp một cách không cần thiết.",
+      "3. Em thấy giao diện và các bước luyện tập rất dễ sử dụng.",
+      "4. Em nghĩ mình cần người hỗ trợ kỹ thuật mới dùng được hệ thống này.",
+      "5. Các chức năng (chạy thử Sandbox, gợi ý Socratic 3 tầng, bản đồ năng lực) phối hợp rất mượt mà.",
+      "6. Em thấy có quá nhiều điểm không nhất quán trong hệ thống.",
+      "7. Em tin rằng hầu hết các bạn lớp 10 sẽ học cách dùng hệ thống này rất nhanh.",
+      "8. Em thấy hệ thống rườm rà, gây bất tiện khi làm bài.",
+      "9. Em cảm thấy tự tin khi tự luyện lập trình Python trên hệ thống.",
+      "10. Em phải học quá nhiều thứ mới trước khi có thể bắt đầu làm bài trên hệ thống.",
+    ];
+
+    const TAM_ITEMS = [
+      { key: "pu_1", label: "[Hữu ích PU1] Hệ thống giúp em hiểu sâu hơn bản chất lệnh Python trong SGK lớp 10." },
+      { key: "pu_2", label: "[Hữu ích PU2] Bản đồ nhiệt năng lực (<60%) giúp em biết chính xác bài nào cần ôn lại trước." },
+      { key: "pu_3", label: "[Hữu ích PU3] Việc chạy kiểm thử đa test-case giúp em phát hiện lỗi biên trong code của mình." },
+      { key: "peou_1", label: "[Dễ dùng PEOU1] Trình soạn thảo code và thông báo lỗi tiếng Việt rõ ràng, dễ hiểu." },
+      { key: "peou_2", label: "[Dễ dùng PEOU2] Các thao tác chọn bài học, nộp bài và xem kết quả rất trực quan." },
+      { key: "peou_3", label: "[Dễ dùng PEOU3] Em không gặp khó khăn khi chuyển đổi giữa học lý thuyết và làm bài tập." },
+      { key: "soc_1", label: "[Socratic SOC1] Việc phải tự làm thử trước khi mở gợi ý giúp em rèn thói quen tự tư duy." },
+      { key: "soc_2", label: "[Socratic SOC2] Gợi ý Tầng 1 và Tầng 2 định hướng vừa đủ mà không làm lộ mất đáp án." },
+      { key: "soc_3", label: "[Socratic SOC3] Bài tập biến thể tương đương sau Tầng 3 giúp em kiểm chứng mình đã thực sự hiểu bài." },
+      { key: "bi_1", label: "[Ý định BI1] Em sẵn sàng tiếp tục dùng hệ thống để ôn thi kiểm tra 15 phút và 45 phút." },
+      { key: "bi_2", label: "[Ý định BI2] Em sẽ giới thiệu hệ thống này cho các bạn cùng lớp khi học Chủ đề F." },
+    ];
+
+    const SLOT_LABELS = {
+      GAP_REMEDIATION: { text: "60% Bù lỗ hổng", cls: "badge-coral" },
+      DIAGNOSTIC: { text: "20% Chẩn đoán", cls: "badge-indigo" },
+      CONSOLIDATION: { text: "20% Ôn giãn cách", cls: "badge-emerald" },
+    };
+
     const user = await mountAppShell(["STUDENT"]);
 
+    function buildSurveyFormDOM() {
+      const box = document.getElementById("survey-questions-container");
+      const susHtml = `<div class="card-title" style="font-size:14px; margin:8px 0;">Phần A — Thang đo Khả dụng Hệ thống SUS (Brooke, 1996)</div>` +
+        SUS_ITEMS.map((q, idx) => {
+          const defVal = idx % 2 === 0 ? 4 : 2;
+          return `
+            <div style="padding:8px 0; border-bottom:1px solid var(--border-soft); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+              <span style="font-size:13px; flex:1; min-width:240px;">${esc(q)}</span>
+              <select class="form-select mono" data-sus-idx="${idx}" style="width:90px;">
+                ${[1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${v === defVal ? "selected" : ""}>${v}/5</option>`).join("")}
+              </select>
+            </div>
+          `;
+        }).join("");
+      const tamHtml = `<div class="card-title" style="font-size:14px; margin:14px 0 8px;">Phần B — Thang đo Chấp nhận Công nghệ &amp; Sư phạm Socratic (TAM)</div>` +
+        TAM_ITEMS.map((it) => `
+          <div style="padding:8px 0; border-bottom:1px solid var(--border-soft); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="font-size:13px; flex:1; min-width:240px;">${esc(it.label)}</span>
+            <select class="form-select mono" data-tam-key="${it.key}" style="width:90px;">
+              ${[1, 2, 3, 4, 5].map((v) => `<option value="${v}" ${v === 4 ? "selected" : ""}>${v}/5</option>`).join("")}
+            </select>
+          </div>
+        `).join("");
+      box.innerHTML = susHtml + tamHtml;
+    }
+
     async function loadDashboard() {
-      const [dash, asRes] = await Promise.all([
+      const [dash, asRes, adap] = await Promise.all([
         apiFetch("/api/student/dashboard"),
         apiFetch("/api/student/assignments"),
+        apiFetch("/api/socratic/adaptive/dashboard"),
       ]);
       const st = dash.student;
       const pr = dash.progress;
       document.getElementById("st-heading").textContent = `Xin chào, ${st.full_name}`;
       document.getElementById("st-sub").textContent = st.class_name
-        ? `Lớp ${st.class_name} (${st.student_code || "HS"}) · Chủ đề F: Bài 16–32 SGK KNTT`
-        : "Bạn chưa tham gia lớp nào. Nhập mã lớp (VD: TIN10A1) ở góc phải để nhận bài kiểm tra.";
+        ? `Lớp ${st.class_name} (${st.student_code || "HS"}) · Mã nghiên cứu ẩn danh: ${adap.pseudonym_id}`
+        : `Mã nghiên cứu ẩn danh: ${adap.pseudonym_id} · Nhập mã lớp (VD: TIN10A1) ở góc phải để nhận bài kiểm tra.`;
+
+      document.getElementById("survey-privacy-note").textContent =
+        `Mã giả danh NĐ 13/2023/NĐ-CP: ${adap.pseudonym_id} (0% họ tên/email lưu vào tệp khảo sát SPSS).`;
+      if (adap.survey_status?.submitted) {
+        document.getElementById("btn-open-survey").textContent = `Đã nộp SUS (${adap.survey_status.sus_score}/100)`;
+      }
 
       document.getElementById("st-kpis").innerHTML = `
         <div class="card span-4 kpi-accent-indigo">
@@ -91,11 +233,62 @@
           <div class="kpi-meta">${pr.completed_exams} bài kiểm tra đã hoàn thành</div>
         </div>
         <div class="card span-4 kpi-accent-amber">
-          <div class="kpi-label">Bài đang mở sắp đến hạn</div>
-          <div class="kpi-value">${dash.upcoming_assignments.length}</div>
-          <div class="kpi-meta">${pr.practice_count} lượt luyện tập nhanh đã ghi nhận</div>
+          <div class="kpi-label">Cảnh báo lỗ hổng &lt; 60% (DAG)</div>
+          <div class="kpi-value">${(adap.weak_lessons || []).length} <span style="font-size:16px;">bài</span></div>
+          <div class="kpi-meta">${pr.practice_count} lượt luyện tập đã ghi nhận</div>
         </div>
       `;
+
+      // Render 17-lesson Pelánek Elo Heatmap
+      document.getElementById("elo-lesson-heatmap").innerHTML = (adap.lesson_heatmap || []).map((cell) => `
+        <a class="heat-cell band-${esc(cell.band)}" href="/student/study?lesson=${encodeURIComponent(cell.axis_key)}" title="${esc(cell.title)} · Elo=${cell.elo_rating.toFixed(2)} · n=${cell.n_items}">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:13px;">${esc(cell.axis_key)}</strong>
+            <span class="mono" style="font-size:12.5px; font-weight:700;">${cell.n_items > 0 ? `${cell.mastery_pct}%` : "—"}</span>
+          </div>
+          <div class="muted" style="font-size:11.5px; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ${esc(cell.title)}
+          </div>
+        </a>
+      `).join("");
+
+      // Render 6 NLc bars
+      document.getElementById("elo-nlc-bars").innerHTML = (adap.nlc_heatmap || []).map((n) => `
+        <div style="margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:3px;">
+            <span title="${esc(n.label)}"><strong>${esc(n.axis_key)}</strong> · ${esc((n.label || "").split("—")[1]?.trim() || "")}</span>
+            <span class="mono">${n.n_items > 0 ? `${n.mastery_pct}% (n=${n.n_items})` : "Chưa đánh giá"}</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" style="width:${n.n_items > 0 ? n.mastery_pct : 0}%;"></div></div>
+        </div>
+      `).join("");
+
+      // Render PrerequisiteDAG weak gap alerts + 60/20/20 queue
+      const weakAlerts = (adap.weak_lessons || []).slice(0, 3);
+      document.getElementById("dag-gap-alerts").innerHTML = weakAlerts.length
+        ? weakAlerts.map((w) => `
+            <div class="alert alert-warn" style="padding:8px 10px; font-size:12.5px; margin-bottom:8px;">
+              <strong>${esc(w.bai_hoc)} (${Math.round(Number(w.mastery_score || 0) * 100)}%)</strong>: ${esc(w.pedagogical_reason || "")}
+            </div>
+          `).join("")
+        : `<div class="muted" style="font-size:12.5px; margin-bottom:8px;">Chưa phát hiện lỗ hổng dưới 60%. Hãy luyện tập để hệ thống ước lượng Elo chính xác hơn!</div>`;
+
+      const planItems = adap.recommendation_plan?.items || [];
+      document.getElementById("adaptive-plan-list").innerHTML = planItems.map((it) => {
+        const meta = SLOT_LABELS[it.slot_type] || { text: it.slot_type, cls: "" };
+        return `
+          <div style="padding:8px 0; border-bottom:1px solid var(--border-soft); display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div>
+              <div class="inline-actions" style="gap:4px;">
+                <span class="badge ${meta.cls}" style="font-size:11px;">${esc(meta.text)}</span>
+                <strong style="font-size:13px;">${esc(it.bai_hoc)} · ${esc(it.loai_cau_hoi)}</strong>
+              </div>
+              <div class="muted" style="font-size:11.5px; margin-top:2px;">${esc(it.reason)}</div>
+            </div>
+            <a class="btn btn-primary btn-sm" href="/student/study?lesson=${encodeURIComponent(it.bai_hoc)}&uid=${encodeURIComponent(it.content_uid)}">Luyện</a>
+          </div>
+        `;
+      }).join("");
 
       const asBox = document.getElementById("st-assign-list");
       asBox.innerHTML = asRes.assignments.length
@@ -164,7 +357,37 @@
     }
 
     if (user) {
+      buildSurveyFormDOM();
       await loadDashboard();
+
+      const surveyModal = document.getElementById("survey-modal");
+      document.getElementById("btn-open-survey").onclick = () => surveyModal.classList.add("open");
+      document.getElementById("close-survey-modal").onclick = () => surveyModal.classList.remove("open");
+
+      document.getElementById("form-sus-tam").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const sus_answers = Array.from(document.querySelectorAll("[data-sus-idx]")).map((el) => Number(el.value));
+        const tamVal = (k) => Number(document.querySelector(`[data-tam-key="${k}"]`)?.value || 4);
+        try {
+          const res = await apiFetch("/api/socratic/survey/submit", {
+            method: "POST",
+            body: {
+              sus_answers,
+              tam_pu: [tamVal("pu_1"), tamVal("pu_2"), tamVal("pu_3")],
+              tam_peou: [tamVal("peou_1"), tamVal("peou_2"), tamVal("peou_3")],
+              tam_socratic: [tamVal("soc_1"), tamVal("soc_2"), tamVal("soc_3")],
+              tam_bi: [tamVal("bi_1"), tamVal("bi_2")],
+              open_feedback: document.getElementById("survey-open-fb").value,
+            },
+          });
+          surveyModal.classList.remove("open");
+          showToast(`Cảm ơn bạn! Điểm SUS = ${res.sus_score}/100, TAM = ${res.tam_overall_mean}/5.0.`, "success");
+          await loadDashboard();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
       document.getElementById("form-join").addEventListener("submit", async (e) => {
         e.preventDefault();
         const code = document.getElementById("join-code-input").value.trim();

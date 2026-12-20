@@ -54,16 +54,27 @@ class QuestionUpdateRequest(BaseModel):
     sgk_evidence: Optional[str] = None
     nlc_codes: Optional[str] = None
     test_cases: Optional[list[dict[str, Any]]] = None
+    review_dwell_sec: Optional[float] = Field(default=None, ge=0.0, le=7200.0)
+
+
+class QuestionReviewRequest(BaseModel):
+    action: str = Field(..., description="APPROVE | REJECT")
+    reject_reason: str = Field(default="", max_length=120)
+    review_dwell_sec: float = Field(default=0.0, ge=0.0, le=7200.0)
+    auto_regenerate: bool = False
+    llm_config: Optional[CloudLLMConfigInput] = None
 
 
 class RegenerateQuestionRequest(BaseModel):
     llm_config: Optional[CloudLLMConfigInput] = None
+    review_dwell_sec: Optional[float] = Field(default=None, ge=0.0, le=7200.0)
 
 
 class ExamStatusUpdateRequest(BaseModel):
     title: Optional[str] = None
     duration_min: Optional[int] = None
     status: Optional[str] = None  # DRAFT | PUBLISHED | ARCHIVED
+    review_dwell_sec: Optional[float] = Field(default=None, ge=0.0, le=7200.0)
 
 
 # --- CLASSES & ASSIGNMENTS ---

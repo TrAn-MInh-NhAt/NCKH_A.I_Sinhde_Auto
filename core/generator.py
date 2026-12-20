@@ -3,6 +3,9 @@ import re
 import copy
 import json
 import time
+import socket
+import ipaddress
+import urllib.parse
 import requests
 from typing import TypedDict
 
@@ -91,6 +94,26 @@ try:
     _GENERATOR_AST_GATE = _GenASTGate()
 except ImportError:
     _GENERATOR_AST_GATE = None
+
+try:
+    from student_module.inference.redactor import PayloadRedactor as _GenPayloadRedactor
+    _GENERATOR_REDACTOR = _GenPayloadRedactor()
+except ImportError:
+    _GENERATOR_REDACTOR = None
+
+
+def _redact_pii_for_cloud(text: str, *, is_public_prompt: bool = False) -> str:
+    """Tẩy PII tiếng Việt qua PayloadRedactor (Điều 20 NĐ 13/2023/NĐ-CP) trước khi gửi tới Cloud API."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    if _GENERATOR_REDACTOR is not None:
+        cleaned, _cnt = _GENERATOR_REDACTOR.redact_text(raw, is_public_prompt=is_public_prompt)
+        return cleaned
+    cleaned = re.sub(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", "[REDACTED_EMAIL]", raw)
+    cleaned = re.sub(r"(?<!\d)(?:\+84|0)[35789](?:[\s.\-]?\d){8}(?!\d)", "[REDACTED_PHONE]", cleaned)
+    cleaned = re.sub(r"(?<!\d)0(?:0[1-9]|[1-8]\d|9[0-6])[0-3]\d{8}(?!\d)", "[REDACTED_ID]", cleaned)
+    return cleaned
 
 
 def _snippets_pass_pre_sandbox_security(snippets: list[str]) -> bool:
@@ -183,6 +206,10 @@ def get_llm_backend_label(llm_config: dict | None = None) -> str:
     return f"Local Ollama: {cfg['model_id']}"
 
 
+class SSRFBlockedError(ValueError):
+    """Ngoại lệ bảo mật chặn SSRF khi Base URL Cloud API dùng HTTP hoặc trỏ tới IP nội bộ/loopback/metadata."""
+
+
 class _CloudAPIError(RuntimeError):
     """Lỗi gọi Cloud API đã làm sạch thông tin nhạy cảm, phân biệt lỗi fatal vs transient."""
 
@@ -190,6 +217,134 @@ class _CloudAPIError(RuntimeError):
         super().__init__(message)
         self.is_fatal = bool(is_fatal)
         self.status_code = status_code
+
+
+class CloudQuotaExhaustedError(_CloudAPIError):
+    """Ngoại lệ khi Cloud API chạm giới hạn 429 sau retry hoặc hết quota ngày (ẩn tuyệt đối api_key)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, is_fatal=False, status_code=429)
+
+
+_LAST_CLOUD_BATCH_TS: float = 0.0
+CLOUD_BACKOFF_SCHEDULE: tuple[float, ...] = (2.0, 5.0, 12.0)
+
+
+def _is_forbidden_ssrf_ip(ip_str: str) -> bool:
+    clean_ip = str(ip_str or "").split("%", 1)[0].strip()
+    addr = ipaddress.ip_address(clean_ip)
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(
+        addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+        or addr.is_unspecified
+        or not addr.is_global
+    )
+
+
+def validate_safe_public_https_url(base_url: str) -> str:
+    """
+    Kiểm định chống SSRF cho Base URL Cloud API (OWASP A10:2021 SSRF Prevention):
+      1. Bắt buộc giao thức `https://`.
+      2. Chặn `localhost`, tên miền nội bộ (`.local`, `.internal`, `.lan`, `.localhost`) và URL chứa thông tin đăng nhập.
+      3. Chặn toàn bộ dải IPv4/IPv6 loopback, RFC1918 private, link-local / Cloud Metadata (`169.254.169.254`), multicast, reserved.
+    """
+    raw = str(base_url or "").strip()
+    if not raw:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL của Cloud API đang để trống.")
+    parsed = urllib.parse.urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme != "https":
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL của Cloud API bắt buộc sử dụng giao thức HTTPS.")
+    if parsed.username or parsed.password:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL không được phép nhúng thông tin xác thực.")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        raise SSRFBlockedError("SSRF_BLOCKED: Base URL thiếu tên miền hợp lệ.")
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise SSRFBlockedError("SSRF_BLOCKED: Cổng kết nối trong Base URL không hợp lệ.") from exc
+    if port < 1 or port > 65535:
+        raise SSRFBlockedError("SSRF_BLOCKED: Cổng kết nối trong Base URL nằm ngoài miền 1..65535.")
+
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(
+        (".local", ".internal", ".localhost", ".lan", ".home.arpa")
+    ):
+        raise SSRFBlockedError(f"SSRF_BLOCKED: Từ chối kết nối tới máy chủ nội bộ '{host}'.")
+
+    try:
+        if _is_forbidden_ssrf_ip(host):
+            raise SSRFBlockedError(f"SSRF_BLOCKED: Địa chỉ IP '{host}' thuộc dải nội bộ/loopback/metadata bị cấm.")
+        return raw.rstrip("/")
+    except ValueError as exc:
+        if isinstance(exc, SSRFBlockedError):
+            raise
+
+    try:
+        addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        addr_infos = []
+
+    for _family, _socktype, _proto, _canon, sockaddr in addr_infos:
+        resolved_ip = str(sockaddr[0]) if sockaddr else ""
+        if resolved_ip:
+            try:
+                if _is_forbidden_ssrf_ip(resolved_ip):
+                    raise SSRFBlockedError(
+                        f"SSRF_BLOCKED: Tên miền '{host}' phân giải ra địa chỉ nội bộ/loopback '{resolved_ip}' bị cấm."
+                    )
+            except ValueError as exc:
+                if isinstance(exc, SSRFBlockedError):
+                    raise
+
+    return raw.rstrip("/")
+
+
+def _extract_retry_after_sec(exc: Exception) -> float | None:
+    """Đọc header Retry-After (giây) từ response lỗi HTTP 429 nếu nhà cung cấp có trả."""
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None)
+    if headers is None:
+        return None
+    val = None
+    try:
+        for k in ("retry-after", "Retry-After"):
+            if k in headers:
+                val = headers[k]
+                break
+        if val is None and hasattr(headers, "get"):
+            val = headers.get("retry-after") or headers.get("Retry-After")
+    except Exception:
+        return None
+    if val is None:
+        return None
+    try:
+        parsed = float(str(val).strip())
+        return max(0.0, min(60.0, parsed))
+    except ValueError:
+        return None
+
+
+def _pace_cloud_batch_request(min_interval_sec: float | None = None) -> None:
+    """Giãn cách tối thiểu giữa các request lên Cloud API để tránh chạm giới hạn RPM."""
+    global _LAST_CLOUD_BATCH_TS
+    if min_interval_sec is None:
+        try:
+            min_interval_sec = float(os.environ.get("CLOUD_MIN_INTERVAL_SEC", "4.0"))
+        except ValueError:
+            min_interval_sec = 4.0
+    gap = max(0.0, float(min_interval_sec or 0.0))
+    now = time.monotonic()
+    if gap > 0.0 and _LAST_CLOUD_BATCH_TS > 0.0:
+        wait = gap - (now - _LAST_CLOUD_BATCH_TS)
+        if wait > 0.0:
+            time.sleep(wait)
+    _LAST_CLOUD_BATCH_TS = time.monotonic()
 
 
 def _extract_http_status_code(exc: Exception) -> int | None:
@@ -226,6 +381,7 @@ def _validate_cloud_config(llm_config: dict | None) -> dict:
         raise _CloudAPIError("Chưa chọn chế độ Cloud API.", is_fatal=True)
     if not cfg["base_url"]:
         raise _CloudAPIError("Chưa nhập Base URL của Cloud API.", is_fatal=True)
+    cfg["base_url"] = validate_safe_public_https_url(cfg["base_url"])
     if not cfg["model_id"]:
         raise _CloudAPIError("Chưa nhập Model ID của Cloud API.", is_fatal=True)
     if not cfg["api_key"]:
@@ -281,18 +437,23 @@ def _call_cloud_openai_compatible_with_meta(
     temperature: float = 0.15,
     max_tokens: int | None = None,
     timeout_sec: float = CLOUD_API_TIMEOUT_SEC,
+    min_interval_sec: float | None = None,
 ) -> tuple[str, str]:
     """
     Gọi endpoint chuẩn OpenAI-compatible (Gemini / Groq / Custom) và trả về (content, finish_reason):
+      - Kiểm định chống SSRF bắt buộc trên Base URL (chỉ cho phép HTTPS public IP).
+      - Tẩy sạch PII tiếng Việt qua PayloadRedactor trước khi gửi gói tin ra ngoài biên.
+      - Điều tiết RPM (_pace_cloud_batch_request) + đọc header Retry-After + Exponential Backoff 3 vòng (2s, 5s, 12s).
       - Ưu tiên max_completion_tokens khi có truyền max_tokens; tự fallback sang max_tokens nếu server trả 400.
       - Tự bỏ response_format / reasoning_effort nếu server trả 400 không hỗ trợ.
-      - Retry đúng 1 lần (backoff 1.5s) cho lỗi tạm thời (429, 5xx, timeout, mất mạng).
       - Tuyệt đối không để lộ api_key trong log, traceback hay thông báo lỗi.
     """
     cfg = _validate_cloud_config(llm_config)
     api_key = cfg["api_key"]
     base_url = cfg["base_url"]
     model_id = cfg["model_id"]
+    redacted_system = _redact_pii_for_cloud(system_prompt, is_public_prompt=True)
+    redacted_user = _redact_pii_for_cloud(user_prompt, is_public_prompt=True)
     client = _make_openai_client(api_key=api_key, base_url=base_url, timeout=timeout_sec)
 
     use_max_completion_tokens = True
@@ -301,11 +462,17 @@ def _call_cloud_openai_compatible_with_meta(
     dropped_max_completion = False
     dropped_compat_param = False
     transient_retries = 0
+    max_transient_retries = len(CLOUD_BACKOFF_SCHEDULE)
+    try:
+        backoff_scale = max(0.0, float(os.environ.get("CLOUD_RETRY_BACKOFF_SCALE", "1.0")))
+    except ValueError:
+        backoff_scale = 1.0
 
     while True:
+        _pace_cloud_batch_request(min_interval_sec)
         kwargs = _build_cloud_chat_kwargs(
-            system_prompt,
-            user_prompt,
+            redacted_system,
+            redacted_user,
             model_id,
             base_url,
             temperature=temperature,
@@ -355,7 +522,7 @@ def _call_cloud_openai_compatible_with_meta(
                     use_reasoning_effort = False
                 continue
 
-            # Lỗi xác thực / không có quyền / sai model -> fatal, báo rõ tiếng Việt
+            # Lỗi xác thực / không có quyền / sai model -> báo rõ tiếng Việt (cho phép fallback_local nếu đã bật)
             if status in (401, 403):
                 raise _CloudAPIError(
                     f"Xác thực Cloud API thất bại (HTTP {status}). Vui lòng kiểm tra lại API Key hoặc quyền truy cập.",
@@ -375,7 +542,16 @@ def _call_cloud_openai_compatible_with_meta(
                     status_code=400,
                 ) from None
 
-            # Lỗi tạm thời (429, 5xx, timeout, mất mạng) -> backoff 1.5s và retry tối đa 1 lần
+            if status == 429:
+                is_daily_quota = any(
+                    k in low_msg for k in ("per day", "daily", "rpd", "billing", "insufficient_quota")
+                )
+                if is_daily_quota:
+                    raise CloudQuotaExhaustedError(
+                        "Cloud API đã hết hạn mức ngày/tài khoản (HTTP 429 Quota Exhausted)."
+                    ) from None
+
+            # Lỗi tạm thời (429 RPM, 5xx, timeout, mất mạng) -> đọc Retry-After hoặc Exponential Backoff 3 vòng (2s, 5s, 12s)
             is_transient = (
                 status == 429
                 or (status is not None and status >= 500)
@@ -384,16 +560,17 @@ def _call_cloud_openai_compatible_with_meta(
                 or "connection" in exc_name
                 or "connection" in low_msg
             )
-            if is_transient and transient_retries < 1:
+            if is_transient and transient_retries < max_transient_retries:
+                retry_after = _extract_retry_after_sec(exc) if status == 429 else None
+                sched_wait = CLOUD_BACKOFF_SCHEDULE[transient_retries]
+                wait_sec = retry_after if retry_after is not None else sched_wait
                 transient_retries += 1
-                time.sleep(CLOUD_RETRY_BACKOFF_SEC)
+                time.sleep(min(wait_sec * backoff_scale, 60.0))
                 continue
 
             if status == 429:
-                raise _CloudAPIError(
-                    "Cloud API chạm giới hạn tần suất (HTTP 429). Vui lòng thử lại sau hoặc bật chuyển về Local Ollama.",
-                    is_fatal=False,
-                    status_code=429,
+                raise CloudQuotaExhaustedError(
+                    "Cloud API chạm giới hạn tần suất (HTTP 429) sau 3 vòng thử lại. Vui lòng thử lại sau hoặc bật chuyển về Local Ollama."
                 ) from None
             if status is not None and status >= 500:
                 raise _CloudAPIError(
@@ -426,6 +603,7 @@ def _call_cloud_openai_compatible(
     temperature: float = 0.15,
     max_tokens: int | None = None,
     timeout_sec: float = CLOUD_API_TIMEOUT_SEC,
+    min_interval_sec: float | None = None,
 ) -> str:
     """Wrapper trả về chuỗi content thuần từ endpoint chuẩn OpenAI-compatible."""
     content, _finish_reason = _call_cloud_openai_compatible_with_meta(
@@ -435,6 +613,7 @@ def _call_cloud_openai_compatible(
         temperature=temperature,
         max_tokens=max_tokens,
         timeout_sec=timeout_sec,
+        min_interval_sec=min_interval_sec,
     )
     return content
 
@@ -463,6 +642,7 @@ def test_cloud_api_connection(llm_config: dict) -> dict:
             temperature=0.0,
             max_tokens=256,
             timeout_sec=CLOUD_TEST_TIMEOUT_SEC,
+            min_interval_sec=0.0,
         )
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         safe_raw = _sanitize_secret(raw, api_key)
@@ -517,7 +697,8 @@ def list_cloud_models(llm_config: dict) -> dict:
             "message": "Vui lòng nhập đầy đủ Base URL và API Key trước khi tải danh sách model.",
         }
     try:
-        client = _make_openai_client(api_key=api_key, base_url=cfg["base_url"], timeout=CLOUD_TEST_TIMEOUT_SEC)
+        safe_base_url = validate_safe_public_https_url(cfg["base_url"])
+        client = _make_openai_client(api_key=api_key, base_url=safe_base_url, timeout=CLOUD_TEST_TIMEOUT_SEC)
         resp = client.models.list()
         models: list[str] = []
         for item in getattr(resp, "data", None) or []:
@@ -578,6 +759,7 @@ def call_ollama_json(
     num_predict: int = DEFAULT_NUM_PREDICT,
     timeout_sec: int = DEFAULT_REQUEST_TIMEOUT,
     num_ctx: int = DEFAULT_OLLAMA_NUM_CTX,
+    seed: int | None = None,
 ) -> str:
     """
     Gọi trực tiếp Ollama /api/chat cục bộ với format='json', giới hạn num_predict, stop tokens & timeout=120s,
@@ -589,19 +771,23 @@ def call_ollama_json(
             f"Ollama ({OLLAMA_BASE_URL}) hiện chưa phản hồi (circuit-breaker 5s đang kích hoạt)."
         )
 
+    options_dict: dict = {
+        "num_ctx": num_ctx,
+        "temperature": temperature,
+        "repeat_penalty": 1.15,
+        "num_predict": num_predict,
+        "stop": ["\n\n\n", "```"],
+    }
+    if seed is not None:
+        options_dict["seed"] = int(seed)
+
     payload = {
         "model": MODEL_NAME,
         "messages": [{"role": "user", "content": prompt_text}],
         "format": "json",
         "stream": False,
         "keep_alive": "5m",
-        "options": {
-            "num_ctx": num_ctx,
-            "temperature": temperature,
-            "repeat_penalty": 1.15,
-            "num_predict": num_predict,
-            "stop": ["\n\n\n", "```"],
-        },
+        "options": options_dict,
     }
     connect_timeout = min(2.0, float(timeout_sec))
     req_timeout = (connect_timeout, float(timeout_sec))
@@ -1424,8 +1610,8 @@ def _invoke_llm_routed(
             return raw_text, "cloud_openai_compatible", False, get_llm_backend_label(cfg)
         except _CloudAPIError as cloud_err:
             safe_msg = _sanitize_secret(str(cloud_err), cfg.get("api_key", ""))
-            # Lỗi xác thực/model (401/403/404) hoặc chưa bật fallback -> ném lỗi tiếng Việt rõ nghĩa (ẩn key)
-            if cloud_err.is_fatal or not cfg.get("fallback_local", False):
+            # Nếu chưa bật fallback_local -> ném lỗi tiếng Việt rõ nghĩa (ẩn key). Khi bật fallback_local=True, chuyển mượt về Local Ollama kể cả HTTP 400/401/403/404/429/5xx.
+            if not cfg.get("fallback_local", False):
                 raise RuntimeError(safe_msg) from None
             print(
                 f"   ⚠️ {safe_msg} -> tự động chuyển về Local Ollama ({MODEL_NAME})...",
@@ -1675,9 +1861,14 @@ def generate_question(
     """Hàm giao diện chuẩn chạy trọn vòng lặp Neuro-Symbolic Agentic RAG 2 tầng kiểm định + ghi log CSV."""
     t0 = time.time()
     norm_llm_cfg = normalize_llm_config(llm_config)
+    safe_chu_de = (
+        _redact_pii_for_cloud(chu_de_chi_tiet, is_public_prompt=False)
+        if norm_llm_cfg["backend"] == "cloud"
+        else chu_de_chi_tiet
+    )
     initial_state: AgentState = {
         "bai_hoc": bai_hoc,
-        "chu_de_chi_tiet": chu_de_chi_tiet,
+        "chu_de_chi_tiet": safe_chu_de,
         "loai_cau_hoi": loai_cau_hoi.strip().upper(),
         "muc_do": muc_do,
         "chi_bao_NLc": [],
@@ -1745,50 +1936,6 @@ def generate_question(
 
     final_state["llm_config"] = {}
     return final_state
-
-
-class CloudQuotaExhaustedError(RuntimeError):
-    """Ngoại lệ khi Cloud API chạm giới hạn 429 sau retry hoặc hết quota ngày (ẩn tuyệt đối api_key)."""
-
-
-_LAST_CLOUD_BATCH_TS: float = 0.0
-
-
-def _extract_retry_after_sec(exc: Exception) -> float | None:
-    """Đọc header Retry-After (giây) từ response lỗi HTTP 429 nếu nhà cung cấp có trả."""
-    resp = getattr(exc, "response", None)
-    headers = getattr(resp, "headers", None)
-    if headers is None:
-        return None
-    val = None
-    try:
-        for k in ("retry-after", "Retry-After"):
-            if k in headers:
-                val = headers[k]
-                break
-        if val is None and hasattr(headers, "get"):
-            val = headers.get("retry-after") or headers.get("Retry-After")
-    except Exception:
-        return None
-    if val is None:
-        return None
-    try:
-        parsed = float(str(val).strip())
-        return max(0.0, min(60.0, parsed))
-    except ValueError:
-        return None
-
-
-def _pace_cloud_batch_request(min_interval_sec: float = 4.0) -> None:
-    """Giãn cách tối thiểu giữa các request batch lên Cloud API để tránh chạm giới hạn RPM."""
-    global _LAST_CLOUD_BATCH_TS
-    gap = max(0.0, float(min_interval_sec or 0.0))
-    now = time.monotonic()
-    if gap > 0.0 and _LAST_CLOUD_BATCH_TS > 0.0:
-        wait = gap - (now - _LAST_CLOUD_BATCH_TS)
-        if wait > 0.0:
-            time.sleep(wait)
-    _LAST_CLOUD_BATCH_TS = time.monotonic()
 
 
 def _build_batch_dynamic_prompt(
@@ -1908,81 +2055,16 @@ def _generate_batch_dynamic(
     cloud_requests = 0
 
     if cfg["backend"] == "cloud":
-        valid_cfg = _validate_cloud_config(cfg)
-        client = _make_openai_client(
-            api_key=valid_cfg["api_key"],
-            base_url=valid_cfg["base_url"],
-            timeout=CLOUD_API_TIMEOUT_SEC,
+        cloud_requests += 1
+        raw_text, _fr = _call_cloud_openai_compatible_with_meta(
+            system_prompt=DEFAULT_SYSTEM_PROMPT,
+            user_prompt=prompt_text,
+            llm_config=cfg,
+            temperature=0.35,
+            max_tokens=None,
+            timeout_sec=CLOUD_API_TIMEOUT_SEC,
+            min_interval_sec=min_interval_sec,
         )
-        max_429_retries = 2
-        retry_429_done = 0
-        use_response_format = True
-        use_reasoning_effort = "generativelanguage.googleapis.com" in valid_cfg["base_url"].lower()
-        dropped_compat = False
-        raw_text = ""
-
-        while True:
-            _pace_cloud_batch_request(min_interval_sec)
-            kwargs = _build_cloud_chat_kwargs(
-                DEFAULT_SYSTEM_PROMPT,
-                prompt_text,
-                valid_cfg["model_id"],
-                valid_cfg["base_url"],
-                temperature=0.35,
-                max_tokens=None,
-                use_response_format=use_response_format,
-                use_reasoning_effort=use_reasoning_effort,
-            )
-            cloud_requests += 1
-            try:
-                resp = client.chat.completions.create(**kwargs)
-                choice = resp.choices[0] if getattr(resp, "choices", None) else None
-                msg = getattr(choice, "message", None)
-                content = getattr(msg, "content", "") if msg is not None else ""
-                if isinstance(content, list):
-                    content = "".join(
-                        str(p.get("text", "")) if isinstance(p, dict) else str(getattr(p, "text", ""))
-                        for p in content
-                    )
-                raw_text = str(content or "").strip()
-                break
-            except Exception as exc:
-                status = _extract_http_status_code(exc)
-                safe_err = _sanitize_secret(str(exc), api_key)
-                low_err = safe_err.lower()
-
-                if status == 400 and not dropped_compat and (
-                    "response_format" in low_err or "reasoning_effort" in low_err or "json_object" in low_err
-                ):
-                    dropped_compat = True
-                    if "response_format" in low_err or "json_object" in low_err:
-                        use_response_format = False
-                    if "reasoning_effort" in low_err:
-                        use_reasoning_effort = False
-                    continue
-
-                if status in (401, 403):
-                    raise RuntimeError(
-                        f"Xác thực Cloud API thất bại (HTTP {status}). Vui lòng kiểm tra lại API Key."
-                    ) from None
-                if status == 404:
-                    raise RuntimeError(
-                        f"Không tìm thấy endpoint hoặc Model ID `{valid_cfg['model_id']}` (HTTP 404)."
-                    ) from None
-
-                if status == 429:
-                    is_daily_quota = any(k in low_err for k in ("per day", "daily", "rpd", "billing", "insufficient_quota"))
-                    if is_daily_quota or retry_429_done >= max_429_retries:
-                        raise CloudQuotaExhaustedError(
-                            "Cloud API hết quota hoặc vẫn chạm giới hạn HTTP 429 sau retry."
-                        ) from None
-                    retry_429_done += 1
-                    retry_after = _extract_retry_after_sec(exc)
-                    wait_sec = retry_after if retry_after is not None else max(float(min_interval_sec), 4.0) * retry_429_done
-                    time.sleep(min(wait_sec, 60.0))
-                    continue
-
-                raise RuntimeError(f"Lỗi gọi Cloud API lô: {safe_err[:180]}") from None
     else:
         raw_text = call_ollama_json(
             prompt_text,
@@ -2017,9 +2099,14 @@ def _generate_batch_dynamic(
         loai = str(sp.get("loai_cau_hoi") or "MCQ").strip().upper()
         muc_do = str(sp.get("muc_do") or "TH").strip().upper()
         bh = str(sp.get("bai_hoc") or (ev.get("bai_hoc") if isinstance(ev, dict) else "Bài 19"))
-        nlc_codes = list(sp.get("chi_bao_NLc") or [])
+        raw_nlc = list(sp.get("chi_bao_NLc") or [])
+        nlc_codes = [
+            str(x.get("ma", "")).strip() if isinstance(x, dict) else str(x).strip()
+            for x in raw_nlc
+            if (isinstance(x, dict) and str(x.get("ma", "")).strip()) or (not isinstance(x, dict) and str(x).strip())
+        ]
         if not nlc_codes:
-            nlc_codes, _ = _get_nlc_and_scoring(normalize_lesson_name(bh), loai)
+            nlc_codes, _ = _resolve_chi_bao_nlc(ev if isinstance(ev, dict) else None, bh, loai)
 
         if not isinstance(cand_q, dict) or not cand_q:
             failed_slots.append({"spec": sp, "evidence": ev, "reason": "Thiếu câu hỏi trong phản hồi lô JSON"})
@@ -2097,10 +2184,16 @@ def generate_seed_mutated_question(
     bh = str(slot.get("bai_hoc") or "Bài 19")
     loai = str(slot.get("loai_cau_hoi") or "MCQ").strip().upper()
     muc_do = str(slot.get("muc_do") or "TH").strip().upper()
+    raw_slot_detail = str(slot.get("chu_de_chi_tiet") or "")
+    safe_slot_detail = (
+        _redact_pii_for_cloud(raw_slot_detail, is_public_prompt=False)
+        if cfg["backend"] == "cloud"
+        else raw_slot_detail
+    )
     ev = pre_retrieved_evidence if isinstance(pre_retrieved_evidence, dict) and pre_retrieved_evidence.get("sgk_chunks") else retrieve_evidence_package(
         bai_hoc=bh,
         loai_cau_hoi=loai,
-        chu_de_chi_tiet=str(slot.get("chu_de_chi_tiet") or ""),
+        chu_de_chi_tiet=safe_slot_detail,
         muc_do=muc_do,
         max_context_tokens=500,
     )
@@ -2110,7 +2203,7 @@ def generate_seed_mutated_question(
         muc_do=muc_do,
         used_blueprint_ids=set(used_blueprint_ids or []),
         recent_blueprint_ids=set(recent_blueprint_ids or []),
-        chu_de_chi_tiet=str(slot.get("chu_de_chi_tiet") or ""),
+        chu_de_chi_tiet=safe_slot_detail,
     )
     base_q = copy.deepcopy(skeleton.get("question_json") or {})
     op_hint = str(slot.get("operator_huong_dan") or "Thêm điều kiện hoặc tình huống thực tế phù hợp.")
@@ -2154,6 +2247,11 @@ def generate_seed_mutated_question(
                 auto_synced = bool(rv.get("auto_synced"))
                 sync_notes = list(rv.get("sync_notes") or [])
                 mutated_ok = True
+    except SSRFBlockedError:
+        raise
+    except RuntimeError:
+        if cfg["backend"] == "cloud" and not cfg.get("fallback_local", False):
+            raise
     except Exception:
         pass
 

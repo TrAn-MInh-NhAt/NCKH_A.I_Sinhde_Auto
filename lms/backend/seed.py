@@ -228,7 +228,20 @@ TOPIC_F_LESSONS: list[dict] = [
             "cài đặt thuật toán bằng các cấu trúc rẽ nhánh, vòng lặp, danh sách, xâu kí tự và kiểm thử với nhiều bộ dữ liệu."
         ),
         "key_concepts": ["Phân rã bài toán", "Thiết kế thuật toán", "Cài đặt hàm con", "Kiểm thử kết quả"],
-        "sample_code": "def la_nguyen_to(n):\n    if n < 2:\n        return False\n    for i in range(2, int(n ** 0.5) + 1):\n        if n % i == 0:\n            return False\n    return True\n\nprint([x for x in range(2, 15) if la_nguyen_to(x)])",
+        "sample_code": (
+            "def la_nguyen_to(n):\n"
+            "    if n < 2:\n"
+            "        return False\n"
+            "    for i in range(2, int(n ** 0.5) + 1):\n"
+            "        if n % i == 0:\n"
+            "            return False\n"
+            "    return True\n\n"
+            "ket_qua = []\n"
+            "for x in range(2, 15):\n"
+            "    if la_nguyen_to(x):\n"
+            "        ket_qua.append(x)\n"
+            "print(ket_qua)"
+        ),
     },
     {
         "lesson_code": "Bài 32",
@@ -240,19 +253,28 @@ TOPIC_F_LESSONS: list[dict] = [
             "danh sách (`list`), xâu kí tự (`str`), định nghĩa hàm (`def`), phạm vi biến và kỹ năng kiểm thử, gỡ lỗi."
         ),
         "key_concepts": ["Tổng hợp Chủ đề F", "Phối hợp hàm + danh sách + xâu", "Phân tích & tối ưu mã Python"],
-        "sample_code": "diem = [7.5, 8.0, 9.0, 6.5, 8.5]\ndef dem_gioi(ds):\n    return sum(1 for d in ds if d >= 8.0)\nprint(dem_gioi(diem))",
+        "sample_code": (
+            "diem = [7.5, 8.0, 9.0, 6.5, 8.5]\n"
+            "def dem_gioi(ds):\n"
+            "    dem = 0\n"
+            "    for d in ds:\n"
+            "        if d >= 8.0:\n"
+            "            dem += 1\n"
+            "    return dem\n"
+            "print(dem_gioi(diem))"
+        ),
     },
 ]
 
 
 def _make_rubric_9(passed: int = 9) -> str:
     criteria = {
-        "C1_CauTruc_JSON_Schema": True,
-        "C2_ThucThi_Sandbox_AST": True,
-        "C3_ChongTrung_Va_SachPrompt": True,
-        "C4_BamSat_SGK_Grounding": True,
+        "C1_DapAn_ChinhXac": True,
+        "C2_BamSat_Nguon_SGK": True,
+        "C3_TinhDonTri_KhongMoHo": True,
+        "C4_CauTruc_JSON_Va_SachPrompt": True,
         "C5_ChuanMucDo_NhanThuc": True,
-        "C6_ToanVen_PhuongAn_DapAn": True,
+        "C6_ChatLuong_PhuongAnNhieu": True,
         "C7_TinhHuong_ThucTien_TF": True,
         "C8_ChinhXac_GiaiThich": True,
         "C9_GanMa_ChiBao_NLc": True,
@@ -551,20 +573,32 @@ def seed_initial_data(db: Session) -> None:
             "lesson": "Bài 26", "q_type": "ESSAY_CODE", "cognitive_level": "VD", "nlc_codes": "CC4,CS1,CS3", "points": 1.0,
             "stem_html": (
                 "Đọc một dòng gồm các số nguyên cách nhau bởi dấu cách (mô phỏng danh sách nhiệt độ các ngày). "
-                "Viết chương trình đếm và in ra số lượng ngày có nhiệt độ lớn hơn hoặc bằng 35."
+                "Viết hàm `dem_ngay_nong(ds)` và chương trình chính đếm, in ra số lượng ngày có nhiệt độ lớn hơn hoặc bằng 35."
             ),
             "code_snippet": "",
             "options": {
                 "criteria": [
-                    "Tách và chuyển đổi danh sách số nguyên từ input() đúng (0.3đ)",
-                    "Đếm đúng các phần tử >= 35 (0.4đ)",
+                    "Tách và chuyển đổi danh sách số nguyên từ input() bằng vòng lặp for + append() (0.3đ)",
+                    "Định nghĩa hàm dem_ngay_nong(ds) đếm đúng các phần tử >= 35 (0.4đ)",
                     "In kết quả đúng trên nhiều bộ test kể cả biên không có ngày nào (0.3đ)",
                 ]
             },
             "correct": {
-                "sample_code": "ds = [int(x) for x in input().split()]\ndem = 0\nfor t in ds:\n    if t >= 35:\n        dem += 1\nprint(dem)"
+                "sample_code": (
+                    "def dem_ngay_nong(ds):\n"
+                    "    dem = 0\n"
+                    "    for t in ds:\n"
+                    "        if t >= 35:\n"
+                    "            dem += 1\n"
+                    "    return dem\n\n"
+                    "cac_tu = input().split()\n"
+                    "nhiet_do = []\n"
+                    "for tu in cac_tu:\n"
+                    "    nhiet_do.append(int(tu))\n"
+                    "print(dem_ngay_nong(nhiet_do))"
+                )
             },
-            "explanation": "Tách xâu bằng split(), chuyển sang số nguyên rồi duyệt đếm các phần tử >= 35.",
+            "explanation": "Tách xâu bằng split(), duyệt vòng lặp for kết hợp append(int(...)) rồi gọi hàm dem_ngay_nong(ds) đếm các phần tử >= 35.",
             "sgk": "Kết hợp phương thức split() của xâu và vòng lặp duyệt danh sách để xử lý dãy dữ liệu thực tế.",
             "test_cases": [
                 {"name": "Test công khai", "input": "31 35 37 33 36\n", "expected_output": "3", "is_hidden": False},

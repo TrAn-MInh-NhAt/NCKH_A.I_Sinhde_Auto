@@ -118,10 +118,16 @@ def grade_attempt_answers(db, attempt: Attempt) -> float:
                 ans_row.code_output = rep.get("stdout") or rep.get("stderr") or ""
                 ans_row.test_report_json = json.dumps(rep, ensure_ascii=False)
             else:
+                if isinstance(tcs, dict):
+                    tc_total = len(tcs.get("visible_tests") or []) + len(tcs.get("hidden_tests") or [])
+                elif isinstance(tcs, list):
+                    tc_total = len(tcs)
+                else:
+                    tc_total = 0
                 ans_row.auto_score = 0.0
                 ans_row.is_correct = False
                 ans_row.code_output = ""
-                ans_row.test_report_json = json.dumps({"ok": False, "passed": 0, "total": len(tcs), "status": "EMPTY"})
+                ans_row.test_report_json = json.dumps({"ok": False, "passed": 0, "total": tc_total, "status": "EMPTY"})
 
         effective = ans_row.manual_score if ans_row.manual_score is not None else (ans_row.auto_score or 0.0)
         total += float(effective)

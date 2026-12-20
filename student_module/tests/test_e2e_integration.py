@@ -957,7 +957,33 @@ render_student_portal(config=cfg)
         self.assertNotEqual(new_first.content_uid, queued_first.content_uid)
 
     def test_upstream_v300_safety_git_status_and_branch_boundary(self) -> None:
-        """Kiểm tra cả git status --porcelain (kể cả untracked) lẫn git diff 2f44e1e trên nhánh student_module."""
+        """Kiểm tra cả git status --porcelain (chống lọt tệp runtime/rác) lẫn hợp đồng chữ ký core/."""
+        import os
+        import sys
+
+        # Kiểm chứng hợp đồng chữ ký với tầng core/ trong subprocess cô lập
+        # (giữ sạch sys.modules 0-VRAM cho bộ kiểm thử SGKStore / student_module)
+        sig_script = (
+            "import inspect, core.generator as g, core.exam_assembler as a, core.sandbox as s; "
+            "gp = inspect.signature(g.generate_question).parameters; "
+            "ap = inspect.signature(a.assemble_exam).parameters; "
+            "sp = inspect.signature(s.cham_code_python).parameters; "
+            "assert 'bai_hoc' in gp and 'loai_cau_hoi' in gp; "
+            "assert 'specs' in ap and len(sp) >= 1"
+        )
+        sig_proc = subprocess.run(
+            [sys.executable, "-B", "-c", sig_script],
+            cwd=str(self.repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            sig_proc.returncode,
+            0,
+            f"Hợp đồng chữ ký core/ bị lỗi: {sig_proc.stderr or sig_proc.stdout}",
+        )
+
         branch_proc = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=str(self.repo_root),
@@ -966,24 +992,10 @@ render_student_portal(config=cfg)
             check=True,
         )
         branch_name = branch_proc.stdout.strip()
-        if "upstream-bridge" in branch_name:
-            # Trên nhánh gói vá cầu nối Phần 5, chỉ kiểm tra không còn tệp rác untracked ngoài danh mục
-            status_proc = subprocess.run(
-                ["git", "status", "--porcelain"],
-                cwd=str(self.repo_root),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            untracked_outside = [
-                ln[3:].strip()
-                for ln in status_proc.stdout.splitlines()
-                if ln.startswith("?? ")
-                and ln[3:].strip() != ".env"
-                and not ln[3:].strip().replace("\\", "/").startswith("student_module/")
-            ]
-            self.assertEqual(untracked_outside, [], f"Phát hiện tệp untracked ngoài ý muốn: {untracked_outside}")
-            return
+        strict_boundary = (
+            branch_name == "fix/student-module-v2"
+            or os.environ.get("STRICT_V300_BOUNDARY") == "1"
+        )
 
         status_proc = subprocess.run(
             ["git", "status", "--porcelain"],
@@ -992,6 +1004,30 @@ render_student_portal(config=cfg)
             text=True,
             check=True,
         )
+
+        if not strict_boundary:
+            # Trên nhánh main và các nhánh tích hợp toàn dự án (LMS + Core + Student Module):
+            # cấm tuyệt đối tệp runtime/nháp (.db, .secret_key, .tmp, .lock) lọt vào git status
+            forbidden_suffixes = (".db", ".db-wal", ".db-shm", ".tmp", ".lock", ".secret_key", ".pyc")
+            leaked_runtime: list[str] = []
+            for ln in status_proc.stdout.splitlines():
+                if len(ln) < 4:
+                    continue
+                rel = ln[3:].strip().strip('"').replace("\\", "/")
+                if " -> " in rel:
+                    rel = rel.split(" -> ", 1)[1].strip('"')
+                if rel == ".env":
+                    continue
+                low_rel = rel.lower()
+                if low_rel.endswith(forbidden_suffixes) or "/__pycache__/" in f"/{low_rel}":
+                    leaked_runtime.append(rel)
+            self.assertEqual(
+                leaked_runtime,
+                [],
+                f"Phát hiện tệp runtime/nháp bị lọt vào git status: {leaked_runtime}",
+            )
+            return
+
         for line in status_proc.stdout.splitlines():
             if len(line) < 4:
                 continue

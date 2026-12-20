@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import random
+import re
+import threading
+import time
 from datetime import timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from backend.auth import require_roles
@@ -33,6 +36,52 @@ from backend.schemas import (
 from backend.scoring import grade_attempt_answers
 
 router = APIRouter(prefix="/api/student", tags=["Student"])
+
+_EXAM_RUN_RL_LOCK = threading.Lock()
+_EXAM_RUN_BUCKETS: dict[int, list[float]] = {}
+_EXAM_RUN_MAX_PER_MIN = 24
+
+
+def _check_exam_code_run_rate_limit(student_id: int) -> None:
+    now_ts = time.monotonic()
+    cutoff = now_ts - 60.0
+    with _EXAM_RUN_RL_LOCK:
+        bucket = [t for t in _EXAM_RUN_BUCKETS.get(student_id, []) if t > cutoff]
+        if len(bucket) >= _EXAM_RUN_MAX_PER_MIN:
+            _EXAM_RUN_BUCKETS[student_id] = bucket
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Bạn bấm chạy thử code quá nhanh. Vui lòng đợi vài giây rồi thử lại.",
+            )
+        bucket.append(now_ts)
+        _EXAM_RUN_BUCKETS[student_id] = bucket
+
+
+def _remap_mcq_explanation_labels(explanation: str, inv_map: dict[str, str]) -> str:
+    """
+    Ánh xạ đồng thời nhãn phương án A/B/C/D trong lời giải thích sang nhãn hiển thị đã đảo
+    của từng lượt thi (chống lỗi lời giải ghi 'khớp phương án A' khi đáp án đúng đã đảo sang C).
+    """
+    text = str(explanation or "")
+    if not text or not inv_map:
+        return text
+    if all(k == v for k, v in inv_map.items()):
+        return text
+
+    pattern = re.compile(
+        r"(\b(?:phương án|đáp án|lựa chọn|chọn)\s+)([A-D])\b|(->|→)\s*([A-D])\b",
+        flags=re.IGNORECASE,
+    )
+
+    def _repl(m: re.Match[str]) -> str:
+        if m.group(2):
+            orig = m.group(2).upper()
+            return f"{m.group(1)}{inv_map.get(orig, orig)}"
+        arrow = m.group(3) or "->"
+        orig = (m.group(4) or "").upper()
+        return f"{arrow} {inv_map.get(orig, orig)}"
+
+    return pattern.sub(_repl, text)
 
 
 def _finalize_attempt_if_expired(db: Session, attempt: Attempt) -> bool:
@@ -350,13 +399,34 @@ def get_attempt_exam_paper(
 
         public_tests: list[dict[str, Any]] = []
         if q.q_type == "ESSAY_CODE":
-            for tc in json.loads(q.test_cases_json or "[]"):
-                if not tc.get("is_hidden", False):
+            raw_tcs = json.loads(q.test_cases_json or "[]")
+            if isinstance(raw_tcs, dict) and raw_tcs.get("oracle_mode"):
+                omode = str(raw_tcs.get("oracle_mode"))
+                efn = str(raw_tcs.get("entry_function") or "")
+                for tc in raw_tcs.get("visible_tests") or []:
+                    if not isinstance(tc, dict):
+                        continue
+                    if omode == "function_call" and efn:
+                        cargs = ", ".join(json.dumps(x, ensure_ascii=False) for x in (tc.get("call_args") or []))
+                        inp_txt = f"{efn}({cargs})"
+                        exp_txt = json.dumps(tc.get("expected_return"), ensure_ascii=False)
+                    else:
+                        vmap = tc.get("var_overrides") or {}
+                        inp_txt = ", ".join(f"{k} = {json.dumps(v, ensure_ascii=False)}" for k, v in vmap.items()) or str(tc.get("stdin") or "")
+                        exp_txt = str(tc.get("expected_stdout") or "")
                     public_tests.append({
                         "name": tc.get("name", "Test mẫu"),
-                        "input": tc.get("input", ""),
-                        "expected_output": tc.get("expected_output", ""),
+                        "input": inp_txt,
+                        "expected_output": exp_txt,
                     })
+            elif isinstance(raw_tcs, list):
+                for tc in raw_tcs:
+                    if isinstance(tc, dict) and not tc.get("is_hidden", False):
+                        public_tests.append({
+                            "name": tc.get("name", "Test mẫu"),
+                            "input": tc.get("input", ""),
+                            "expected_output": tc.get("expected_output", ""),
+                        })
 
         paper_questions.append({
             "question_id": q.id,
@@ -437,8 +507,9 @@ def run_code_in_exam(
     att = db.query(Attempt).filter(Attempt.id == attempt_id, Attempt.student_id == current_user.id).first()
     if not att:
         raise HTTPException(status_code=404, detail="Không tìm thấy lượt làm bài.")
-    if att.status != "IN_PROGRESS":
-        raise HTTPException(status_code=400, detail="Bài thi đã kết thúc.")
+    if _finalize_attempt_if_expired(db, att) or att.status != "IN_PROGRESS":
+        raise HTTPException(status_code=400, detail="Bài thi đã hết giờ hoặc đã kết thúc.")
+    _check_exam_code_run_rate_limit(current_user.id)
 
     if payload.question_id and not payload.stdin:
         q = db.query(Question).filter(
@@ -446,10 +517,16 @@ def run_code_in_exam(
             Question.exam_id == att.assignment.exam_id,
         ).first()
         if q:
-            pub_cases = [tc for tc in json.loads(q.test_cases_json or "[]") if not tc.get("is_hidden", False)]
-            if pub_cases:
-                rep = grade_code_submission(payload.code, pub_cases, max_points=q.points, include_hidden=False)
-                return {"mode": "public_tests", **rep}
+            raw_tcs = json.loads(q.test_cases_json or "[]")
+            if isinstance(raw_tcs, dict) and raw_tcs.get("oracle_mode"):
+                if raw_tcs.get("visible_tests"):
+                    rep = grade_code_submission(payload.code, raw_tcs, max_points=q.points, include_hidden=False)
+                    return {"mode": "public_tests", **rep}
+            elif isinstance(raw_tcs, list):
+                pub_cases = [tc for tc in raw_tcs if isinstance(tc, dict) and not tc.get("is_hidden", False)]
+                if pub_cases:
+                    rep = grade_code_submission(payload.code, pub_cases, max_points=q.points, include_hidden=False)
+                    return {"mode": "public_tests", **rep}
 
     single = run_student_code_isolated(payload.code, stdin_text=payload.stdin)
     return {"mode": "custom_stdin", **single}
@@ -512,7 +589,16 @@ def get_attempt_result(
     assign = att.assignment
     mode = (assign.show_result_mode or "AFTER_CLOSE").upper()
     now = utcnow()
-    can_show_detail = (mode == "IMMEDIATE") or (mode == "AFTER_CLOSE" and now >= assign.close_at)
+    used_attempts = (
+        db.query(Attempt)
+        .filter(Attempt.assignment_id == assign.id, Attempt.student_id == current_user.id)
+        .count()
+    )
+    max_attempts = max(1, int(assign.max_attempts or 1))
+    has_remaining_attempts = (used_attempts < max_attempts) and (now < assign.close_at)
+    can_show_detail = (
+        (mode == "IMMEDIATE") or (mode == "AFTER_CLOSE" and now >= assign.close_at)
+    ) and (not has_remaining_attempts)
 
     q_order: list[int] = json.loads(att.question_order_json or "[]")
     opt_maps: dict[str, dict[str, str]] = json.loads(att.option_maps_json or "{}")
@@ -534,13 +620,15 @@ def get_attempt_result(
             nlc_acc.setdefault(code, []).append(ratio)
 
         raw_opts = json.loads(q.options_json or "{}")
+        remapped_explanation = q.explanation or ""
         if q.q_type == "MCQ" and str(qid) in opt_maps:
             omap = opt_maps[str(qid)]
             display_opts = {disp_k: raw_opts.get(orig_k, "") for disp_k, orig_k in omap.items()}
-            # Ánh xạ đáp án đúng sang nhãn hiển thị của thí sinh
+            # Ánh xạ cả đáp án đúng lẫn lời giải sang nhãn hiển thị của thí sinh
             inv_map = {orig_k: disp_k for disp_k, orig_k in omap.items()}
             corr_orig = json.loads(q.correct_answer_json or "{}")
             display_corr = {"answer": inv_map.get(corr_orig.get("answer", ""), corr_orig.get("answer", ""))}
+            remapped_explanation = _remap_mcq_explanation_labels(remapped_explanation, inv_map)
         else:
             display_opts = raw_opts
             display_corr = json.loads(q.correct_answer_json or "{}")
@@ -552,9 +640,11 @@ def get_attempt_result(
             "cognitive_level": q.cognitive_level,
             "nlc_codes": q.nlc_codes,
             "points": q.points,
-            "earned_score": round(earned, 2),
-            "is_correct": bool(ans.is_correct) if ans else False,
-            "student_answer": json.loads(ans.answer_json or "{}") if ans else {},
+            # Ẩn tuyệt đối is_correct & earned_score từng câu khi chưa được phép xem chi tiết
+            # để ngăn dò đáp án từng câu qua các lượt thi còn lại!
+            "earned_score": round(earned, 2) if can_show_detail else None,
+            "is_correct": (bool(ans.is_correct) if ans else False) if can_show_detail else None,
+            "student_answer": json.loads(ans.answer_json or "{}") if (ans and can_show_detail) else {},
             "teacher_feedback": (ans.teacher_feedback or "") if ans else "",
         }
         if can_show_detail:
@@ -563,7 +653,7 @@ def get_attempt_result(
                 "code_snippet": q.code_snippet,
                 "options": display_opts,
                 "correct_answer": display_corr,
-                "explanation": q.explanation,
+                "explanation": remapped_explanation,
                 "sgk_evidence": q.sgk_evidence,
                 "code_output": ans.code_output if ans else "",
             })
@@ -588,6 +678,9 @@ def get_attempt_result(
         },
         "show_result_mode": mode,
         "can_show_detail": can_show_detail,
+        "has_remaining_attempts": has_remaining_attempts,
+        "used_attempts": used_attempts,
+        "max_attempts": max_attempts,
         "close_at": assign.close_at.isoformat(),
         "nlc_summary": nlc_summary,
         "items": items,
@@ -605,6 +698,8 @@ def student_history(
         .order_by(Attempt.started_at.desc())
         .all()
     )
+    for a in atts:
+        _finalize_attempt_if_expired(db, a)
     return {
         "attempts": [
             {

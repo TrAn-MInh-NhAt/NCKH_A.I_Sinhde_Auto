@@ -1992,41 +1992,54 @@ def _build_rubric_9_criteria(
     err_low = " | ".join(errs).lower()
     chi_tiet_t2 = (tier2 or {}).get("chi_tiet") or {}
 
-    # 3 CỔNG BẮT BUỘC (Hard Gates: C1, C2, C3)
-    c1_fail = any(
+    # 3 CỔNG BẮT BUỘC (Hard Gates: C1, C2, C3 — chuẩn Đề cương Mẫu 2 §5.2.2: Đáp án chính xác, Bám sát nguồn, Tính đơn trị)
+    json_schema_fail = any(
         kw in err_low
         for kw in ("json", "thiếu nội dung", "thiếu đối tượng", "trường 'dap_an'", "thiếu trường", "trống hoặc quá ngắn", "thiếu tình huống", "thiếu yêu cầu", "thiếu mã nguồn", "thiếu tiêu chí")
     )
-    c1_pass = bool(isinstance(question_json, dict) and question_json and not c1_fail)
-
-    c2_fail = any(
+    sandbox_fail = any(
         kw in err_low
-        for kw in ("sandbox", "cú pháp", "vượt cấp", "chưa được gán", "stdout bị rỗng", "thực thi", "syntaxerror", "nameerror", "zerodivisionerror")
+        for kw in ("sandbox", "cú pháp", "chưa được gán", "stdout bị rỗng", "thực thi", "syntaxerror", "nameerror", "zerodivisionerror", "không khớp với kết quả thực tế", "sai lệch thực thi")
     )
     snippets = _extract_executable_python_snippets(question_json, loai) if isinstance(question_json, dict) else []
-    c2_pass = (not c2_fail) and (not snippets or bool(tier1.get("sandbox_verified", False)))
-
-    c3_fail = any(
-        kw in err_low
-        for kw in ("ngoài chương trình", "placeholder", "chuỗi rỗng", "trùng nội dung", "trùng lặp", "quá giống nhau", "chép nguyên văn hình/bảng", "lời giải", "1-shot", "tiếng anh", "nối ghép nhiều đề bài", "giữ chỗ", "vô nghĩa")
+    c1_pass = bool(
+        isinstance(question_json, dict)
+        and question_json
+        and (not json_schema_fail)
+        and (not sandbox_fail)
+        and (not snippets or bool(tier1.get("sandbox_verified", False)))
     )
-    c3_pass = not c3_fail
+
+    sgk_scope_fail = any(
+        kw in err_low
+        for kw in ("ngoài chương trình", "vượt cấp", "trich_dan_sgk", "chưa khớp bài")
+    )
+    s_sgk = float(chi_tiet_t2.get("bam_nguon_sgk", 0.0 if sgk_scope_fail else 0.85))
+    c2_pass = bool(isinstance(question_json, dict) and question_json and (not sgk_scope_fail) and s_sgk >= 0.55)
+
+    ambiguity_fail = any(
+        kw in err_low
+        for kw in ("đơn trị", "trùng nội dung", "trùng lặp", "quá giống nhau", "đáp án đúng", "đáp án ngắn", "vừa đúng vừa sai", "toàn đúng", "toàn sai", "phép toán '/='", "khai báo giá trị cụ thể")
+    )
+    c3_pass = bool(isinstance(question_json, dict) and question_json and (not ambiguity_fail))
 
     # 6 TIÊU CHÍ CHẤT LƯỢNG (C4..C9)
-    c4_fail = any(kw in err_low for kw in ("trich_dan_sgk", "chưa khớp bài"))
-    s_sgk = float(chi_tiet_t2.get("bam_nguon_sgk", 0.0 if c4_fail else 0.85))
-    c4_pass = (not c4_fail) and s_sgk >= 0.55
+    prompt_leak_fail = any(
+        kw in err_low
+        for kw in ("placeholder", "chuỗi rỗng", "chép nguyên văn hình/bảng", "lời giải", "1-shot", "tiếng anh", "nối ghép nhiều đề bài", "giữ chỗ", "vô nghĩa")
+    )
+    c4_pass = bool(isinstance(question_json, dict) and question_json and (not json_schema_fail) and (not prompt_leak_fail))
 
     s_cog_t2 = float(chi_tiet_t2.get("nhan_thuc_su_pham", 0.0 if not tier1.get("passed") else 0.85))
     c5_score = round(0.5 * s_cog_t2 + 0.5 * prog_score, 3)
     c5_pass = bool(muc_do_khop and c5_score >= 0.65)
 
-    c6_fail = any(
+    distractor_fail = any(
         kw in err_low
-        for kw in ("độ dài", "đáp án đúng", "đơn trị", "đáp án ngắn", "vừa đúng vừa sai", "toàn đúng", "toàn sai", "phép toán '/='", "khai báo giá trị cụ thể")
+        for kw in ("độ dài", "trùng nội dung", "quá giống nhau")
     )
-    s_dis = float(chi_tiet_t2.get("chat_luong_nhieu", 0.0 if c6_fail else 0.85))
-    c6_pass = (not c6_fail) and s_dis >= 0.60
+    s_dis = float(chi_tiet_t2.get("chat_luong_nhieu", 0.0 if (distractor_fail or ambiguity_fail) else 0.85))
+    c6_pass = (not distractor_fail) and s_dis >= 0.60
 
     # C7: Tình huống thực tiễn & ngữ cảnh cho TRUE_FALSE / ESSAY_CODE
     if loai == "TRUE_FALSE":
@@ -2059,12 +2072,12 @@ def _build_rubric_9_criteria(
     c9_score = 1.0 if c9_pass else 0.0
 
     criteria = {
-        "C1_CauTruc_JSON_Schema": {"dat": c1_pass, "diem": 1.0 if c1_pass else 0.0, "cong_bat_buoc": True},
-        "C2_ThucThi_Sandbox_AST": {"dat": c2_pass, "diem": 1.0 if c2_pass else 0.0, "cong_bat_buoc": True},
-        "C3_ChongTrung_Va_SạchPrompt": {"dat": c3_pass, "diem": 1.0 if c3_pass else 0.0, "cong_bat_buoc": True},
-        "C4_BamSat_SGK_Grounding": {"dat": c4_pass, "diem": round(s_sgk, 3), "cong_bat_buoc": False},
+        "C1_DapAn_ChinhXac": {"dat": c1_pass, "diem": 1.0 if c1_pass else 0.0, "cong_bat_buoc": True},
+        "C2_BamSat_Nguon_SGK": {"dat": c2_pass, "diem": round(s_sgk, 3), "cong_bat_buoc": True},
+        "C3_TinhDonTri_KhongMoHo": {"dat": c3_pass, "diem": 1.0 if c3_pass else 0.0, "cong_bat_buoc": True},
+        "C4_CauTruc_JSON_Va_SachPrompt": {"dat": c4_pass, "diem": 1.0 if c4_pass else 0.0, "cong_bat_buoc": False},
         "C5_ChuanMucDo_NhanThuc": {"dat": c5_pass, "diem": c5_score, "cong_bat_buoc": False, "muc_do": muc_do, "ghi_chu": "; ".join(prog_notes)},
-        "C6_ToanVen_PhuongAn_DapAn": {"dat": c6_pass, "diem": round(s_dis, 3), "cong_bat_buoc": False},
+        "C6_ChatLuong_PhuongAnNhieu": {"dat": c6_pass, "diem": round(s_dis, 3), "cong_bat_buoc": False},
         "C7_TinhHuong_ThucTien_TF": {"dat": c7_pass, "diem": c7_score, "cong_bat_buoc": False},
         "C8_ChinhXac_GiaiThich": {"dat": c8_pass, "diem": c8_score, "cong_bat_buoc": False},
         "C9_GanMa_ChiBao_NLc": {"dat": c9_pass, "diem": c9_score, "cong_bat_buoc": False, "ma_nlc": nlc_codes},
@@ -2123,7 +2136,7 @@ def validate_question(
         question_json, loai_cau_hoi, evidence_package, target_md,
         tier1, tier2, muc_do_khop, prog_notes, prog_score,
     )
-    is_pass = tier2["xep_loai"] == "ĐẠT"
+    is_pass = bool(tier2["xep_loai"] == "ĐẠT" and rubric9.get("cong_bat_buoc_dat", True))
     feedback = ""
     if not is_pass:
         suggestions = tier2["goi_y_sua"] or ["Tăng độ bám nguyên văn trích dẫn SGK và cải thiện chất lượng phương án nhiễu."]
@@ -2231,8 +2244,7 @@ def reverse_verify_dynamic_question(
     if not code_mau and loai == "ESSAY_CODE":
         code_mau = str(q_out.get("dap_an_mau") or "").strip()
     if not code_mau:
-        stem = str(q_out.get("cau_hoi_chung") if loai == "TRUE_FALSE" else q_out.get("cau_hoi", ""))
-        snips = _extract_executable_python_snippets(stem)
+        snips = _extract_executable_python_snippets(q_out, loai)
         if snips:
             code_mau = snips[0]
 

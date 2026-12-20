@@ -10,7 +10,7 @@ import secrets
 import time
 from typing import Callable
 
-from fastapi import Cookie, Depends, HTTPException, Response, status
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from backend.config import COOKIE_SECURE, SECRET_KEY, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SEC
@@ -92,14 +92,38 @@ def decode_session_token(token: str) -> dict | None:
         return None
 
 
-def set_session_cookie(response: Response, user: User) -> None:
+def _should_use_secure_cookie(request: Request | None = None) -> bool:
+    """
+    Tự động bật cờ `Secure` cho cookie phiên khi đi qua HTTPS Reverse Proxy / Cloudflare Tunnel
+    (`X-Forwarded-Proto: https` hoặc `CF-Visitor` https), giữ nguyên HTTP không `Secure` trên `127.0.0.1`.
+    """
+    if COOKIE_SECURE:
+        return True
+    if request is None:
+        return False
+    if str(request.url.scheme).lower() == "https":
+        return True
+    xf_proto = request.headers.get("x-forwarded-proto", "")
+    if xf_proto and xf_proto.split(",")[0].strip().lower() == "https":
+        return True
+    cf_visitor = request.headers.get("cf-visitor", "")
+    if '"scheme":"https"' in cf_visitor.replace(" ", "").lower():
+        return True
+    return False
+
+
+def set_session_cookie(
+    response: Response,
+    user: User,
+    request: Request | None = None,
+) -> None:
     token = create_session_token(user)
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
-        secure=COOKIE_SECURE,
+        secure=_should_use_secure_cookie(request),
         max_age=SESSION_MAX_AGE_SEC,
         path="/",
     )
@@ -107,6 +131,19 @@ def set_session_cookie(response: Response, user: User) -> None:
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+
+
+def get_optional_user(
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+    db: Session = Depends(get_db),
+) -> User | None:
+    payload = decode_session_token(session_token or "")
+    if not payload:
+        return None
+    user = db.query(User).filter(User.id == int(payload["uid"])).first()
+    if not user or not user.is_active:
+        return None
+    return user
 
 
 def get_current_user(

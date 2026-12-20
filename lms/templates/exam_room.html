@@ -55,7 +55,7 @@
   </div>
 
   <script type="module">
-    import { apiFetch, esc, initTheme, showToast } from "/static/js/api.js";
+    import { apiFetch, esc, initTheme, renderQuestionStemHtml, showToast } from "/static/js/api.js";
     initTheme();
 
     const attemptId = new URLSearchParams(location.search).get("attempt");
@@ -173,8 +173,7 @@
           </button>
         </div>
 
-        <div style="white-space:pre-line; font-size:15px; font-weight:500; margin-bottom:10px;">${esc((q.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
-        ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
+        <div style="font-size:15px; font-weight:500; margin-bottom:10px;">${renderQuestionStemHtml(q.stem_html || "", q.code_snippet || "")}</div>
         <div style="margin-top:12px;">${inputHtml}</div>
 
         <div style="display:flex; justify-content:space-between; margin-top:20px; padding-top:14px; border-top:1px solid var(--border-soft);">

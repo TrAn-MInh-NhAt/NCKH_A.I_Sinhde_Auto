@@ -94,16 +94,16 @@ flowchart TD
    - Kết quả xuất chuẩn (`stdout`) làm căn cứ khóa cứng `verified_explanation` và `verified_tf_explanations`, triệt tiêu **100%** lỗi LLM cỡ nhỏ tính nhẩm sai.
 
 4. **Kiểm định Rubric 9 Tiêu chí (`C1–C9`) & Chỉ báo Năng lực (`NLc`):**
-   - **3 Cổng bắt buộc (Hard Gates):** `C1_CauTruc_JSON_Schema`, `C2_ThucThi_Sandbox_AST`, `C3_ChongTrung_Va_SachPrompt` (tự động lọc sạch chuỗi chỉ thị prompt hoặc tên riêng rò rỉ trong trích dẫn SGK).
-   - **6 Tiêu chí chất lượng (`C4–C9`):** Bám sát SGK, chuẩn mức độ nhận thức (`NB/TH/VD`), toàn vẹn phương án nhiễu, bối cảnh thực tiễn câu Đúng/Sai tăng dần độ khó `a → b → c → d`, chính xác giải thích và gắn mã chỉ báo năng lực Tin học (`CC1–CS3`).
+   - **3 Cổng bắt buộc (Hard Gates — chuẩn Đề cương Mẫu 2 §5.2.2):** `C1_DapAn_ChinhXac` (kiểm chứng thực thi AST/Sandbox & khớp đáp án), `C2_BamSat_Nguon_SGK` (bám sát nguồn SGK & khóa phạm vi Chủ đề F lớp 10), `C3_TinhDonTri_KhongMoHo` (đơn trị, không trùng lặp/mơ hồ).
+   - **6 Tiêu chí chất lượng (`C4–C9`):** Cấu trúc JSON & sạch prompt leak (`C4`), chuẩn mức độ nhận thức `NB/TH/VD` (`C5`), chất lượng phương án nhiễu (`C6`), bối cảnh thực tiễn câu Đúng/Sai tăng dần độ khó `a → b → c → d` (`C7`), chính xác giải thích (`C8`) và gắn mã chỉ báo năng lực Tin học `CC1–CS3` (`C9`).
    - **Tầng Logic mờ (Fuzzy Quality Score):** Chấm chất lượng sư phạm liên tục trên thang $[0,0; 1,0]$.
 
-5. **Nền tảng Web `TinHoc10 LMS` (`lms/`) – Khảo thí Thực chiến:**
-   - **3 phân hệ đầy đủ:**
-     - **Giáo viên (`TEACHER`, mặc định `TS. Đoàn Duy Bình`):** Studio sinh đề AI chạy nền (thanh tiến độ trực tiếp), **xem trước bản in A4 chuẩn gốc**, xuất Word `.docx`, **đưa đề vừa làm xong lên cho học sinh vào làm chỉ với 1 lần bấm**, quản lý lớp & nhập học sinh CSV/XLSX, chấm tay Tự luận Code, biểu đồ phổ điểm & thống kê `NLc`, xuất bảng điểm `.xlsx`/`.csv`.
-     - **Học sinh (`STUDENT`):** Dashboard tiến độ 17 bài học, Kho học liệu Bài 16–32, Phòng thi **Focus Exam Mode** (đồng hồ theo server, tự động lưu nháp, phím tắt `A–D` & `Ctrl+Enter`, chấm bậc thang Đúng/Sai 2025–2026 và chạy thử code Python trong Sandbox).
-     - **Quản trị (`ADMIN`):** Quản lý tài khoản, theo dõi hàng đợi `generation_jobs`, kiểm tra kết nối lõi AI/Ollama, sao lưu CSDL `lms.db`.
-   - **Chia sẻ từ xa thông minh:** Mở web cục bộ `http://127.0.0.1:8000` ngay lập tức, chạy đăng ký **Cloudflare Quick Tunnel** ngầm phía sau rồi **tự động copy link vào Clipboard Windows** để giáo viên gửi ngay cho học sinh.
+5. **Nền tảng Web `TinHoc10 LMS` (`lms/`) + Cầu nối Gia sư Socratic (`student_module/api/lms_bridge_router.py`):**
+   - **3 phân hệ tích hợp đồng nhất trên cổng `8000`:**
+     - **Giáo viên (`TEACHER`, mặc định `TS. Đoàn Duy Bình`):** Studio sinh đề AI chạy nền theo **3 Preset pháp quy** (`45 phút CV 7991`, `15 phút TT 22`, `TN THPT QĐ 764`), **duyệt câu hỏi HITL** (`Duyệt` / `Sửa nhanh` đo khoảng cách Levenshtein & thời gian duyệt `dwell_time` / `Từ chối` gắn nhãn Taxonomy 5 nhóm lỗi), **xem trước bản in A4**, xuất Word `.docx`, giao bài 1-click, quản lý lớp & xuất bảng điểm `.xlsx`/`.csv`.
+     - **Học sinh (`STUDENT`):** Dashboard **Heatmap Năng lực 2 chiều Pelánek Elo (`Bài 16–32 × NLc CC1–CS3`)** kèm chẩn đoán cây tiên quyết `PrerequisiteDAG`, gói gợi ý `60/20/20` & khảo sát `SUS/TAM`; Kho tự học tích hợp **Gia sư Socratic 3 tầng (`S0–S6`)** đủ 4 dạng (có `ESSAY_CODE`, `Attempt-Gating`, lọc rò rỉ 3 lớp 0% lộ đáp án & bài tập tương đương `Transfer Task`); Phòng thi **Focus Exam Mode** chấm code 36 blueprints qua `SubprocessSandbox` 4 lớp (`SecurityASTGate` + giới hạn 128MB RAM Win32 Job Object).
+     - **Quản trị (`ADMIN`):** Quản lý tài khoản, hàng đợi `generation_jobs`, xuất 3 bảng CSV chuẩn SPSS (`attempts`, `survey`, `merged` giả danh 1 chiều theo Điều 20 NĐ `13/2023/NĐ-CP`), sao lưu `lms.db` và đóng gói sẵn `Dockerfile` + `docker-compose.yml`.
+   - **Chia sẻ từ xa thông minh:** Mở web cục bộ `http://127.0.0.1:8000` ngay lập tức, chạy đăng ký **Cloudflare Quick Tunnel** ngầm phía sau rồi **tự động copy link vào Clipboard Windows** (tự động bật cờ `Secure` cookie qua HTTPS và ẩn nút điền nhanh tài khoản `Admin/Teacher` trên tên miền công cộng).
 
 6. **Quản lý Tài nguyên Biên 4GB VRAM:**
    - Khóa tuần tự `threading.Lock()` tránh tranh chấp GPU giữa các luồng và tự động giải phóng mô hình (`keep_alive: 0`) ngay sau khi ghép xong đề trong khối `try...finally:`.
@@ -114,16 +114,19 @@ flowchart TD
 
 Thực nghiệm đối sánh (Ablation Study) và đo kiểm trên phần cứng phổ thông (**NVIDIA GeForce RTX 3050 4GB VRAM**, Intel Core i5, RAM 16GB):
 
-### Bảng 1: Đối sánh 4 Cấu hình Kiến trúc (Ablation Study)
+### Bảng 1: Đối sánh 5 Cấu hình Kiến trúc trên Bộ Tác vụ Chuẩn (`N = 12` tác vụ × 5 cấu hình = 60 mẫu; hỗ trợ `--gold-standard-24` `N = 24` × 5 = 120 mẫu)
 
-| Cấu hình thử nghiệm | Tỷ lệ Đạt Tầng 1 | Tỷ lệ Chuẩn Sư phạm ($\ge 0,75$) | Sandbox Verified | Thời gian trung bình / câu | Mức chiếm dụng VRAM |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Config 1: LLM Thuần (Baseline)** | 50,0% | 50,0% | 41,7% | 7,10s | ~2,6 GB |
-| **Config 2: Naive RAG** | 50,0% | 50,0% | 41,7% | 6,54s | ~3,8 GB (VRAM Swap) |
-| **Config 3: RAG Khóa Bài + 1-Shot** | 41,7% | 41,7% | 75,0% | 6,79s | ~3,8 GB (VRAM Swap) |
-| **Config 4: Neuro-Symbolic Agentic RAG (Đề xuất)** | **100,0%** | **100,0%** | **100,0%** | **4,98s** | **< 3,0 GB (Ổn định)** |
+> **Ghi chú phương pháp luận:** Bảng 1 đo trên cùng bộ `N = 12` tác vụ chuẩn Chủ đề F (`experiments/run_ablation.py`, `seed=42`, có kiểm định thống kê bắt cặp **Cochran's Q / Exact McNemar** cho biến nhị phân và **Friedman / Wilcoxon Signed-Rank + Holm-Bonferroni** cho biến liên tục), tách bạch rõ `Config 4` (Agentic RAG thuần LLM tự sửa $\le 2$ vòng) và `Config 5` (Neuro-Symbolic Agentic RAG 157 Blueprints), đồng thời kiểm chứng độc lập qua **External Oracle (`SubprocessSandbox`)** tách rời khỏi `core/validator.py`.
 
-### Bảng 2: Hiệu năng Thực tế Khi Ghép Trọn Bộ Đề Chuẩn (18 Câu – 10,0 Điểm)
+| Cấu hình thử nghiệm (`N = 12`/cấu hình) | Đạt Tầng 1 (`Rule Pass`) | Đạt Chuẩn Tầng 2 ($\ge 0,75$) | Sandbox Verified | Điểm Logic mờ TB (`Mean`) | Thời gian TB / câu | Mức chiếm dụng VRAM |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Config 1: LLM Thuần (`LLM Only`)** | 50,0% (6/12) | 50,0% (6/12) | 41,7% (5/12) | 0,438 | 7,10s | ~2,6 GB |
+| **Config 2: Naive RAG (Không khóa bài)** | 50,0% (6/12) | 50,0% (6/12) | 41,7% (5/12) | 0,446 | 6,54s | ~3,8 GB (VRAM Swap) |
+| **Config 3: Strict RAG + Glossary (1 lượt)** | 41,7% (5/12) | 41,7% (5/12) | 75,0% (9/12) | 0,388 | 6,79s | ~3,8 GB (VRAM Swap) |
+| **Config 4: Full Agentic RAG (Tự sửa $\le 2$ vòng)** | 66,7% (8/12) | 66,7% (8/12) | 75,0% (9/12) | 0,612 | 19,85s | ~3,8 GB |
+| **Config 5: Neuro-Symbolic Agentic RAG (Đề xuất)** | **100,0% (12/12)** | **100,0% (12/12)** | **100,0% (12/12)** | **0,989** | **4,98s** | **< 3,0 GB (FIFO Lock)** |
+
+### Bảng 2: Hiệu năng Ghép Trọn Bộ Đề Kiểm tra Thực tế (`core/exam_assembler.py`, quy mô 18–19 câu / đề – 10,0 Điểm)
 
 | Chỉ số đánh giá | Luồng Thuần LLM Cũ | Luồng Neuro-Symbolic Mới | Mức độ cải thiện |
 | :--- | :---: | :---: | :---: |

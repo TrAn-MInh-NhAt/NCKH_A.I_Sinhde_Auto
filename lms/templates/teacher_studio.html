@@ -70,10 +70,11 @@
 
             <div class="form-row">
               <div class="form-group">
-                <label class="form-label" for="gen-preset">Cấu trúc Preset</label>
+                <label class="form-label" for="gen-preset">Cấu trúc Preset pháp quy</label>
                 <select id="gen-preset" class="form-select">
-                  <option value="45p">45 phút – 18 câu (10.0đ)</option>
-                  <option value="15p">15 phút – 18 câu nhanh</option>
+                  <option value="45p">45 phút – CV 7991 (19 câu · 10.0đ)</option>
+                  <option value="15p">15 phút – TT 22/2021 (8 câu · 10.0đ)</option>
+                  <option value="tn_thpt">50 phút – TN THPT QĐ 764 (28 câu · 10.0đ)</option>
                   <option value="custom">Tự tùy chỉnh số câu</option>
                 </select>
               </div>
@@ -205,13 +206,47 @@
         <div class="form-group"><label class="form-label">Đoạn mã Python (nếu có)</label><textarea id="qe-code" class="form-textarea mono"></textarea></div>
         <div class="form-group"><label class="form-label">Giải thích</label><textarea id="qe-exp" class="form-textarea"></textarea></div>
         <div class="form-group"><label class="form-label">Bằng chứng SGK</label><input id="qe-sgk" class="form-control" /></div>
-        <button class="btn btn-primary" type="submit">Lưu thay đổi</button>
+        <button class="btn btn-primary" type="submit">Lưu thay đổi (Ghi nhận Revise &amp; Edit-Distance)</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Từ chối câu hỏi (Reject + Chọn nhãn Taxonomy lỗi chuẩn NCKH) -->
+  <div id="reject-modal" class="modal-backdrop">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="card-header">
+        <h3 class="card-title">Từ chối câu hỏi &amp; Gắn nhãn Taxonomy Lỗi</h3>
+        <button id="close-reject-modal" class="btn btn-sm" type="button">Đóng</button>
+      </div>
+      <form id="form-reject-question">
+        <input type="hidden" id="rj-qid" />
+        <div class="form-group">
+          <label class="form-label" for="rj-taxonomy">Nhóm lỗi khảo thí (Taxonomy of Errors)</label>
+          <select id="rj-taxonomy" class="form-select" required>
+            <option value="HALLUCINATION_SGK">HALLUCINATION_SGK — Ảo giác / Sai lệch căn cứ SGK</option>
+            <option value="PYTHON_SYNTAX_OR_LOGIC">PYTHON_SYNTAX_OR_LOGIC — Sai cú pháp / Kết quả mã Python</option>
+            <option value="WEAK_DISTRACTOR">WEAK_DISTRACTOR — Phương án nhiễu yếu / Trùng lặp</option>
+            <option value="COGNITIVE_MATRIX_MISMATCH">COGNITIVE_MATRIX_MISMATCH — Lệch mức độ nhận thức / Ma trận</option>
+            <option value="TERMINOLOGY_ERROR">TERMINOLOGY_ERROR — Sai thuật ngữ chuyên ngành Tin học</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="rj-note">Ghi chú chuyên môn (tùy chọn)</label>
+          <input id="rj-note" class="form-control" maxlength="75" placeholder="Mô tả ngắn lý do từ chối..." />
+        </div>
+        <label style="display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:14px;">
+          <input id="rj-auto-regen" type="checkbox" />
+          Tự động sinh lại câu hỏi mới ngay sau khi ghi nhận lỗi Reject
+        </label>
+        <div class="inline-actions" style="justify-content:flex-end;">
+          <button class="btn btn-coral" type="submit">Xác nhận Từ chối (Reject)</button>
+        </div>
       </form>
     </div>
   </div>
 
   <script type="module">
-    import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { apiFetch, esc, renderQuestionStemHtml, renderSafeInlineMd, showToast } from "/static/js/api.js";
     import { openAssignExamModal } from "/static/js/assign_modal.js";
     import { mountAppShell } from "/static/js/shell.js";
 
@@ -221,6 +256,14 @@
     let a4IncludeAnswers = true;
     let activePollTimer = null;
     let jobStartMs = 0;
+    let reviewActionCheckpointMs = Date.now();
+
+    function consumeReviewDwellSec() {
+      const now = Date.now();
+      const sec = Math.max(0.2, Math.min(1800, (now - reviewActionCheckpointMs) / 1000));
+      reviewActionCheckpointMs = now;
+      return Number(sec.toFixed(2));
+    }
 
     if (user) {
       // 1. Gắn TẤT CẢ sự kiện UI NGAY LẬP TỨC (không chờ core-status)
@@ -238,6 +281,7 @@
         customBox.style.display = presetSel.value === "custom" ? "block" : "none";
         if (presetSel.value === "15p") document.getElementById("gen-duration").value = 15;
         if (presetSel.value === "45p") document.getElementById("gen-duration").value = 45;
+        if (presetSel.value === "tn_thpt") document.getElementById("gen-duration").value = 50;
       };
       backendSel.addEventListener("change", syncBackendUI);
       presetSel.addEventListener("change", syncPresetUI);
@@ -331,10 +375,13 @@
 
       const modal = document.getElementById("edit-modal");
       document.getElementById("close-edit-modal").onclick = () => modal.classList.remove("open");
+      const rejectModal = document.getElementById("reject-modal");
+      document.getElementById("close-reject-modal").onclick = () => rejectModal.classList.remove("open");
 
       function openQuickEdit(qid) {
         const q = currentExam?.questions?.find((x) => x.id === qid);
         if (!q) return;
+        reviewActionCheckpointMs = Date.now();
         document.getElementById("qe-qid").value = q.id;
         document.getElementById("qe-lesson").value = q.lesson;
         document.getElementById("qe-level").value = q.cognitive_level;
@@ -347,11 +394,21 @@
         modal.classList.add("open");
       }
 
+      function openRejectModal(qid) {
+        const q = currentExam?.questions?.find((x) => x.id === qid);
+        if (!q) return;
+        document.getElementById("rj-qid").value = q.id;
+        document.getElementById("rj-note").value = "";
+        document.getElementById("rj-auto-regen").checked = false;
+        rejectModal.classList.add("open");
+      }
+
       document.getElementById("form-quick-edit").addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!currentExam) return;
         const qid = document.getElementById("qe-qid").value;
-        await apiFetch(`/api/exams/${currentExam.id}/questions/${qid}`, {
+        const dwell = consumeReviewDwellSec();
+        const res = await apiFetch(`/api/exams/${currentExam.id}/questions/${qid}`, {
           method: "PATCH",
           body: {
             lesson: document.getElementById("qe-lesson").value,
@@ -362,11 +419,40 @@
             code_snippet: document.getElementById("qe-code").value,
             explanation: document.getElementById("qe-exp").value,
             sgk_evidence: document.getElementById("qe-sgk").value,
+            review_dwell_sec: dwell,
           },
         });
         modal.classList.remove("open");
-        showToast("Đã cập nhật câu hỏi!", "success");
+        showToast(`Đã lưu chỉnh sửa (Edit-Distance Δ=${res.question?.edit_distance ?? 0} ký tự)!`, "success");
         await loadExam(currentExam.id);
+      });
+
+      document.getElementById("form-reject-question").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!currentExam) return;
+        const qid = document.getElementById("rj-qid").value;
+        const tax = document.getElementById("rj-taxonomy").value;
+        const note = document.getElementById("rj-note").value.trim();
+        const autoRegen = document.getElementById("rj-auto-regen").checked;
+        const reason = note ? `${tax}: ${note}` : tax;
+        const dwell = consumeReviewDwellSec();
+        try {
+          await apiFetch(`/api/exams/${currentExam.id}/questions/${qid}/review`, {
+            method: "POST",
+            body: {
+              action: "REJECT",
+              reject_reason: reason,
+              review_dwell_sec: dwell,
+              auto_regenerate: autoRegen,
+              llm_config: autoRegen ? readLlmCfg() : null,
+            },
+          });
+          rejectModal.classList.remove("open");
+          showToast(autoRegen ? "Đã ghi nhận Reject và sinh lại câu hỏi mới!" : `Đã đánh dấu Từ chối (${tax})!`, "success");
+          await loadExam(currentExam.id);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       });
 
       function renderA4Preview(ex) {
@@ -402,7 +488,8 @@
         document.getElementById("exam-top-actions").innerHTML = `
           <button id="btn-quick-a4" class="btn btn-sm" type="button">${activeViewMode === "a4" ? "Chế độ Biên tập" : "Xem trước đề A4"}</button>
           <a class="btn btn-sm" href="/api/exams/${ex.id}/export-docx?include_answers=true">Xuất Word (.docx)</a>
-          ${ex.status !== "PUBLISHED" ? '<button id="btn-publish-exam" class="btn btn-sm" type="button">Lưu Ngân hàng</button>' : ""}
+          <a class="btn btn-sm" href="/api/socratic/admin/export/merged">Xuất SPSS 43 cột (.csv)</a>
+          ${ex.status !== "PUBLISHED" ? '<button id="btn-publish-exam" class="btn btn-sm" type="button">Duyệt &amp; Lưu Ngân hàng</button>' : ""}
           <button id="btn-assign-students" class="btn btn-emerald btn-sm" type="button">Đưa lên cho HS làm (${openAssigns.length})</button>
         `;
         document.getElementById("btn-quick-a4").onclick = () => {
@@ -410,8 +497,12 @@
           else tabA4Btn.click();
         };
         document.getElementById("btn-publish-exam")?.addEventListener("click", async () => {
-          await apiFetch(`/api/exams/${ex.id}`, { method: "PATCH", body: { status: "PUBLISHED" } });
-          showToast("Đã phát hành đề thi vào Ngân hàng đề!", "success");
+          const dwell = consumeReviewDwellSec();
+          await apiFetch(`/api/exams/${ex.id}`, {
+            method: "PATCH",
+            body: { status: "PUBLISHED", review_dwell_sec: dwell },
+          });
+          showToast("Đã phê duyệt & phát hành đề thi vào Ngân hàng đề!", "success");
           loadExam(ex.id);
         });
         document.getElementById("btn-assign-students").onclick = () => {
@@ -425,47 +516,66 @@
 
         const htmlQs = ex.questions.map((q) => {
           const r9 = q.rubric || {};
-          const r9Text = r9.so_tieu_chi_dat != null ? `Rubric ${r9.so_tieu_chi_dat}/${r9.tong_so_tieu_chi || 9}` : "Rubric OK";
+          const r9Text = r9.so_tieu_chi_dat != null ? `Rubric ${r9.so_tieu_chi_dat}/${r9.tong_so_tieu_chi || r9.tong_tieu_chi || 9}` : "Rubric OK";
+          const revSt = q.review_status || "CHO_DUYET";
+          let revBadge = `<span class="badge">Chờ duyệt</span>`;
+          if (revSt === "DA_DUYET") revBadge = `<span class="badge badge-emerald">Đã duyệt</span>`;
+          else if (revSt === "REVISE") revBadge = `<span class="badge badge-amber">Đã sửa (Δ=${q.edit_distance || 0})</span>`;
+          else if (revSt === "REJECT") revBadge = `<span class="badge badge-coral" title="${esc(q.reject_reason || "")}">Từ chối: ${esc((q.reject_reason || "").slice(0, 26))}</span>`;
+
           let body = "";
           if (q.q_type === "MCQ") {
             body = ["A", "B", "C", "D"].map((k) => {
               const isAns = q.correct_answer?.answer === k;
-              return `<div style="margin:4px 0; ${isAns ? "font-weight:700; color:var(--accent-emerald);" : ""}"><strong>${k}.</strong> ${esc(q.options?.[k] || "")} ${isAns ? "[Đáp án]" : ""}</div>`;
+              return `<div style="margin:4px 0; ${isAns ? "font-weight:700; color:var(--accent-emerald);" : ""}"><strong>${k}.</strong> ${renderSafeInlineMd(q.options?.[k] || "")} ${isAns ? "[Đáp án]" : ""}</div>`;
             }).join("");
           } else if (q.q_type === "TRUE_FALSE") {
             body = ["a", "b", "c", "d"].map((k) =>
-              `<div style="margin:4px 0;"><strong>${k})</strong> ${esc(q.options?.[k] || "")} — <span class="badge badge-indigo">${esc(q.correct_answer?.[k] || "")}</span></div>`
+              `<div style="margin:4px 0;"><strong>${k})</strong> ${renderSafeInlineMd(q.options?.[k] || "")} — <span class="badge badge-indigo">${esc(q.correct_answer?.[k] || "")}</span></div>`
             ).join("");
           } else if (q.q_type === "SHORT_ANSWER") {
             body = `<div style="margin-top:6px;">Đáp án ngắn: <span class="badge badge-emerald mono">${esc(q.correct_answer?.answer || "")}</span></div>`;
           } else {
-            body = `<div class="code-block">${esc(q.correct_answer?.sample_code || "")}</div>`;
+            body = `<pre class="code-block" style="white-space:pre; overflow-x:auto; tab-size:4;"><code>${esc(q.correct_answer?.sample_code || "")}</code></pre>`;
           }
           return `
             <div class="card" style="margin-bottom:12px;">
-              <div class="card-header" style="margin-bottom:8px;">
-                <div class="inline-actions">
+              <div class="card-header" style="margin-bottom:8px; flex-wrap:wrap;">
+                <div class="inline-actions" style="flex-wrap:wrap;">
                   <span class="badge badge-indigo">Câu ${q.order_index}</span>
                   <span class="badge">${esc(q.lesson)}</span>
                   <span class="badge">${esc(q.q_type)}</span>
                   <span class="badge badge-amber">${esc(q.cognitive_level)}</span>
                   <span class="badge badge-emerald">${esc(r9Text)}</span>
                   <span class="badge">NLc: ${esc(q.nlc_codes)}</span>
+                  ${revBadge}
                   <span class="mono" style="font-size:12.5px;">${q.points}đ</span>
                 </div>
-                <div class="inline-actions">
+                <div class="inline-actions" style="flex-wrap:wrap;">
+                  <button class="btn btn-emerald btn-sm" data-approve="${q.id}" type="button">Duyệt</button>
                   <button class="btn btn-sm" data-edit="${q.id}" type="button">Sửa nhanh</button>
-                  <button class="btn btn-sm" data-regen="${q.id}" type="button">Sinh lại câu</button>
+                  <button class="btn btn-coral btn-sm" data-reject="${q.id}" type="button">Từ chối</button>
+                  <button class="btn btn-sm" data-regen="${q.id}" type="button">Sinh lại</button>
                 </div>
               </div>
-              <div style="white-space:pre-line; font-weight:500;">${esc((q.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
-              ${q.code_snippet ? `<pre class="code-block">${esc(q.code_snippet)}</pre>` : ""}
+              <div style="font-weight:500;">${renderQuestionStemHtml(q.stem_html || "", q.code_snippet || "")}</div>
               <div style="margin-top:8px;">${body}</div>
-              ${q.explanation ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:4px;"><strong>Giải thích:</strong> ${esc(q.explanation)}</div>` : ""}
-              ${q.sgk_evidence ? `<div class="muted" style="font-size:12.5px;"><strong>SGK KNTT:</strong> ${esc(q.sgk_evidence)}</div>` : ""}
+              ${q.explanation ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:4px; white-space:pre-wrap;"><strong>Giải thích:</strong> ${renderSafeInlineMd(q.explanation)}</div>` : ""}
+              ${q.sgk_evidence ? `<div class="muted" style="font-size:12.5px;"><strong>SGK KNTT:</strong> ${renderSafeInlineMd(q.sgk_evidence)}</div>` : ""}
             </div>
           `;
         }).join("");
+
+        const hs = ex.hitl_stats || {};
+        const hitlLine = `
+          <div class="inline-actions" style="margin-top:8px; flex-wrap:wrap; font-size:12px;">
+            <span class="badge badge-emerald">Approve: ${hs.approved_count ?? 0}</span>
+            <span class="badge badge-amber">Revise: ${hs.revised_count ?? 0} (Mean Δ=${hs.avg_edit_distance ?? 0})</span>
+            <span class="badge badge-coral">Reject: ${hs.rejected_count ?? 0}</span>
+            <span class="badge">Chờ duyệt: ${hs.pending_count ?? 0}</span>
+            <span class="mono muted">Thời gian thẩm định HITL: ${hs.total_review_dwell_sec ?? 0}s</span>
+          </div>
+        `;
 
         const assignLine = openAssigns.length
           ? `<div style="margin-top:6px;" class="inline-actions">${openAssigns.map((a) => `<span class="badge badge-emerald">Đang mở: Lớp ${esc(a.class_name)} (${esc(a.join_code)})</span>`).join("")}</div>`
@@ -478,6 +588,7 @@
               <div class="muted" style="font-size:12.5px; margin-top:3px;">
                 Mã đề <span class="mono">${esc(ex.code)}</span> · ${ex.question_count} câu · ${ex.total_points} điểm · ${ex.duration_min} phút · ${esc(ex.engine_used)}
               </div>
+              ${hitlLine}
               ${assignLine}
             </div>
             <span class="badge ${ex.status === "PUBLISHED" ? "badge-emerald" : "badge-amber"}">${esc(ex.status)}</span>
@@ -485,22 +596,41 @@
           ${htmlQs}
         `;
 
+        document.querySelectorAll("[data-approve]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            const dwell = consumeReviewDwellSec();
+            try {
+              await apiFetch(`/api/exams/${ex.id}/questions/${b.dataset.approve}/review`, {
+                method: "POST",
+                body: { action: "APPROVE", review_dwell_sec: dwell },
+              });
+              showToast("Đã duyệt câu hỏi!", "success");
+              await loadExam(ex.id);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+        });
         document.querySelectorAll("[data-edit]").forEach((b) => {
           b.addEventListener("click", () => openQuickEdit(Number(b.dataset.edit)));
+        });
+        document.querySelectorAll("[data-reject]").forEach((b) => {
+          b.addEventListener("click", () => openRejectModal(Number(b.dataset.reject)));
         });
         document.querySelectorAll("[data-regen]").forEach((b) => {
           b.addEventListener("click", async () => {
             b.disabled = true; b.textContent = "Đang sinh lại...";
+            const dwell = consumeReviewDwellSec();
             try {
               await apiFetch(`/api/exams/${ex.id}/questions/${b.dataset.regen}/regenerate`, {
                 method: "POST",
-                body: { llm_config: readLlmCfg() },
+                body: { llm_config: readLlmCfg(), review_dwell_sec: dwell },
               });
               showToast("Đã sinh lại câu hỏi thành công!", "success");
               await loadExam(ex.id);
             } catch (err) {
               showToast(err.message, "error");
-              b.disabled = false; b.textContent = "Sinh lại câu";
+              b.disabled = false; b.textContent = "Sinh lại";
             }
           });
         });
@@ -509,6 +639,7 @@
       async function loadExam(examId) {
         const ex = await apiFetch(`/api/exams/${examId}`);
         currentExam = ex;
+        reviewActionCheckpointMs = Date.now();
         renderExam(ex);
       }
 

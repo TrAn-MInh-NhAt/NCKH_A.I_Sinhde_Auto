@@ -59,9 +59,13 @@ data_raw/
 lms/.env
 lms/.env.*
 !lms/.env.example
+.secret_key
+lms/storage/.secret_key
 lms/storage/*.db
 lms/storage/*.db-*
 lms/storage/*.json
+lms/storage/*.part
+lms/tools/
 lms/storage/exports/*
 !lms/storage/exports/.gitkeep
 lms/storage/uploads/*

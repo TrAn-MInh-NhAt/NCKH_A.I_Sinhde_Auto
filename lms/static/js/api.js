@@ -76,3 +76,123 @@ export function toggleTheme() {
   localStorage.setItem("tinhoc10_theme", next);
   return next;
 }
+
+export function isLoopbackHost(hostname = location.hostname) {
+  const h = String(hostname || "").trim().toLowerCase();
+  return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+}
+
+export function renderSafeInlineMd(str) {
+  const safe = esc(str ?? "");
+  return safe
+    .replace(
+      /`([^`\n]+)`/g,
+      '<code class="mono" style="background:var(--bg-subtle); padding:1px 5px; border-radius:4px; border:1px solid var(--border-soft); font-size:0.92em;">$1</code>'
+    )
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function _looksLikePythonLine(line) {
+  const raw = String(line || "");
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (/^( {2,}|\t)/.test(raw)) return true;
+  if (/^(def |for |while |if |elif |else:|try:|except\b|print\s*\(|return\b|import |from |global )/.test(trimmed)) {
+    return true;
+  }
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*(\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*\s*([+\-*/%]?=)\s*.+/.test(trimmed)) {
+    return true;
+  }
+  if (/^[a-zA-Z_][a-zA-Z0-9_.]*\s*\(.*\)\s*$/.test(trimmed)) {
+    return true;
+  }
+  if (/^#/.test(trimmed)) return true;
+  return false;
+}
+
+function _renderProseAndUnfencedCode(segment) {
+  const norm = String(segment ?? "").replace(/\r\n/g, "\n");
+  if (!norm.trim()) return "";
+  const lines = norm.split("\n");
+  const blocks = [];
+  let mode = null; // "prose" | "code"
+  let buf = [];
+
+  const flush = () => {
+    if (!buf.length) return;
+    if (mode === "code") {
+      // Nếu chỉ có 1 dòng gán ngắn không thụt lề nằm giữa câu văn thì kiểm tra kỹ
+      const joined = buf.join("\n");
+      const hasStrongPython =
+        buf.length >= 2 ||
+        buf.some((l) => /^( {2,}|\t|def |for |while |if |elif |else:|print\s*\()/.test(l));
+      if (hasStrongPython) {
+        blocks.push(
+          `<pre class="code-block" style="white-space:pre; overflow-x:auto; margin:8px 0; tab-size:4;"><code>${esc(joined)}</code></pre>`
+        );
+      } else {
+        blocks.push(
+          `<div style="white-space:pre-wrap; tab-size:4;">${renderSafeInlineMd(joined)}</div>`
+        );
+      }
+    } else {
+      blocks.push(
+        `<div style="white-space:pre-wrap; tab-size:4;">${renderSafeInlineMd(buf.join("\n"))}</div>`
+      );
+    }
+    buf = [];
+  };
+
+  for (const ln of lines) {
+    const isCode = _looksLikePythonLine(ln);
+    const emptyInCode = mode === "code" && ln.trim() === "";
+    const targetMode = isCode || emptyInCode ? "code" : "prose";
+    if (mode !== null && targetMode !== mode) {
+      flush();
+    }
+    mode = targetMode;
+    buf.push(ln);
+  }
+  flush();
+  return blocks.join("");
+}
+
+function _renderTextWithFencedCode(text) {
+  const src = String(text ?? "").replace(/\r\n/g, "\n");
+  const fenceRe = /```(?:python|py)?\s*\n([\s\S]*?)```/gi;
+  let lastIdx = 0;
+  let out = "";
+  let m;
+  while ((m = fenceRe.exec(src)) !== null) {
+    const before = src.slice(lastIdx, m.index);
+    if (before.trim()) {
+      out += _renderProseAndUnfencedCode(before.trim());
+    }
+    const codeBody = String(m[1] || "").replace(/\n+$/, "");
+    out += `<pre class="code-block" style="white-space:pre; overflow-x:auto; margin:8px 0; tab-size:4;"><code>${esc(codeBody)}</code></pre>`;
+    lastIdx = fenceRe.lastIndex;
+  }
+  const tail = src.slice(lastIdx);
+  if (tail.trim()) {
+    out += _renderProseAndUnfencedCode(tail.trim());
+  }
+  return out;
+}
+
+export function renderQuestionStemHtml(rawStem, codeSnippet = "") {
+  const stem = String(rawStem ?? "");
+  const code = String(codeSnippet ?? "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+  if (stem.includes("[[CODE_BLOCK]]")) {
+    const parts = stem.split("[[CODE_BLOCK]]");
+    const renderedParts = parts.map((p) => (p.trim() ? _renderTextWithFencedCode(p.trim()) : ""));
+    const codeHtml = code
+      ? `<pre class="code-block" style="white-space:pre; overflow-x:auto; margin:8px 0; tab-size:4;"><code>${esc(code)}</code></pre>`
+      : "";
+    return renderedParts.join(codeHtml);
+  }
+  let html = _renderTextWithFencedCode(stem);
+  if (code) {
+    html += `<pre class="code-block" style="white-space:pre; overflow-x:auto; margin:8px 0; tab-size:4;"><code>${esc(code)}</code></pre>`;
+  }
+  return html;
+}
