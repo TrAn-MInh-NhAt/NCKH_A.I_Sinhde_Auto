@@ -55,7 +55,7 @@
   </div>
 
   <script type="module">
-    import { apiFetch, esc, initTheme, renderQuestionStemHtml, showToast } from "/static/js/api.js";
+    import { apiFetch, esc, initTheme, renderQuestionStemHtml, renderSafeInlineMd, showToast } from "/static/js/api.js";
     initTheme();
 
     const attemptId = new URLSearchParams(location.search).get("attempt");
@@ -111,7 +111,7 @@
         inputHtml = ["A", "B", "C", "D"].map((k) => `
           <div class="mcq-option ${ans.answer === k ? "selected" : ""}" data-mcq="${k}">
             <span class="mcq-key">${k}</span>
-            <span>${esc(q.options?.[k] || "")}</span>
+            <span>${renderSafeInlineMd(q.options?.[k] || "")}</span>
           </div>
         `).join("");
       } else if (q.q_type === "TRUE_FALSE") {
@@ -121,7 +121,7 @@
             <tbody>
               ${["a", "b", "c", "d"].map((k) => `
                 <tr>
-                  <td><strong>${k})</strong> ${esc(q.options?.[k] || "")}</td>
+                  <td><strong>${k})</strong> ${renderSafeInlineMd(q.options?.[k] || "")}</td>
                   <td style="text-align:center;"><input type="radio" name="tf_${q.question_id}_${k}" value="Đúng" ${ans[k] === "Đúng" ? "checked" : ""} /></td>
                   <td style="text-align:center;"><input type="radio" name="tf_${q.question_id}_${k}" value="Sai" ${ans[k] === "Sai" ? "checked" : ""} /></td>
                 </tr>

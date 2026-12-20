@@ -100,7 +100,11 @@ function _looksLikePythonLine(line) {
   if (/^(def |for |while |if |elif |else:|try:|except\b|print\s*\(|return\b|import |from |global )/.test(trimmed)) {
     return true;
   }
-  if (/^[a-zA-Z_][a-zA-Z0-9_]*(\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*\s*([+\-*/%]?=)\s*.+/.test(trimmed)) {
+  if (
+    /^[a-zA-Z_][a-zA-Z0-9_]*(\s*\[[^\]]+\])*(\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*(\s*\[[^\]]+\])*)*\s*([+\-*/%]?=)\s*.+/.test(
+      trimmed
+    )
+  ) {
     return true;
   }
   if (/^[a-zA-Z_][a-zA-Z0-9_.]*\s*\(.*\)\s*$/.test(trimmed)) {

@@ -73,7 +73,7 @@
   </div>
 
   <script type="module">
-    import { apiFetch, esc, fmtDateTime, showToast } from "/static/js/api.js";
+    import { apiFetch, esc, fmtDateTime, renderQuestionStemHtml, renderSafeInlineMd, showToast } from "/static/js/api.js";
     import { mountAppShell } from "/static/js/shell.js";
 
     const user = await mountAppShell(["TEACHER", "ADMIN"]);
@@ -144,6 +144,27 @@
       });
     }
 
+    function formatTeacherAttemptAnswer(it) {
+      const sa = it.student_answer || {};
+      const ca = it.correct_answer || {};
+      const opts = it.options || {};
+      if (it.q_type === "MCQ") {
+        const stPick = String(sa.answer || "").trim().toUpperCase();
+        const corrPick = String(ca.answer || "").trim().toUpperCase();
+        const stText = stPick ? `${stPick}. ${opts[stPick] || ""}` : "(Bỏ trống)";
+        const corrText = corrPick ? `${corrPick}. ${opts[corrPick] || ""}` : "";
+        return `<div style="font-size:13px;"><strong>Bài làm HS:</strong> ${renderSafeInlineMd(stText)} · <strong>Đáp án chuẩn:</strong> ${renderSafeInlineMd(corrText)}</div>`;
+      }
+      if (it.q_type === "TRUE_FALSE") {
+        const parts = ["a", "b", "c", "d"].map((k) => `${k}) HS: ${sa[k] || "—"} (ĐA: ${ca[k] || "—"})`);
+        return `<div style="font-size:13px;"><strong>Đối chiếu Đ/S:</strong> <span class="mono">${esc(parts.join(" | "))}</span></div>`;
+      }
+      if (it.q_type === "SHORT_ANSWER") {
+        return `<div style="font-size:13px;"><strong>Bài làm HS:</strong> <span class="mono">${esc(sa.answer || "(Bỏ trống)")}</span> · <strong>Đáp án chuẩn:</strong> <span class="mono">${esc(ca.answer || "")}</span></div>`;
+      }
+      return `<div style="font-size:13px;"><strong>Bài nộp Tự luận Python:</strong> ${sa.code ? "" : '<span class="muted">(Bỏ trống)</span>'}</div>`;
+    }
+
     async function openAttemptModal(attemptId, currentAid) {
       const data = await apiFetch(`/api/teacher/attempts/${attemptId}`);
       document.getElementById("gm-title").textContent = `${data.attempt.student_name} (${data.attempt.student_code || ""}) – Tổng: ${data.attempt.total_score}đ`;
@@ -155,10 +176,10 @@
               <div><span class="badge badge-indigo">Câu ${it.order_index}</span> <span class="badge">${esc(it.lesson)}</span> <span class="badge">${esc(it.q_type)}</span></div>
               <div class="mono"><strong>${eff} / ${it.points}đ</strong> (Tự động: ${it.auto_score}đ)</div>
             </div>
-            <div style="font-size:13.5px; margin-bottom:6px;">${esc((it.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
-            <div style="font-size:13px;"><strong>Bài làm HS:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span></div>
-            ${it.q_type === "ESSAY_CODE" && it.student_answer?.code ? `<pre class="code-block">${esc(it.student_answer.code)}</pre>` : ""}
-            ${it.code_output ? `<div class="muted mono" style="font-size:12px;">Output: ${esc(it.code_output)}</div>` : ""}
+            <div style="font-size:13.5px; margin-bottom:6px; line-height:1.6;">${renderQuestionStemHtml(it.stem_html || "", it.code_snippet || "")}</div>
+            ${formatTeacherAttemptAnswer(it)}
+            ${it.q_type === "ESSAY_CODE" && it.student_answer?.code ? `<pre class="code-block" style="white-space:pre; overflow-x:auto; tab-size:4;"><code>${esc(it.student_answer.code)}</code></pre>` : ""}
+            ${it.code_output ? `<div class="muted mono" style="font-size:12px; white-space:pre-wrap;">Output: ${esc(it.code_output)}</div>` : ""}
             ${it.answer_id ? `
               <form class="inline-actions" data-grade-form="${it.answer_id}" style="margin-top:8px;">
                 <input class="form-control mono" style="width:95px;" type="number" step="0.05" min="0" max="${it.points}" name="score" value="${eff}" />

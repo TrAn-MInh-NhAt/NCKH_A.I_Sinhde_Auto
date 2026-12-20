@@ -87,6 +87,7 @@ CONFIG_NAMES = [
     "Config_1_LLM_Only",
     "Config_2_Naive_RAG",
     "Config_3_RAG_Glossary",
+    "Config_3B_Agentic_NoGlossary",
     "Config_4_Full_Agentic_RAG",
     "Config_5_NeuroSymbolic_v3",
 ]
@@ -190,10 +191,20 @@ def _run_config_3_rag_glossary(task: dict, eval_ev: dict) -> dict:
     }
 
 
-def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
+def _run_config_3b_agentic_no_glossary(task: dict, gen_ev_no_glossary: dict, eval_ev: dict) -> dict:
+    """
+    Config 3B (Tách biến độc lập RQ3 — Checklist B5.3 & Phần D #9):
+    Strict RAG theo bài học + Kiểm định 2 tầng + Sandbox + Tự sửa <= 2 vòng, NHƯNG TẮT Glossary (`use_glossary=False`).
+    Đối sánh trực tiếp `Config_3B_Agentic_NoGlossary` vs `Config_4_Full_Agentic_RAG` cô lập thuần khiết hiệu quả của Từ điển thuật ngữ SGK (RQ3).
+    """
+    return _run_config_4_full_agentic(task, eval_ev, gen_ev=gen_ev_no_glossary)
+
+
+def _run_config_4_full_agentic(task: dict, eval_ev: dict, *, gen_ev: dict | None = None) -> dict:
     """Config 4: Full Agentic RAG (Strict RAG + Glossary + 1-shot + Kiểm định 2 tầng + Sandbox + Tự sửa <= 2 vòng)."""
     t0 = time.time()
     loai = task["loai_cau_hoi"]
+    prompt_ev = gen_ev if isinstance(gen_ev, dict) else eval_ev
     feedback = ""
     best_q: dict = {}
     best_val: dict = {}
@@ -205,10 +216,10 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
     for attempt in range(MAX_RETRIES + 1):
         temp = min(0.35, 0.15 + 0.08 * attempt)
         state_proxy: Any = {
-            "bai_hoc": eval_ev["bai_hoc"],
+            "bai_hoc": prompt_ev["bai_hoc"],
             "loai_cau_hoi": loai,
             "muc_do": task["muc_do"],
-            "evidence_package": eval_ev,
+            "evidence_package": prompt_ev,
             "feedback": feedback,
             "retry_count": attempt,
         }
@@ -221,19 +232,20 @@ def _run_config_4_full_agentic(task: dict, eval_ev: dict) -> dict:
             print(f"      ⚠️ Lỗi LLM Config 4 lần {attempt + 1}: {e}", flush=True)
             q_json = {}
 
-        val = validate_question(q_json, loai, eval_ev)
-        score = float(val.get("diem_chat_luong", 0.0))
+        loop_val = validate_question(q_json, loai, prompt_ev)
+        eval_val = validate_question(q_json, loai, eval_ev) if prompt_ev is not eval_ev else loop_val
+        score = float(eval_val.get("diem_chat_luong", 0.0))
 
         if q_json and (score > best_score or not best_q):
             best_q = q_json
-            best_val = val
+            best_val = eval_val
             best_score = score
 
-        if val.get("is_pass"):
+        if loop_val.get("is_pass"):
             retries_used = attempt
             break
         retries_used = attempt + 1 if attempt < MAX_RETRIES else MAX_RETRIES
-        feedback = val.get("feedback", "")
+        feedback = loop_val.get("feedback", "")
 
     latency = round(time.time() - t0, 2)
     final_val = best_val or validate_question({}, loai, eval_ev)
@@ -906,6 +918,38 @@ def compute_ablation_statistical_tests(rows: list[dict], config_names: list[str]
         item["mcnemar_external_oracle"]["p_holm"] = mc_holm[idx]
         item["wilcoxon_fuzzy_score"]["p_holm"] = wx_holm[idx]
 
+    # Hậu kiểm từng bước tách biến độc lập cho RQ1, RQ2, RQ3 & Neuro-Symbolic (Holm-Bonferroni)
+    cfg_to_idx = {c: i for i, c in enumerate(cfgs)}
+    candidate_rq_specs = [
+        ("RQ1_NaiveRAG_vs_LLMOnly", "Config_1_LLM_Only", "Config_2_Naive_RAG"),
+        ("RQ1_LessonLockedRAG_vs_NaiveRAG", "Config_2_Naive_RAG", "Config_3_RAG_Glossary"),
+        ("RQ2_SelfCritique_vs_SinglePass", "Config_3_RAG_Glossary", "Config_4_Full_Agentic_RAG"),
+        ("RQ3_GroundedGlossary_vs_NoGlossary", "Config_3B_Agentic_NoGlossary", "Config_4_Full_Agentic_RAG"),
+        ("NeuroSymbolic_vs_FullAgenticRAG", "Config_4_Full_Agentic_RAG", "Config_5_NeuroSymbolic_v3"),
+    ]
+    rq_pairs: list[dict[str, Any]] = []
+    rq_mc_ps: list[float] = []
+    rq_wx_ps: list[float] = []
+    for rq_tag, c_a, c_b in candidate_rq_specs:
+        if c_a in cfg_to_idx and c_b in cfg_to_idx:
+            ia, ib = cfg_to_idx[c_a], cfg_to_idx[c_b]
+            mc_rq = mcnemar_exact_test([row[ia] for row in ext_mat], [row[ib] for row in ext_mat])
+            wx_rq = wilcoxon_signed_rank_test([row[ia] for row in fuzzy_mat], [row[ib] for row in fuzzy_mat])
+            rq_mc_ps.append(mc_rq["p_value"])
+            rq_wx_ps.append(wx_rq["p_value"])
+            rq_pairs.append({
+                "rq_id": rq_tag,
+                "baseline_config": c_a,
+                "treatment_config": c_b,
+                "mcnemar_external_oracle": mc_rq,
+                "wilcoxon_fuzzy_score": wx_rq,
+            })
+    rq_mc_holm = holm_bonferroni_adjust(rq_mc_ps)
+    rq_wx_holm = holm_bonferroni_adjust(rq_wx_ps)
+    for idx, item in enumerate(rq_pairs):
+        item["mcnemar_external_oracle"]["p_holm"] = rq_mc_holm[idx]
+        item["wilcoxon_fuzzy_score"]["p_holm"] = rq_wx_holm[idx]
+
     return {
         "n_complete_tasks": len(complete_tasks),
         "configs": cfgs,
@@ -916,6 +960,7 @@ def compute_ablation_statistical_tests(rows: list[dict], config_names: list[str]
             "latency_sec_friedman": friedman_chisquare_test(lat_mat),
         },
         "pairwise_vs_target": pairwise,
+        "rq_hypothesis_pairs": rq_pairs,
     }
 
 
@@ -1072,6 +1117,12 @@ def export_excel(rows: list[dict], summary: list[dict]) -> None:
         wx = pw["wilcoxon_fuzzy_score"]
         ws4.append(["Post-hoc (Binary)", f"{pair_lbl} (ExtOracle)", "Exact McNemar", f"b={mc['b_only_first']}, c={mc['c_only_second']}", mc["n_pairs"], "", mc["p_value"], mc.get("p_holm", mc["p_value"])])
         ws4.append(["Post-hoc (Continuous)", f"{pair_lbl} (Fuzzy)", "Wilcoxon Signed-Rank", wx["w_stat"], wx["n_nonzero"], f"r={wx['r_effect_size']}", wx["p_value"], wx.get("p_holm", wx["p_value"])])
+    for rq in stat_report.get("rq_hypothesis_pairs", []):
+        rq_lbl = f"[{rq['rq_id']}] {rq['baseline_config']} vs {rq['treatment_config']}"
+        mc = rq["mcnemar_external_oracle"]
+        wx = rq["wilcoxon_fuzzy_score"]
+        ws4.append(["RQ Stepwise (Binary)", f"{rq_lbl} (ExtOracle)", "Exact McNemar", f"b={mc['b_only_first']}, c={mc['c_only_second']}", mc["n_pairs"], "", mc["p_value"], mc.get("p_holm", mc["p_value"])])
+        ws4.append(["RQ Stepwise (Continuous)", f"{rq_lbl} (Fuzzy)", "Wilcoxon Signed-Rank", wx["w_stat"], wx["n_nonzero"], f"r={wx['r_effect_size']}", wx["p_value"], wx.get("p_holm", wx["p_value"])])
     _style_sheet(ws4)
 
     try:
@@ -1088,13 +1139,15 @@ def export_charts(rows: list[dict], summary: list[dict]) -> None:
         print("⚠️ Môi trường chưa cài matplotlib/numpy -> bỏ qua xuất biểu đồ .png.", flush=True)
         return
     os.makedirs(EXP_DIR, exist_ok=True)
-    short_labels = [
-        "C1: LLM\nOnly",
-        "C2: Naive\nRAG",
-        "C3: RAG +\nGlossary",
-        "C4: Full\nAgentic RAG",
-        "C5: Neuro-Sym\nv3.0",
-    ]
+    label_map = {
+        "Config_1_LLM_Only": "C1: LLM\nOnly",
+        "Config_2_Naive_RAG": "C2: Naive\nRAG",
+        "Config_3_RAG_Glossary": "C3: RAG +\nGlossary",
+        "Config_3B_Agentic_NoGlossary": "C3B: Agentic\nNo-Glossary",
+        "Config_4_Full_Agentic_RAG": "C4: Full\nAgentic RAG",
+        "Config_5_NeuroSymbolic_v3": "C5: Neuro-Sym\nv3.0",
+    }
+    short_labels = [label_map.get(c, c) for c in CONFIG_NAMES]
     x = np.arange(len(CONFIG_NAMES))
 
     rule_rates = [s["Rule_Pass_Rate_%"] for s in summary]
@@ -1142,7 +1195,7 @@ def export_charts(rows: list[dict], summary: list[dict]) -> None:
         axes[1].text(bar.get_x() + bar.get_width() / 2, h + 0.02, f"{h:.2f}", ha="center", va="bottom", fontsize=8)
 
     # Panel 3: Thời gian xử lý trung bình (Latency) theo cấu hình
-    colors_lat = ["#9D755D", "#BAB0AC", "#B279A2", "#E45756", "#2E7D32"][: len(CONFIG_NAMES)]
+    colors_lat = ["#9D755D", "#BAB0AC", "#B279A2", "#F28E2B", "#E45756", "#2E7D32"][: len(CONFIG_NAMES)]
     b5 = axes[2].bar(x, avg_lat, width=0.5, color=colors_lat)
     axes[2].set_title("Độ Trễ Trung Bình / Câu (giây)")
     axes[2].set_xticks(x)
@@ -1204,6 +1257,7 @@ def run_ablation(quick: bool = False, gold_standard_24: bool = False) -> None:
     print("\n[PHA 1] Tiền truy xuất dữ liệu ChromaDB (nomic-embed-text) cho tất cả tác vụ...", flush=True)
     db = _get_vector_db()
     cached_eval_ev: dict[str, dict] = {}
+    cached_no_glossary_ev: dict[str, dict] = {}
     cached_naive_ctx: dict[str, str] = {}
 
     for task in tasks:
@@ -1214,6 +1268,15 @@ def run_ablation(quick: bool = False, gold_standard_24: bool = False) -> None:
             chu_de_chi_tiet=task["chu_de_chi_tiet"],
             muc_do=task["muc_do"],
             max_context_tokens=950,
+            use_glossary=True,
+        )
+        cached_no_glossary_ev[tid] = retrieve_evidence_package(
+            bai_hoc=task["bai_hoc"],
+            loai_cau_hoi=task["loai_cau_hoi"],
+            chu_de_chi_tiet=task["chu_de_chi_tiet"],
+            muc_do=task["muc_do"],
+            max_context_tokens=950,
+            use_glossary=False,
         )
         # Naive RAG: truy xuất top-3 toàn DB không khóa bài học
         if db is not None:
@@ -1250,6 +1313,7 @@ def run_ablation(quick: bool = False, gold_standard_24: bool = False) -> None:
     for t_idx, task in enumerate(tasks, 1):
         tid = task["id"]
         ev = cached_eval_ev[tid]
+        ev_no_glossary = cached_no_glossary_ev[tid]
         naive_ctx = cached_naive_ctx[tid]
         print(f"\n--- [{t_idx}/{len(tasks)}] {tid} | {task['bai_hoc']} | {task['loai_cau_hoi']} | {task['muc_do']} ---", flush=True)
 
@@ -1257,6 +1321,7 @@ def run_ablation(quick: bool = False, gold_standard_24: bool = False) -> None:
             ("Config_1_LLM_Only", lambda: _run_config_1_llm_only(task, ev)),
             ("Config_2_Naive_RAG", lambda: _run_config_2_naive_rag(task, naive_ctx, ev)),
             ("Config_3_RAG_Glossary", lambda: _run_config_3_rag_glossary(task, ev)),
+            ("Config_3B_Agentic_NoGlossary", lambda: _run_config_3b_agentic_no_glossary(task, ev_no_glossary, ev)),
             ("Config_4_Full_Agentic_RAG", lambda: _run_config_4_full_agentic(task, ev)),
             ("Config_5_NeuroSymbolic_v3", lambda: _run_config_5_neuro_symbolic_v3(task, ev)),
         ]

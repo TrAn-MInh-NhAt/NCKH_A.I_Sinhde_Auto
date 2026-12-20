@@ -12,6 +12,7 @@ Trình chạy & chấm mã Python học sinh an toàn trên TinHoc10 LMS:
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 from typing import Any
@@ -294,6 +295,42 @@ def _grade_via_oracle_autograder(
     }
 
 
+def _is_pure_literal_print_hardcode(code: str) -> bool:
+    """
+    Phát hiện bài nộp chỉ gán hằng tĩnh hoặc gọi `print(hằng_tĩnh)` mà không có bất kỳ
+    phép tính số học, so sánh, cấu trúc điều khiển, truy cập chỉ số hay lời gọi hàm xử lý nào.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    has_print = False
+    for node in ast.walk(tree):
+        if isinstance(
+            node,
+            (
+                ast.For,
+                ast.While,
+                ast.If,
+                ast.IfExp,
+                ast.FunctionDef,
+                ast.BinOp,
+                ast.BoolOp,
+                ast.Compare,
+                ast.Subscript,
+                ast.AugAssign,
+            ),
+        ):
+            return False
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "print":
+                has_print = True
+                continue
+            return False
+    return has_print
+
+
 def grade_code_submission(
     code: str,
     test_cases: list[dict[str, Any]],
@@ -381,16 +418,19 @@ def grade_code_submission(
     ratio = passed / max(1, len(cases))
     gaming_suspected = False
     ast_feat = _AST_GATE.inspect(code, allow_global=True).features
+    has_control_or_io = bool(
+        ast_feat.uses_input
+        or ast_feat.has_for
+        or ast_feat.has_while
+        or ast_feat.has_if
+        or bool(ast_feat.defined_functions)
+    )
     is_static_hardcode = (
-        len(cases) >= 2
-        and passed > 0
-        and passed < len(cases)
-        and not (
-            ast_feat.uses_input
-            or ast_feat.has_for
-            or ast_feat.has_while
-            or ast_feat.has_if
-            or bool(ast_feat.defined_functions)
+        passed > 0
+        and not has_control_or_io
+        and (
+            (len(cases) >= 2 and passed < len(cases))
+            or (hidden_total == 0 and _is_pure_literal_print_hardcode(code))
         )
     )
     if (include_hidden and hidden_total > 0 and hidden_passed == 0 and passed > 0) or is_static_hardcode:

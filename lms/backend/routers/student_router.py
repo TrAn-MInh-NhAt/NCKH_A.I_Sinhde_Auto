@@ -583,21 +583,29 @@ def get_attempt_result(
     att = db.query(Attempt).filter(Attempt.id == attempt_id, Attempt.student_id == current_user.id).first()
     if not att:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài làm.")
+
+    assign = att.assignment
+    all_my_atts = (
+        db.query(Attempt)
+        .filter(Attempt.assignment_id == assign.id, Attempt.student_id == current_user.id)
+        .all()
+    )
+    for other_att in all_my_atts:
+        _finalize_attempt_if_expired(db, other_att)
     if att.status == "IN_PROGRESS":
         raise HTTPException(status_code=400, detail="Bài làm chưa được nộp.")
 
-    assign = att.assignment
     mode = (assign.show_result_mode or "AFTER_CLOSE").upper()
     now = utcnow()
-    used_attempts = (
-        db.query(Attempt)
-        .filter(Attempt.assignment_id == assign.id, Attempt.student_id == current_user.id)
-        .count()
-    )
+    completed_attempts = sum(1 for x in all_my_atts if x.status != "IN_PROGRESS")
+    has_active_attempt = any(x.status == "IN_PROGRESS" for x in all_my_atts)
+    used_attempts = completed_attempts
     max_attempts = max(1, int(assign.max_attempts or 1))
-    has_remaining_attempts = (used_attempts < max_attempts) and (now < assign.close_at)
+    is_before_close = (assign.close_at is None) or (now < assign.close_at)
+    has_remaining_attempts = has_active_attempt or ((completed_attempts < max_attempts) and is_before_close)
     can_show_detail = (
-        (mode == "IMMEDIATE") or (mode == "AFTER_CLOSE" and now >= assign.close_at)
+        (mode == "IMMEDIATE")
+        or (mode == "AFTER_CLOSE" and assign.close_at is not None and now >= assign.close_at)
     ) and (not has_remaining_attempts)
 
     q_order: list[int] = json.loads(att.question_order_json or "[]")
@@ -659,10 +667,14 @@ def get_attempt_result(
             })
         items.append(row)
 
-    nlc_summary = [
-        {"code": c, "avg_pct": round(sum(v) / len(v) * 100, 1)}
-        for c, v in sorted(nlc_acc.items())
-    ]
+    nlc_summary = (
+        [
+            {"code": c, "avg_pct": round(sum(v) / len(v) * 100, 1)}
+            for c, v in sorted(nlc_acc.items())
+        ]
+        if can_show_detail
+        else []
+    )
 
     return {
         "attempt": {
@@ -681,7 +693,7 @@ def get_attempt_result(
         "has_remaining_attempts": has_remaining_attempts,
         "used_attempts": used_attempts,
         "max_attempts": max_attempts,
-        "close_at": assign.close_at.isoformat(),
+        "close_at": assign.close_at.isoformat() if assign.close_at else None,
         "nlc_summary": nlc_summary,
         "items": items,
     }
