@@ -77,16 +77,53 @@ def generate_practice_item(
     lesson_code: str = Query(default="Bài 19"),
     cognitive_level: str = Query(default="TH"),
     q_type: str = Query(default="MCQ"),
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
 ):
-    try:
-        return build_quick_practice_question(
-            lesson=lesson_code,
-            cognitive_level=cognitive_level.upper(),
+    """
+    Endpoint tương thích ngược đã được nâng cấp bảo mật qua `Vault B` Socratic:
+    - Chặn 100% lỗi lộ đáp án plaintext xuống trình duyệt trước khi làm bài.
+    - Chặn 100% lỗi tráo bài học ngầm (`Bài 31 -> Bài 26`).
+    """
+    from student_module.api.lms_bridge_router import (
+        SocraticStartRequest,
+        start_socratic_session,
+    )
+
+    started = start_socratic_session(
+        SocraticStartRequest(
+            lesson_code=lesson_code,
             q_type=q_type.upper(),
-        )
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Không sinh được câu tự luyện: {exc}")
+            cognitive_level=cognitive_level.upper(),
+            force_new=True,
+        ),
+        current_user=current_user,
+    )
+    pub = started["item"]
+    q_public: dict = {}
+    if pub["loai_cau_hoi"] == "MCQ":
+        q_public = {"cau_hoi": pub["stem"], **dict(pub.get("choices") or {})}
+    elif pub["loai_cau_hoi"] == "TRUE_FALSE":
+        q_public = {
+            "cau_hoi_chung": pub["stem"],
+            **{k: {"menh_de": v} for k, v in (pub.get("tf_statements") or {}).items()},
+        }
+    elif pub["loai_cau_hoi"] == "SHORT_ANSWER":
+        q_public = {"cau_hoi": pub["stem"]}
+    else:
+        q_public = {
+            "tinh_huong": pub.get("tinh_huong", ""),
+            "yeu_cau_hoc_sinh": pub.get("yeu_cau_hoc_sinh", ""),
+            "visible_tests": pub.get("visible_tests", []),
+        }
+    return {
+        "lesson": pub["bai_hoc"],
+        "q_type": pub["loai_cau_hoi"],
+        "cognitive_level": pub["muc_do"],
+        "blueprint_id": pub["blueprint_id"],
+        "content_uid": pub["content_uid"],
+        "session_id": started["session"]["session_id"],
+        "question_json": q_public,
+    }
 
 
 @router.post("/practice/submit")
@@ -95,17 +132,14 @@ def submit_practice_log(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    log = PracticeLog(
-        student_id=current_user.id,
-        lesson_code=payload.lesson_code.strip(),
-        cognitive_level=payload.cognitive_level.strip().upper(),
-        q_type=payload.q_type.strip().upper(),
-        is_correct=bool(payload.is_correct),
-        score=float(payload.score),
+    """
+    Khóa lỗ hổng giả mạo điểm từ Client (Client-Side Score Spoofing):
+    Bắt buộc chấm qua `/api/socratic/session/submit` có kiểm chứng đáp án ở Server.
+    """
+    raise HTTPException(
+        status_code=400,
+        detail="Endpoint ghi điểm trực tiếp từ client đã bị khóa bảo mật. Vui lòng nộp bài qua /api/socratic/session/submit để chấm kiểm chứng ở Server.",
     )
-    db.add(log)
-    db.commit()
-    return {"ok": True, "log_id": log.id}
 
 
 @router.post("/run-code")

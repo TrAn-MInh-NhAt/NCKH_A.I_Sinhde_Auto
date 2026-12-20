@@ -264,6 +264,20 @@ def _is_gid_encoded_span(font_name: str, text: str, line_has_gid_arial: bool = F
     return False
 
 
+def _clean_sgk_glyph_artifacts(text: str) -> str:
+    """Hậu kiểm lọc nhiễu mã hóa Glyph-ID còn sót ở sơ đồ khối / bảng toán tử SGK (VD: '6DL' -> 'Sai' tr.102)."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"\b6DL\b", "Sai", str(text))
+    cleaned = re.sub(r"\bBÀI(\d{1,2})\b", r"BÀI \1", cleaned)
+    cleaned = re.sub(
+        r"nhỏ hơn\s*!\s*lớn hơn(?:[^.\n]{0,65}khác nhau)?",
+        "< (nhỏ hơn), > (lớn hơn), == (bằng nhau), <= (nhỏ hơn hoặc bằng), >= (lớn hơn hoặc bằng), != (khác nhau)",
+        cleaned,
+    )
+    return cleaned
+
+
 def decode_sgk_page(page: pymupdf.Page) -> str:
     """Giải mã trọn vẹn 1 trang SGK Tin học 10 KNTT (cả văn bản tiếng Việt lẫn mã nguồn Python)."""
     lines_out: list[str] = []
@@ -308,10 +322,17 @@ def decode_sgk_page(page: pymupdf.Page) -> str:
                 else:
                     parts.append(t)
 
-            line_str = _normalize_vietnamese_text("".join(parts))
-            line_str = re.sub(r"[ \t]+", " ", line_str).strip()
+            has_consolas_code = any(s["font"].startswith("Consolas") for s in spans)
+            line_str = _clean_sgk_glyph_artifacts(_normalize_vietnamese_text("".join(parts)))
+            if has_consolas_code:
+                m_indent = re.match(r"^[ \t]+", line_str)
+                lead = m_indent.group(0).replace("\t", "    ") if m_indent else ""
+                body = re.sub(r"[ \t]+", " ", line_str.strip())
+                line_str = f"{lead}{body}" if body else ""
+            else:
+                line_str = re.sub(r"[ \t]+", " ", line_str).strip()
             # Lọc bỏ dòng chỉ chứa số trang đứng một mình ở chân trang
-            if line_str and not re.fullmatch(r"\d{2,3}", line_str):
+            if line_str and not re.fullmatch(r"\d{2,3}", line_str.strip()):
                 lines_out.append(line_str)
 
     return "\n".join(lines_out)

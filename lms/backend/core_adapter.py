@@ -101,23 +101,70 @@ def get_core_status() -> dict[str, Any]:
     }
 
 
+def _load_legal_presets_from_ma_tran() -> dict[str, dict[str, Any]]:
+    """
+    Đọc động 3 Preset pháp quy chuẩn 10.0 điểm từ `data/ma_tran_de.json`:
+    - `45p` -> `PRESET_1_45PHUT_CV7991` (19 câu, 70% TNKQ / 30% Tự luận — CV 7991/BGDĐT-GDTrH)
+    - `15p` -> `PRESET_2_15PHUT_TT22` (8 câu, 6 MCQ + 2 Đúng/Sai, 0 Tự luận dài — TT 22/2021/TT-BGDĐT)
+    - `tn_thpt` / `50p` -> `PRESET_3_TN_THPT_QD764` (28 câu, 24 MCQ + 4 Đúng/Sai CS/ICT — QĐ 764/QĐ-BGDĐT)
+    """
+    import json
+
+    ma_tran_file = CORE_AI_DIR / "data" / "ma_tran_de.json"
+    out: dict[str, dict[str, Any]] = {}
+    if not ma_tran_file.is_file():
+        return out
+    try:
+        data = json.loads(ma_tran_file.read_text(encoding="utf-8"))
+        for item in data.get("presets_ma_tran_10_diem") or []:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("id") or "").strip().upper()
+            if pid == "PRESET_1_45PHUT_CV7991":
+                out["45p"] = item
+                out["preset_1_45phut_cv7991"] = item
+            elif pid == "PRESET_2_15PHUT_TT22":
+                out["15p"] = item
+                out["preset_2_15phut_tt22"] = item
+            elif pid == "PRESET_3_TN_THPT_QD764":
+                out["tn_thpt"] = item
+                out["50p"] = item
+                out["qd764"] = item
+                out["preset_3_tn_thpt_qd764"] = item
+    except Exception:
+        return {}
+    return out
+
+
 def build_specs_from_preset(
     preset: str,
     lessons: list[str] | None = None,
     counts: dict[str, int] | None = None,
     levels: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, float] | None, int]:
-    """Sinh danh sách specs đầu vào chuẩn cho `assemble_exam` từ Preset hoặc Custom."""
+    """Sinh danh sách specs đầu vào chuẩn pháp quy từ `data/ma_tran_de.json` hoặc Custom."""
     all_lessons = [f"Bài {i}" for i in range(16, 33)]
-    pool = [x.strip() for x in (lessons or []) if x.strip()] or all_lessons
+    custom_lessons = [x.strip() for x in (lessons or []) if x.strip()]
+    pool = custom_lessons or all_lessons
     lv_pool = [x.strip().upper() for x in (levels or []) if x.strip().upper() in ("NB", "TH", "VD")] or ["NB", "TH", "VD"]
 
     p = str(preset or "45p").strip().lower()
-    if p == "15p":
-        cnt = {"MCQ": 12, "TRUE_FALSE": 3, "SHORT_ANSWER": 2, "ESSAY_CODE": 1}
-        points = {"MCQ": 0.25, "TRUE_FALSE": 1.0, "SHORT_ANSWER": 1.0, "ESSAY_CODE": 2.0}
-        duration = 15
-    elif p == "custom" and isinstance(counts, dict):
+    legal_map = _load_legal_presets_from_ma_tran()
+
+    if p != "custom" and p in legal_map:
+        p_obj = legal_map[p]
+        raw_specs = copy.deepcopy(p_obj.get("specs") or [])
+        pts_raw = p_obj.get("diem_theo_loai")
+        points = {str(k): float(v) for k, v in pts_raw.items()} if isinstance(pts_raw, dict) else None
+        dur_str = str(p_obj.get("thoi_gian") or "")
+        duration = 15 if "15" in dur_str else (50 if "50" in dur_str else 45)
+        if custom_lessons:
+            for idx, sp in enumerate(raw_specs):
+                sp["bai_hoc"] = custom_lessons[idx % len(custom_lessons)]
+        if raw_specs:
+            return raw_specs, points, duration
+
+    if p == "custom" and isinstance(counts, dict):
         cnt = {
             "MCQ": max(0, int(counts.get("MCQ", 8))),
             "TRUE_FALSE": max(0, int(counts.get("TRUE_FALSE", 4))),
@@ -126,9 +173,17 @@ def build_specs_from_preset(
         }
         points = None
         duration = 45
+    elif p == "15p":
+        cnt = {"MCQ": 6, "TRUE_FALSE": 2, "SHORT_ANSWER": 0, "ESSAY_CODE": 0}
+        points = {"MCQ": 1.0, "TRUE_FALSE": 2.0, "SHORT_ANSWER": 0.5, "ESSAY_CODE": 1.0}
+        duration = 15
+    elif p in ("tn_thpt", "50p", "qd764"):
+        cnt = {"MCQ": 24, "TRUE_FALSE": 4, "SHORT_ANSWER": 0, "ESSAY_CODE": 0}
+        points = {"MCQ": 0.25, "TRUE_FALSE": 1.0, "SHORT_ANSWER": 0.5, "ESSAY_CODE": 1.0}
+        duration = 50
     else:
-        # 45 phút chuẩn 18 câu = 10.0 điểm (8 MCQ*0.25 + 4 TF*1.0 + 4 SA*0.5 + 2 EC*1.0)
-        cnt = {"MCQ": 8, "TRUE_FALSE": 4, "SHORT_ANSWER": 4, "ESSAY_CODE": 2}
+        # Chuẩn CV 7991 (70% TNKQ / 30% Tự luận): 12 MCQ*0.25 + 4 TF*1.0 + 3 EC*1.0 = 19 câu (10.0đ)
+        cnt = {"MCQ": 12, "TRUE_FALSE": 4, "SHORT_ANSWER": 0, "ESSAY_CODE": 3}
         points = {"MCQ": 0.25, "TRUE_FALSE": 1.0, "SHORT_ANSWER": 0.5, "ESSAY_CODE": 1.0}
         duration = 45
 
@@ -159,13 +214,14 @@ def generate_exam_via_core(
     generation_mode: str = "neuro_symbolic",
     progress_callback=None,
 ) -> dict[str, Any]:
-    """Gọi `core.exam_assembler.assemble_exam` chỉ-đọc (enable_logging=False, giữ lock VRAM)."""
+    """Gọi `core.exam_assembler.assemble_exam` chỉ-đọc (enable_logging=False, giữ lock VRAM liên tiến trình)."""
     if not _ensure_core_loaded():
         raise RuntimeError(f"Không nạp được lõi AI: {_CORE_IMPORT_ERROR}")
 
     from core.exam_assembler import assemble_exam
+    from core.retriever import reentrant_vram_guard
 
-    with _CORE_GPU_LOCK:
+    with _CORE_GPU_LOCK, reentrant_vram_guard():
         return assemble_exam(
             specs=specs,
             enable_logging=False,
@@ -185,13 +241,14 @@ def regenerate_single_question_via_core(
     used_blueprint_ids: set[str] | None = None,
     llm_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Sinh lại riêng 1 câu hỏi chuẩn qua lõi AI (enable_logging=False)."""
+    """Sinh lại riêng 1 câu hỏi chuẩn qua lõi AI (enable_logging=False, khóa VRAM liên tiến trình)."""
     if not _ensure_core_loaded():
         raise RuntimeError(f"Không nạp được lõi AI: {_CORE_IMPORT_ERROR}")
 
     from core.generator import generate_question
+    from core.retriever import reentrant_vram_guard
 
-    with _CORE_GPU_LOCK:
+    with _CORE_GPU_LOCK, reentrant_vram_guard():
         return generate_question(
             bai_hoc=lesson,
             loai_cau_hoi=q_type,
@@ -248,13 +305,40 @@ def parse_uploaded_exam_file(filepath: str) -> list[dict[str, Any]]:
 
 
 def retrieve_sgk_snippets_readonly(lesson: str) -> list[dict[str, str]]:
-    """Truy xuất chỉ-đọc các đoạn trích dẫn SGK từ `chroma_db_v2` (an toàn nếu Ollama tắt)."""
+    """
+    Truy xuất chỉ-đọc các đoạn trích dẫn SGK từ `chroma.sqlite3` qua `SGKStore` 0-VRAM
+    (hoạt động tức thì kể cả khi Ollama tắt, không nạp `chromadb`/`langchain`, tự lọc sạch nhiễu `"6DL" -> "Sai"`).
+    """
+    try:
+        from student_module.config import load_config
+        from student_module.data_access.sgk_store import SGKStore
+        from student_module.schemas.normalizer import clean_sgk_ocr_artifacts
+
+        cfg = load_config(repo_root=CORE_AI_DIR)
+        store = SGKStore(
+            glossary_path=cfg.glossary_path,
+            chroma_sqlite_path=cfg.chroma_sqlite_path,
+        )
+        chunks = store.get_lesson_sgk_chunks(lesson, limit=4)
+        if chunks:
+            return [
+                {
+                    "bai_hoc": str(ch.get("bai_hoc") or lesson),
+                    "trang": str(ch.get("trang") or ""),
+                    "content": clean_sgk_ocr_artifacts(str(ch.get("content") or "").strip()),
+                }
+                for ch in chunks
+            ]
+    except Exception:
+        pass
+
     if not _ensure_core_loaded():
         return []
     try:
-        from core.retriever import retrieve_evidence_package
+        from core.retriever import reentrant_vram_guard, retrieve_evidence_package
+        from student_module.schemas.normalizer import clean_sgk_ocr_artifacts
 
-        with _CORE_GPU_LOCK:
+        with _CORE_GPU_LOCK, reentrant_vram_guard():
             pkg = retrieve_evidence_package(
                 bai_hoc=lesson,
                 loai_cau_hoi="MCQ",
@@ -266,7 +350,7 @@ def retrieve_sgk_snippets_readonly(lesson: str) -> list[dict[str, str]]:
             out.append({
                 "bai_hoc": str(ch.get("bai_hoc") or lesson),
                 "trang": str(ch.get("trang") or ""),
-                "content": str(ch.get("content") or "").strip(),
+                "content": clean_sgk_ocr_artifacts(str(ch.get("content") or "").strip()),
             })
         return out
     except Exception:

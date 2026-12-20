@@ -1,0 +1,32 @@
+services:
+  tinhoc10-lms:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tinhoc10-lms
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - LMS_DISABLE_TUNNEL=1
+      - ANONYMIZED_TELEMETRY=False
+    volumes:
+      - lms_storage:/app/lms/storage
+      - ./data:/app/data
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: tinhoc10-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+      - ./Modelfile:/Modelfile:ro
+
+volumes:
+  lms_storage:
+  ollama_models:

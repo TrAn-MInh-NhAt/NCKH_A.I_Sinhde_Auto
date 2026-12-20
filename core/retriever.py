@@ -76,6 +76,64 @@ def reentrant_vram_guard(timeout_sec: float | None = None):
 VALID_LESSONS = {f"Bài {i}" for i in range(16, 33)}
 VALID_TYPES = {"MCQ", "TRUE_FALSE", "SHORT_ANSWER", "ESSAY_CODE"}
 
+
+class InsufficientEvidenceError(ValueError):
+    """Ngoại lệ từ chối sinh câu hỏi khi truy vấn ngoài phạm vi Chủ đề F hoặc bằng chứng SGK không đủ (Mau 2 §5.2.2)."""
+
+
+_RETRIEVAL_TELEMETRY: dict[str, int] = {
+    "total_calls": 0,
+    "rewrites_triggered": 0,
+    "refusals_triggered": 0,
+}
+
+_OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\bclass\s+[A-Za-z_]\w*|lập\s+trình\s+hướng\s+đối\s+tượng|\boop\b|kế\s+thừa|đa\s+hình", "Lập trình hướng đối tượng (OOP/class) ngoài phạm vi Chủ đề F lớp 10"),
+    (r"\bpandas\b|\bnumpy\b|\btensorflow\b|\bpytorch\b|\bdjango\b|\bflask\b|\bfastapi\b", "Thư viện ngoài chương trình phổ thông lớp 10"),
+    (r"cơ\s+sở\s+dữ\s+liệu\s+sql|\bselect\s+\*\s+from\b|\bjoin\s+table\b", "Cơ sở dữ liệu SQL thuộc chương trình lớp 11"),
+    (r"quy\s+hoạch\s+động|\bdijkstra\b|cây\s+nhị\s+phân\s+tìm\s+kiếm|đồ\s+thị\s+có\s+trọng\s+số", "Thuật toán nâng cao ngoài Chủ đề F Tin học 10"),
+    (r"\basync\s+def\b|\bawait\b|\bmetaclass\b|\bdecorator\b", "Cú pháp bất đồng bộ/nâng cao ngoài SGK Tin học 10"),
+)
+
+_LESSON_CANONICAL_KEYWORDS: dict[str, str] = {
+    "Bài 16": "ngôn ngữ lập trình bậc cao python thông dịch biên dịch print",
+    "Bài 17": "biến lệnh gán phép toán số học biểu thức từ khóa đặt tên biến",
+    "Bài 18": "lệnh vào ra đơn giản input print chuyển kiểu int float str",
+    "Bài 19": "câu lệnh rẽ nhánh if else biểu thức lôgic điều kiện so sánh",
+    "Bài 20": "câu lệnh lặp for vùng giá trị range số lần biết trước",
+    "Bài 21": "câu lệnh lặp while điều kiện lặp vòng lặp vô hạn",
+    "Bài 22": "kiểu dữ liệu danh sách list chỉ số truy cập phần tử append",
+    "Bài 23": "một số lệnh làm việc với dữ liệu danh sách in len insert remove clear",
+    "Bài 24": "xâu kí tự str độ dài xâu len chỉ số xâu in",
+    "Bài 25": "một số lệnh làm việc với xâu kí tự find split join",
+    "Bài 26": "hàm trong python chương trình con def lời gọi hàm",
+    "Bài 27": "tham số của hàm đối số giá trị trả về return",
+    "Bài 28": "phạm vi của biến biến cục bộ biến toàn cục global",
+    "Bài 29": "nhận biết lỗi chương trình syntaxerror runtimeerror lỗi lôgic ngoại lệ",
+    "Bài 30": "kiểm thử và gỡ lỗi chương trình bộ test truy vết biến",
+    "Bài 31": "thực hành viết chương trình đơn giản bài toán tổng hợp",
+    "Bài 32": "ôn tập lập trình python biến rẽ nhánh lặp danh sách xâu hàm",
+}
+
+
+def get_retrieval_telemetry() -> dict[str, int]:
+    """Trả về thống kê số lượt gọi, số lượt Agentic Query-Rewrite và số lượt từ chối Insufficient-Evidence."""
+    return dict(_RETRIEVAL_TELEMETRY)
+
+
+def _clean_sgk_glyph_artifacts(text: str) -> str:
+    """Lọc sạch nhiễu mã hóa Glyph-ID sơ đồ khối / bảng toán tử SGK tr.102 ('6DL' -> 'Sai', 'BÀI19' -> 'BÀI 19')."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"\b6DL\b", "Sai", str(text))
+    cleaned = re.sub(r"\bBÀI(\d{1,2})\b", r"BÀI \1", cleaned)
+    cleaned = re.sub(
+        r"nhỏ hơn\s*!\s*lớn hơn(?:[^.\n]{0,65}khác nhau)?",
+        "< (nhỏ hơn), > (lớn hơn), == (bằng nhau), <= (nhỏ hơn hoặc bằng), >= (lớn hơn hoặc bằng), != (khác nhau)",
+        cleaned,
+    )
+    return cleaned
+
 # Singleton cache (chạy tuần tự, tránh khởi tạo lại kết nối embedding/DB)
 _VECTOR_DB: Any = None
 _GLOSSARY_CACHE: list[dict] | None = None
@@ -210,17 +268,17 @@ def get_exam_matrix() -> dict:
 
 def normalize_lesson_name(bai_hoc: str) -> str:
     """Chuẩn hóa tên bài học về dạng khóa cứng 'Bài 16' .. 'Bài 32' (Chủ đề F)."""
-    m = re.search(r"(?:bài|bai)\s*(\d{2})", bai_hoc.strip(), re.IGNORECASE)
+    m = re.search(r"(?:bài|bai)\s*(\d{1,2})", bai_hoc.strip(), re.IGNORECASE)
     if not m:
         m = re.search(r"\b(1[6-9]|2\d|3[0-2])\b", bai_hoc.strip())
     if not m:
-        raise ValueError(
-            f"Bài học '{bai_hoc}' không hợp lệ. Hệ thống khóa chặt phạm vi Chủ đề F (Bài 16 - Bài 32)."
+        raise InsufficientEvidenceError(
+            f"INSUFFICIENT_EVIDENCE: Bài học '{bai_hoc}' không hợp lệ. Hệ thống khóa chặt phạm vi Chủ đề F (Bài 16 - Bài 32)."
         )
     lesson = f"Bài {int(m.group(1))}"
     if lesson not in VALID_LESSONS:
-        raise ValueError(
-            f"'{lesson}' nằm ngoài phạm vi Chủ đề F Tin học 10 (chỉ cho phép Bài 16 - Bài 32)."
+        raise InsufficientEvidenceError(
+            f"INSUFFICIENT_EVIDENCE: '{lesson}' nằm ngoài phạm vi Chủ đề F Tin học 10 (chỉ cho phép Bài 16 - Bài 32)."
         )
     return lesson
 
@@ -421,6 +479,105 @@ def generate_problem_seed(lesson: str, loai: str) -> dict:
     return {"nhom": "general", "vars": [v1_name, v2_name], "data": [n1, n2], "prompt_hint": seed_text}
 
 
+def _score_evidence_sufficiency(chunks: list[dict], lesson: str, query_focus: str) -> float:
+    """Đánh giá mức độ đầy đủ bằng chứng SGK (0.0 .. 1.0) cho vòng lặp tự kiểm Agentic RAG."""
+    if not chunks:
+        return 0.0
+    joined = " ".join(str(c.get("content", "")).lower() for c in chunks)
+    if len(joined.strip()) < 40:
+        return 0.1
+    focus = query_focus.strip() or _LESSON_CANONICAL_KEYWORDS.get(lesson, lesson)
+    toks = [t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{3,}", focus) if t.lower() not in {"bài", "bai", "python", "trong", "của", "các", "với", "cho"}]
+    if not toks:
+        return 0.85
+    hits = sum(1 for t in set(toks) if t in joined)
+    return round(min(1.0, hits / max(1, min(len(set(toks)), 5))), 3)
+
+
+def agentic_verify_and_rewrite_retrieval(
+    lesson: str,
+    chu_de_chi_tiet: str,
+    fetch_chunks_fn: Any,
+    *,
+    max_rewrites: int = 2,
+    strict_refusal: bool = False,
+) -> tuple[list[dict], dict]:
+    """
+    Vòng lặp Agentic RAG (Tự kiểm bằng chứng -> Viết lại truy vấn tối đa 2 vòng -> Từ chối nếu ngoài phạm vi / thiếu bằng chứng)
+    khớp chính xác Đề cương Mẫu 2 §1, §5.2.2 & Checklist B3.2, B11.2.
+    """
+    _RETRIEVAL_TELEMETRY["total_calls"] += 1
+    detail = str(chu_de_chi_tiet or "").strip()
+
+    for pat, reason in _OUT_OF_SCOPE_PATTERNS:
+        if detail and re.search(pat, detail, flags=re.IGNORECASE):
+            _RETRIEVAL_TELEMETRY["refusals_triggered"] += 1
+            refusal_msg = f"INSUFFICIENT_EVIDENCE: Chủ đề '{detail}' bị từ chối ({reason})."
+            trace = {
+                "enabled": True,
+                "status": "REFUSED_OUT_OF_SCOPE",
+                "refused": True,
+                "refusal_reason": refusal_msg,
+                "rewrite_count": 0,
+                "queries_tried": [f"{lesson} {detail}".strip()],
+                "sufficiency_score": 0.0,
+            }
+            if strict_refusal:
+                raise InsufficientEvidenceError(refusal_msg)
+            return [], trace
+
+    initial_q = f"{lesson} {detail}".strip()
+    queries_tried = [initial_q]
+    best_chunks = fetch_chunks_fn(detail)
+    best_score = _score_evidence_sufficiency(best_chunks, lesson, detail)
+
+    if (not best_chunks or (detail and best_score < 0.45)) and max_rewrites >= 1:
+        canon_kw = _LESSON_CANONICAL_KEYWORDS.get(lesson, "")
+        glossary_kws = " ".join(g.get("thuat_ngu", "") for g in _select_glossary_terms(lesson, initial_q, max_terms=3))
+        rewrite_candidates = [
+            f"{detail} {canon_kw}".strip(),
+            f"{canon_kw} {glossary_kws}".strip(),
+        ]
+        for rw_idx, rw_detail in enumerate(rewrite_candidates[:max_rewrites], 1):
+            if not rw_detail or f"{lesson} {rw_detail}".strip() in queries_tried:
+                continue
+            _RETRIEVAL_TELEMETRY["rewrites_triggered"] += 1
+            queries_tried.append(f"{lesson} {rw_detail}".strip())
+            cand_chunks = fetch_chunks_fn(rw_detail)
+            cand_score = _score_evidence_sufficiency(cand_chunks, lesson, detail or rw_detail)
+            if len(cand_chunks) > len(best_chunks) or cand_score > best_score:
+                best_chunks = cand_chunks
+                best_score = cand_score
+            if best_chunks and best_score >= 0.55:
+                break
+
+    if not best_chunks:
+        _RETRIEVAL_TELEMETRY["refusals_triggered"] += 1
+        refusal_msg = f"INSUFFICIENT_EVIDENCE: Không tìm thấy bằng chứng SGK đủ tin cậy cho '{lesson} {detail}'."
+        trace = {
+            "enabled": True,
+            "status": "INSUFFICIENT_EVIDENCE",
+            "refused": True,
+            "refusal_reason": refusal_msg,
+            "rewrite_count": len(queries_tried) - 1,
+            "queries_tried": queries_tried,
+            "sufficiency_score": 0.0,
+        }
+        if strict_refusal:
+            raise InsufficientEvidenceError(refusal_msg)
+        return [], trace
+
+    return best_chunks, {
+        "enabled": True,
+        "status": "VERIFIED_AFTER_REWRITE" if len(queries_tried) > 1 else "VERIFIED_FIRST_PASS",
+        "refused": False,
+        "refusal_reason": "",
+        "rewrite_count": len(queries_tried) - 1,
+        "queries_tried": queries_tried,
+        "sufficiency_score": best_score,
+    }
+
+
 def retrieve_evidence_package(
     bai_hoc: str,
     loai_cau_hoi: str,
@@ -428,29 +585,42 @@ def retrieve_evidence_package(
     muc_do: str = "TH",
     k_sgk: int = 3,
     max_context_tokens: int = 1150,
+    *,
+    use_glossary: bool = True,
+    enable_agentic: bool = True,
+    strict_refusal: bool = False,
 ) -> dict:
     """
     Truy xuất Evidence Package sạch, khóa cứng theo bai_hoc (Bài 16-32) từ chroma_db_v2,
-    kết hợp thuật ngữ chuẩn SGK (grounded_glossary.json), đúng 1 khuôn mẫu đề (exam_templates.json)
+    tích hợp vòng lặp Agentic Query-Rewrite & Insufficient-Evidence Refusal,
+    kết hợp thuật ngữ chuẩn SGK (có cờ use_glossary tách biến RQ3), đúng 1 khuôn mẫu đề (exam_templates.json)
     và 1 Hạt giống dữ liệu ngẫu nhiên (Problem Seed) để chống trùng lặp.
     """
-    lesson = normalize_lesson_name(bai_hoc)
+    try:
+        lesson = normalize_lesson_name(bai_hoc)
+    except InsufficientEvidenceError:
+        _RETRIEVAL_TELEMETRY["total_calls"] += 1
+        _RETRIEVAL_TELEMETRY["refusals_triggered"] += 1
+        raise
+
     loai = loai_cau_hoi.strip().upper()
     if loai not in VALID_TYPES:
         raise ValueError(f"Dạng câu hỏi '{loai_cau_hoi}' không hợp lệ. Chỉ hỗ trợ: {sorted(VALID_TYPES)}")
 
     query_text = f"{lesson} {chu_de_chi_tiet}".strip()
 
-    # 1. Truy xuất SGK khóa cứng theo nguon=SGK_Tin10_KNTT và bai_hoc=lesson (có cache theo lesson + chi_tiet)
-    sgk_cache_key = (lesson, chu_de_chi_tiet.strip(), k_sgk)
-    if sgk_cache_key in _SGK_CHUNK_CACHE:
-        sgk_chunks = [dict(c) for c in _SGK_CHUNK_CACHE[sgk_cache_key]]
-    else:
+    def _fetch_sgk_for_detail(detail_query: str) -> list[dict]:
+        q_clean = detail_query.strip()
+        q_full = f"{lesson} {q_clean}".strip()
+        sgk_cache_key = (lesson, q_clean, k_sgk)
+        if sgk_cache_key in _SGK_CHUNK_CACHE:
+            return [dict(c) for c in _SGK_CHUNK_CACHE[sgk_cache_key]]
+
         db = _get_vector_db()
         sgk_filter = {"$and": [{"nguon": "SGK_Tin10_KNTT"}, {"bai_hoc": lesson}]}
-        sgk_chunks = []
+        chunks_found: list[dict] = []
         # Khi không có từ khóa phụ (preset ma trận), lấy trực tiếp chunk khóa bài từ ChromaDB (0ms embedding, tránh đổi VRAM)
-        if db is not None and not chu_de_chi_tiet.strip():
+        if db is not None and not q_clean:
             try:
                 raw_got = db._collection.get(where=sgk_filter, limit=k_sgk, include=["documents", "metadatas"])
                 docs_list = raw_got.get("documents") or []
@@ -458,41 +628,70 @@ def retrieve_evidence_package(
                 for doc_txt, meta in zip(docs_list, metas_list):
                     m_obj = meta if isinstance(meta, dict) else {}
                     if doc_txt and str(doc_txt).strip():
-                        sgk_chunks.append({
+                        chunks_found.append({
                             "bai_hoc": m_obj.get("bai_hoc", lesson),
                             "trang": m_obj.get("trang", ""),
-                            "content": str(doc_txt).strip(),
+                            "content": _clean_sgk_glyph_artifacts(str(doc_txt).strip()),
                         })
             except Exception:
-                sgk_chunks = []
+                chunks_found = []
 
-        if not sgk_chunks and db is not None:
+        if not chunks_found and db is not None:
             try:
                 with reentrant_vram_guard():
-                    sgk_raw_docs = db.similarity_search(query_text, k=k_sgk, filter=sgk_filter)
-                sgk_chunks = [
+                    sgk_raw_docs = db.similarity_search(q_full, k=k_sgk, filter=sgk_filter)
+                chunks_found = [
                     {
                         "bai_hoc": d.metadata.get("bai_hoc", lesson),
                         "trang": d.metadata.get("trang", ""),
-                        "content": d.page_content.strip(),
+                        "content": _clean_sgk_glyph_artifacts(d.page_content.strip()),
                     }
                     for d in sgk_raw_docs
                 ]
             except Exception:
-                sgk_chunks = []
+                chunks_found = []
 
-        if not sgk_chunks:
-            sgk_chunks = _query_chroma_sqlite_readonly(
+        if not chunks_found:
+            raw_sqlite = _query_chroma_sqlite_readonly(
                 nguon="SGK_Tin10_KNTT",
                 bai_hoc=lesson,
-                query_text=chu_de_chi_tiet,
+                query_text=q_clean,
                 limit=k_sgk,
             )
-        if sgk_chunks:
-            _SGK_CHUNK_CACHE[sgk_cache_key] = [dict(c) for c in sgk_chunks]
+            chunks_found = [
+                {
+                    **c,
+                    "content": _clean_sgk_glyph_artifacts(c.get("content", "")),
+                }
+                for c in raw_sqlite
+            ]
+        if chunks_found:
+            _SGK_CHUNK_CACHE[sgk_cache_key] = [dict(c) for c in chunks_found]
+        return chunks_found
 
-    # 2. Tra thuật ngữ chuẩn SGK + 1 khuôn mẫu đề + năng lực NLc + Hạt giống dữ liệu (Problem Seed)
-    glossary_terms = _select_glossary_terms(lesson, query_text, max_terms=3)
+    # 1. Truy xuất SGK khóa cứng theo bài học kèm tự kiểm Agentic Query-Rewrite & Refusal
+    if enable_agentic:
+        sgk_chunks, agentic_trace = agentic_verify_and_rewrite_retrieval(
+            lesson=lesson,
+            chu_de_chi_tiet=chu_de_chi_tiet,
+            fetch_chunks_fn=_fetch_sgk_for_detail,
+            max_rewrites=2,
+            strict_refusal=strict_refusal,
+        )
+    else:
+        sgk_chunks = _fetch_sgk_for_detail(chu_de_chi_tiet)
+        agentic_trace = {
+            "enabled": False,
+            "status": "BYPASSED",
+            "refused": False,
+            "refusal_reason": "",
+            "rewrite_count": 0,
+            "queries_tried": [query_text],
+            "sufficiency_score": _score_evidence_sufficiency(sgk_chunks, lesson, chu_de_chi_tiet),
+        }
+
+    # 2. Tra thuật ngữ chuẩn SGK (hỗ trợ bật/tắt use_glossary tách biến độc lập RQ3) + 1 khuôn mẫu đề + NLc + Problem Seed
+    glossary_terms = _select_glossary_terms(lesson, query_text, max_terms=3) if use_glossary else []
     exam_template = _select_single_template(loai)
     nlc_indicators, thang_diem = _get_nlc_and_scoring(lesson, loai)
     problem_seed = generate_problem_seed(lesson, loai)
@@ -587,6 +786,8 @@ def retrieve_evidence_package(
         "nlc_indicators": nlc_indicators,
         "thang_diem": thang_diem,
         "problem_seed": problem_seed,
+        "use_glossary": bool(use_glossary),
+        "agentic_trace": agentic_trace,
         "formatted_context": formatted_context,
         "estimated_context_tokens": estimate_tokens(formatted_context),
     }

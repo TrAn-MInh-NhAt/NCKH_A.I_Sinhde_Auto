@@ -1,0 +1,17 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.git/
+.env
+.secret_key
+lms/storage/*.db
+lms/storage/*.db-wal
+lms/storage/*.db-shm
+lms/storage/.secret_key
+lms/tools/
+tools/*.exe
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/.gpu_vram.lock

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kho học liệu &amp; Tự luyện Bài 16–32 – TinHoc10 LMS</title>
+  <title>Kho học liệu &amp; Gia sư Socratic Bài 16–32 – TinHoc10 LMS</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:wght@700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
@@ -11,6 +11,41 @@
   <link rel="stylesheet" href="/static/css/layout.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
   <link rel="stylesheet" href="/static/css/exam.css" />
+  <style>
+    .socratic-stepper {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1.5px solid var(--border-soft);
+      margin-bottom: 12px;
+      font-size: 12.5px;
+    }
+    .socratic-chat-box {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .socratic-bubble {
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border-strong);
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+    .socratic-bubble.tutor {
+      background: var(--tint-indigo, rgba(90, 82, 255, 0.07));
+    }
+    .socratic-bubble.student {
+      background: var(--bg-subtle);
+      align-self: flex-end;
+      max-width: 88%;
+    }
+  </style>
 </head>
 <body>
   <div class="app-shell">
@@ -18,13 +53,14 @@
     <main class="page-wrap">
       <div class="page-header">
         <div>
-          <h1 class="page-title">Kho học liệu &amp; Tự luyện Chủ đề F (Bài 16–32)</h1>
-          <p class="page-subtitle">Đọc tóm tắt trọng tâm SGK Kết nối tri thức, chạy thử mã Python mẫu an toàn và luyện tập theo mức NB / TH / VD.</p>
+          <h1 class="page-title">Kho học liệu &amp; Gia sư Socratic 3 Tầng (Bài 16–32)</h1>
+          <p class="page-subtitle">Đọc tóm tắt trọng tâm SGK Kết nối tri thức, chạy thử mã Python trong Sandbox 4 lớp và luyện tập đủ 4 dạng đề cùng Gia sư Socratic chống lộ đáp án.</p>
         </div>
+        <a class="btn" href="/student">Xem Bản đồ nhiệt Năng lực Elo</a>
       </div>
 
       <div class="split-2">
-        <aside class="card" style="max-height:76vh; overflow-y:auto;">
+        <aside class="card" style="max-height:82vh; overflow-y:auto;">
           <div class="card-title" style="margin-bottom:10px;">17 Bài học Chủ đề F</div>
           <div id="lesson-list">Đang tải...</div>
         </aside>
@@ -33,23 +69,30 @@
           <div id="lesson-detail-card" class="card" style="margin-bottom:16px;">Đang tải nội dung bài học...</div>
 
           <div class="card card-featured">
-            <div class="card-header">
-              <h2 class="card-title">Luyện tập nhanh kiểm chứng Sandbox</h2>
-              <div class="inline-actions">
-                <select id="pr-level" class="form-select" style="width:110px;">
+            <div class="card-header" style="flex-wrap:wrap;">
+              <div>
+                <h2 class="card-title">Phòng Luyện tập Gia sư Socratic (Vault B Đã Kiểm Duyệt)</h2>
+                <div id="catalog-hint" class="muted" style="font-size:12px; margin-top:2px;">Đang đồng bộ danh mục câu hỏi...</div>
+              </div>
+              <div class="inline-actions" style="flex-wrap:wrap;">
+                <select id="pr-level" class="form-select" style="width:115px;">
                   <option value="NB">Mức NB</option>
                   <option value="TH" selected>Mức TH</option>
                   <option value="VD">Mức VD</option>
                 </select>
-                <select id="pr-type" class="form-select" style="width:150px;">
+                <select id="pr-type" class="form-select" style="width:185px;">
                   <option value="MCQ">Trắc nghiệm MCQ</option>
+                  <option value="TRUE_FALSE">Đúng / Sai (4 ý)</option>
                   <option value="SHORT_ANSWER">Trả lời ngắn</option>
-                  <option value="TRUE_FALSE">Đúng / Sai</option>
+                  <option value="ESSAY_CODE">Tự luận Code Python</option>
                 </select>
                 <button id="btn-new-practice" class="btn btn-primary btn-sm" type="button">Lấy câu mới</button>
               </div>
             </div>
-            <div id="practice-box" class="muted">Bấm <strong>Lấy câu mới</strong> để nhận 1 câu hỏi đã kiểm chứng toán học/Sandbox cho bài học đang chọn.</div>
+
+            <div id="practice-box" class="muted">
+              Bấm <strong>Lấy câu mới</strong> để bắt đầu phiên luyện tập Socratic `S0–S6` (có cổng <code>Attempt-Gating</code> và kiểm chứng <code>SubprocessSandbox</code>).
+            </div>
           </div>
         </section>
       </div>
@@ -58,14 +101,83 @@
   </div>
 
   <script type="module">
-    import { apiFetch, esc, showToast } from "/static/js/api.js";
+    import { apiFetch, esc, renderQuestionStemHtml, renderSafeInlineMd, showToast } from "/static/js/api.js";
     import { mountAppShell } from "/static/js/shell.js";
+
+    const TYPE_LABELS = {
+      MCQ: "Trắc nghiệm MCQ",
+      TRUE_FALSE: "Đúng / Sai (4 ý)",
+      SHORT_ANSWER: "Trả lời ngắn",
+      ESSAY_CODE: "Tự luận Code Python",
+    };
+
+    const STATE_LABELS = {
+      S0_UNATTEMPTED: "S0 · Chưa nộp lần đầu (Khóa gợi ý — hãy tự suy nghĩ trước)",
+      S1_ELIGIBLE_TIER1: "S1 · Đủ điều kiện mở Gợi ý Tầng 1 (Định hướng khái niệm)",
+      S2_TIER1_SHOWN: "S2 · Đã xem Gợi ý Tầng 1 (Hãy sửa bài & nộp lại để mở Tầng 2)",
+      S3_ELIGIBLE_TIER2: "S3 · Đủ điều kiện mở Gợi ý Tầng 2 (Khoanh vùng lỗi)",
+      S4_TIER2_SHOWN: "S4 · Đã xem Gợi ý Tầng 2 (Có thể hỏi khái niệm SGK hoặc sửa bài nộp lại)",
+      S5_ELIGIBLE_TIER3: "S5 · Đủ điều kiện mở Tầng 3 (Lời giải chuẩn + Bài tập tương đương)",
+      S6_TIER3_VERIFIED_REVEAL: "S6 · Đã mở Lời giải Tầng 3 (λ = 0.00 — Hãy làm Bài tập tương đương)",
+      S_SOLVED_INDEPENDENT: "Hoàn thành độc lập (λ = 1.00 — Không cần gợi ý)",
+      S_SOLVED_ASSISTED_T1: "Hoàn thành có Gợi ý Tầng 1 (λ = 0.75)",
+      S_SOLVED_ASSISTED_T2: "Hoàn thành có Gợi ý Tầng 2 (λ = 0.45)",
+    };
 
     const user = await mountAppShell(["STUDENT", "TEACHER", "ADMIN"]);
     let currentLesson = "Bài 19";
+    let catalogByLesson = {};
+    let activeItem = null;
+    let activeSession = null;
+    let activeUiHints = null;
+    let activeSolution = null;
+    let questionOpenedAtMs = 0;
+    let draftAnswer = {};
+
+    function syncTypeDropdownForLesson(lessonCode) {
+      const info = catalogByLesson[lessonCode];
+      const sel = document.getElementById("pr-type");
+      const hintEl = document.getElementById("catalog-hint");
+      if (!info) return;
+
+      const byType = info.by_type || {};
+      let firstAvailable = null;
+      Array.from(sel.options).forEach((opt) => {
+        const cnt = Number(byType[opt.value] || 0);
+        opt.textContent = `${TYPE_LABELS[opt.value] || opt.value} (${cnt})`;
+        opt.disabled = cnt <= 0;
+        if (cnt > 0 && !firstAvailable) firstAvailable = opt.value;
+      });
+      if (sel.selectedOptions[0]?.disabled && firstAvailable) {
+        sel.value = firstAvailable;
+      }
+      const availLabels = (info.available_types || []).map((t) => TYPE_LABELS[t] || t).join(", ");
+      hintEl.innerHTML = `${esc(lessonCode)} có <strong>${info.total_items}</strong> câu đã kiểm duyệt (${esc(availLabels || "chưa có câu hỏi")}).`;
+    }
+
+    async function refreshLessonList(activeCode) {
+      const listRes = await apiFetch("/api/study/lessons");
+      const listBox = document.getElementById("lesson-list");
+      listBox.innerHTML = listRes.lessons.map((l) => {
+        const isCur = l.lesson_code === activeCode;
+        return `
+          <button class="btn ${isCur ? "btn-primary" : ""}" data-lesson="${esc(l.lesson_code)}" style="width:100%; justify-content:space-between; margin-bottom:6px; text-align:left;" type="button">
+            <span><strong>${esc(l.lesson_code)}</strong> · ${esc(l.title.slice(0, 26))}${l.title.length > 26 ? "…" : ""}</span>
+            <span class="badge" title="Số lượt đã luyện tập">${l.practiced_count}</span>
+          </button>
+        `;
+      }).join("");
+      listBox.querySelectorAll("[data-lesson]").forEach((b) => {
+        b.onclick = async () => {
+          await loadLessonDetail(b.dataset.lesson, false);
+          await refreshLessonList(b.dataset.lesson);
+        };
+      });
+    }
 
     async function loadLessonDetail(code, withSgk = false) {
       currentLesson = code;
+      syncTypeDropdownForLesson(code);
       const d = await apiFetch(`/api/study/lessons/${encodeURIComponent(code)}?include_sgk=${withSgk}`);
       document.getElementById("lesson-detail-card").innerHTML = `
         <div class="card-header">
@@ -76,20 +188,20 @@
           </div>
           <button id="btn-load-sgk" class="btn btn-sm" type="button">Trích dẫn SGK gốc</button>
         </div>
-        <p style="margin-top:0;">${esc(d.summary_md)}</p>
-        <div class="inline-actions" style="margin-bottom:12px;">
+        <div style="margin-top:0; margin-bottom:12px; line-height:1.6;">${renderSafeInlineMd(d.summary_md)}</div>
+        <div class="inline-actions" style="margin-bottom:12px; flex-wrap:wrap;">
           ${(d.key_concepts || []).map((k) => `<span class="badge">${esc(k)}</span>`).join("")}
         </div>
-        <div class="card-title" style="font-size:13.5px; margin-bottom:6px;">Ví dụ Python chạy trực tiếp</div>
-        <textarea id="study-code" class="code-textarea" style="min-height:110px; border:1.5px solid var(--border-strong); border-radius:8px;">${esc(d.sample_code || "")}</textarea>
+        <div class="card-title" style="font-size:13.5px; margin-bottom:6px;">Ví dụ Python chạy trực tiếp (Sandbox 4 lớp · 128MB RAM)</div>
+        <textarea id="study-code" class="code-textarea" spellcheck="false" style="min-height:115px; border:1.5px solid var(--border-strong); border-radius:8px; white-space:pre; tab-size:4;">${esc(d.sample_code || "")}</textarea>
         <div class="inline-actions" style="margin-top:8px;">
           <button id="btn-run-sample" class="btn btn-emerald btn-sm" type="button">Chạy thử ví dụ</button>
         </div>
-        <div id="sample-out" class="code-output-box" style="display:none;"></div>
+        <div id="sample-out" class="code-output-box" style="display:none; white-space:pre-wrap;"></div>
         ${(d.sgk_snippets || []).length ? `
           <div class="alert alert-info" style="margin-top:12px;">
-            <strong>Trích dẫn từ kho SGK Kết nối tri thức:</strong>
-            ${d.sgk_snippets.map((s) => `<div style="margin-top:6px; font-size:13px;">[Trang ${esc(s.trang || "?")}] ${esc(s.content)}</div>`).join("")}
+            <strong>Trích dẫn từ kho SGK Kết nối tri thức (Đã lọc nhiễu Glyph-ID):</strong>
+            ${d.sgk_snippets.map((s) => `<div style="margin-top:6px; font-size:13px; white-space:pre-wrap;">[Trang ${esc(s.trang || "?")}] ${renderSafeInlineMd(s.content)}</div>`).join("")}
           </div>
         ` : ""}
       `;
@@ -97,120 +209,405 @@
       document.getElementById("btn-run-sample").onclick = async () => {
         const out = document.getElementById("sample-out");
         out.style.display = "block";
-        out.textContent = "Đang chạy trong Sandbox cô lập...";
-        const res = await apiFetch("/api/study/run-code", {
-          method: "POST",
-          body: { code: document.getElementById("study-code").value, stdin: "" },
-        });
-        out.textContent = res.ok ? `Output (${res.elapsed_ms}ms):\n${res.stdout || "(không có stdout)"}` : `[${res.status}] ${res.stderr}`;
+        out.textContent = "Đang thực thi trong SubprocessSandbox 4 lớp...";
+        try {
+          const res = await apiFetch("/api/socratic/sandbox/run", {
+            method: "POST",
+            body: { code: document.getElementById("study-code").value, stdin: "" },
+          });
+          out.textContent = res.ok
+            ? `Output (${res.elapsed_ms}ms):\n${res.stdout || "(không có stdout)"}`
+            : `[${res.status}] ${res.stderr}`;
+        } catch (err) {
+          out.textContent = err.message;
+        }
       };
     }
 
-    async function loadPracticeQuestion() {
+    function updateCodeGutter(ta, gutter) {
+      const lines = (ta.value || "").split("\n").length;
+      gutter.innerHTML = Array.from({ length: Math.max(lines, 8) }, (_, i) => i + 1).join("<br/>");
+    }
+
+    function buildSubmissionFromUI() {
+      if (!activeItem) return null;
+      const qt = activeItem.loai_cau_hoi;
+      if (qt === "MCQ") return { answer: draftAnswer.mcq || "" };
+      if (qt === "SHORT_ANSWER") return { answer: document.getElementById("soc-sa-input")?.value ?? "" };
+      if (qt === "TRUE_FALSE") {
+        const tfMap = {};
+        for (const k of ["a", "b", "c", "d"]) {
+          const checked = document.querySelector(`input[name="soc_tf_${k}"]:checked`);
+          if (checked) tfMap[k] = checked.value;
+        }
+        return tfMap;
+      }
+      return document.getElementById("soc-code-editor")?.value ?? "";
+    }
+
+    function renderDiagnosisBanner(diag, feedbackMsg, gateRejected) {
+      if (!diag && !feedbackMsg) return "";
+      if (gateRejected) {
+        return `<div class="alert alert-warn" style="margin-top:10px;"><strong>Cổng Sư phạm Attempt-Gating:</strong> ${renderSafeInlineMd(feedbackMsg || diag?.sanitized_error_msg || "")}</div>`;
+      }
+      if (!diag) return "";
+      const isPass = diag.status === "PASS" && Number(diag.raw_score || 0) >= 0.999;
+      const cls = isPass ? "alert-success" : "alert-error";
+      const visibleDiffHtml = (diag.visible_diffs || []).length
+        ? `<div style="margin-top:6px; font-size:12.5px;" class="mono">` +
+          diag.visible_diffs.map((vd) =>
+            `<div>[${esc(vd.status)}] ${esc(vd.test_name)}: input=(${esc(vd.input_summary)}) -> actual="${esc(vd.actual_output)}" | expected="${esc(vd.expected_output)}"</div>`
+          ).join("") +
+          `</div>`
+        : "";
+      const rubricWarn = (diag.ast_rubric_violations || []).length
+        ? `<div style="margin-top:4px; font-size:12.5px;">Lưu ý cấu trúc AST: ${esc(diag.ast_rubric_violations.join("; "))}</div>`
+        : "";
+      return `
+        <div class="alert ${cls}" style="margin-top:10px;">
+          <strong>Trạng thái chấm: ${esc(diag.status)} · Điểm chuẩn hóa: ${Math.round(Number(diag.raw_score || 0) * 100)}%</strong>
+          ${feedbackMsg ? `<div style="margin-top:4px;">${renderSafeInlineMd(feedbackMsg)}</div>` : ""}
+          ${diag.sanitized_error_msg && diag.sanitized_error_msg !== feedbackMsg ? `<div style="margin-top:4px;" class="mono">${esc(diag.sanitized_error_msg)}</div>` : ""}
+          ${visibleDiffHtml}
+          ${rubricWarn}
+        </div>
+      `;
+    }
+
+    function renderVerifiedSolutionCard(sol, item) {
+      if (!sol) return "";
+      const qt = item.loai_cau_hoi;
+      let ansHtml = "";
+      if (qt === "MCQ") {
+        ansHtml = `<div><strong>Đáp án đúng:</strong> <span class="badge badge-emerald mono">${esc(sol.dap_an)}</span></div>`;
+      } else if (qt === "SHORT_ANSWER") {
+        ansHtml = `<div><strong>Đáp án chuẩn:</strong> <span class="badge badge-emerald mono">${esc(sol.dap_an_ngan)}</span></div>`;
+      } else if (qt === "TRUE_FALSE") {
+        const tfRows = ["a", "b", "c", "d"].map((k) => {
+          const label = sol.tf_truth_map?.[k] ? "Đúng" : "Sai";
+          const exp = sol.tf_explanations?.[k] || "";
+          return `<div><strong>${k}) ${label}</strong>${exp ? ` — ${renderSafeInlineMd(exp)}` : ""}</div>`;
+        }).join("");
+        ansHtml = `<div><strong>Đáp án 4 mệnh đề:</strong>${tfRows}</div>`;
+      } else if (sol.dap_an_mau) {
+        ansHtml = `
+          <div><strong>Chương trình giải mẫu đã kiểm chứng Sandbox:</strong></div>
+          <pre class="code-block" style="white-space:pre; overflow-x:auto; margin-top:6px; tab-size:4;"><code>${esc(sol.dap_an_mau)}</code></pre>
+        `;
+      }
+      return `
+        <div class="alert alert-info" style="margin-top:12px;">
+          <div style="font-weight:700; margin-bottom:4px;">Lời giải &amp; Căn cứ SGK Mở Khóa Chính Thức</div>
+          ${ansHtml}
+          ${sol.verified_explanation ? `<div style="margin-top:6px; white-space:pre-wrap;"><strong>Giải thích:</strong> ${renderSafeInlineMd(sol.verified_explanation)}</div>` : ""}
+          ${sol.trich_dan_sgk ? `<div class="muted" style="margin-top:6px; font-size:12.5px;"><strong>Trích dẫn SGK:</strong> ${renderSafeInlineMd(sol.trich_dan_sgk)}</div>` : ""}
+        </div>
+      `;
+    }
+
+    function renderSocraticWorkspace(lastFeedback = "", lastGateRejected = false) {
+      const box = document.getElementById("practice-box");
+      if (!activeItem || !activeSession) return;
+      const it = activeItem;
+      const sess = activeSession;
+      const hints = activeUiHints || {};
+      const qt = it.loai_cau_hoi;
+
+      let stemRaw = it.stem || "";
+      if (qt === "ESSAY_CODE") {
+        stemRaw = [it.tinh_huong, it.yeu_cau_hoc_sinh].filter(Boolean).join("\n");
+      }
+
+      let answerControlsHtml = "";
+      if (qt === "MCQ") {
+        answerControlsHtml = ["A", "B", "C", "D"].map((k) => `
+          <button class="mcq-option ${draftAnswer.mcq === k ? "selected" : ""}" style="width:100%; text-align:left; margin-bottom:6px;" data-soc-mcq="${k}" type="button" ${hints.is_terminal ? "disabled" : ""}>
+            <span class="mcq-key">${k}</span>
+            <span>${renderSafeInlineMd(it.choices?.[k] || "")}</span>
+          </button>
+        `).join("");
+      } else if (qt === "SHORT_ANSWER") {
+        answerControlsHtml = `
+          <div class="inline-actions" style="margin-top:8px;">
+            <input id="soc-sa-input" class="form-control mono" style="max-width:280px;" value="${esc(draftAnswer.sa || "")}" placeholder="Nhập giá trị đáp án ngắn..." ${hints.is_terminal ? "disabled" : ""} />
+          </div>
+        `;
+      } else if (qt === "TRUE_FALSE") {
+        const tfDraft = draftAnswer.tf || {};
+        answerControlsHtml = `
+          <table class="tf-table" style="margin-top:8px;">
+            <thead><tr><th style="text-align:left;">Mệnh đề</th><th style="width:80px;">Đúng</th><th style="width:80px;">Sai</th></tr></thead>
+            <tbody>
+              ${["a", "b", "c", "d"].map((k) => `
+                <tr>
+                  <td><strong>${k})</strong> ${renderSafeInlineMd(it.tf_statements?.[k] || "")}</td>
+                  <td style="text-align:center;"><input type="radio" name="soc_tf_${k}" value="Đúng" ${tfDraft[k] === "Đúng" ? "checked" : ""} ${hints.is_terminal ? "disabled" : ""} /></td>
+                  <td style="text-align:center;"><input type="radio" name="soc_tf_${k}" value="Sai" ${tfDraft[k] === "Sai" ? "checked" : ""} ${hints.is_terminal ? "disabled" : ""} /></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      } else {
+        const visHtml = (it.visible_tests || []).map((tc, i) => {
+          const inpSummary = it.grading_mode === "function_call" && it.entry_function
+            ? `${it.entry_function}(${(tc.call_args || []).map((x) => JSON.stringify(x)).join(", ")})`
+            : Object.keys(tc.var_overrides || {}).length
+              ? Object.entries(tc.var_overrides).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")
+              : (tc.stdin || "(mặc định)");
+          const expSummary = it.grading_mode === "function_call"
+            ? JSON.stringify(tc.expected_return)
+            : (tc.expected_stdout ?? "");
+          return `
+            <div class="card" style="padding:8px 12px; margin-top:6px; background:var(--bg-subtle); font-size:12.5px;">
+              <strong>Test mẫu #${i + 1} (${esc(tc.name)})</strong>
+              <div class="mono">Đầu vào: ${esc(inpSummary)} → Kết quả mong đợi: ${esc(expSummary)}</div>
+            </div>
+          `;
+        }).join("");
+        const rubricHtml = (it.public_rubric_summary || []).length
+          ? `<div class="muted" style="font-size:12.5px; margin-top:6px;"><strong>Tiêu chí chấm:</strong> ${(it.public_rubric_summary || []).map((r) => esc(r)).join(" · ")}</div>`
+          : "";
+        answerControlsHtml = `
+          ${visHtml}
+          ${rubricHtml}
+          <div class="code-editor-wrap" style="margin-top:10px;">
+            <div id="soc-code-gutter" class="code-gutter">1</div>
+            <textarea id="soc-code-editor" class="code-textarea" spellcheck="false" style="white-space:pre; tab-size:4;" placeholder="# Viết chương trình Python 3 tại đây (Tab = 4 dấu cách)..." ${hints.is_terminal ? "disabled" : ""}>${esc(draftAnswer.code || "")}</textarea>
+          </div>
+        `;
+      }
+
+      const chatHtml = (sess.messages || []).length
+        ? `<div class="socratic-chat-box">` +
+          sess.messages.map((m) => `
+            <div class="socratic-bubble ${m.role === "student" ? "student" : "tutor"}">
+              <div style="font-size:11.5px; font-weight:700; margin-bottom:4px; opacity:0.8;">
+                ${m.role === "student" ? "Câu hỏi khái niệm của bạn" : `Gia sư Socratic · Gợi ý Tầng ${m.tier}`}
+              </div>
+              <div>${renderQuestionStemHtml(m.text || "")}</div>
+            </div>
+          `).join("") +
+          `</div>`
+        : "";
+
+      box.innerHTML = `
+        <div class="socratic-stepper">
+          <span class="badge badge-indigo">${esc(it.bai_hoc)}</span>
+          <span class="badge">${esc(TYPE_LABELS[qt] || qt)}</span>
+          <span class="badge badge-amber">Mức ${esc(it.muc_do)}</span>
+          <span class="badge">NLc: ${esc((it.chi_bao_NLc || []).join(", ") || "CC4")}</span>
+          <span class="badge badge-emerald">${esc(STATE_LABELS[sess.state] || sess.state)}</span>
+          <span class="mono muted" style="margin-left:auto;">Số lần thử: <strong>${sess.attempt_count}</strong> · Tầng gợi ý mở: <strong>${sess.highest_tier_unlocked}/3</strong></span>
+        </div>
+
+        <div style="font-size:15px; font-weight:500; margin-bottom:10px; color:var(--ink);">
+          ${renderQuestionStemHtml(stemRaw)}
+        </div>
+
+        <div>${answerControlsHtml}</div>
+
+        <div class="inline-actions" style="margin-top:12px; flex-wrap:wrap;">
+          <button id="btn-soc-submit" class="btn btn-emerald btn-sm" type="button" ${hints.can_submit ? "" : "disabled"}>
+            Nộp bài kiểm chứng Server
+          </button>
+          <button id="btn-soc-h1" class="btn btn-sm" type="button" ${hints.can_hint_tier1 ? "" : "disabled"} title="${esc(hints.hint_tier1_reason || "")}">
+            Gợi ý Tầng 1 (Khái niệm · λ=0.75)
+          </button>
+          <button id="btn-soc-h2" class="btn btn-sm" type="button" ${hints.can_hint_tier2 ? "" : "disabled"} title="${esc(hints.hint_tier2_reason || "")}">
+            Gợi ý Tầng 2 (Khoanh lỗi · λ=0.45)
+          </button>
+          <button id="btn-soc-h3" class="btn btn-amber btn-sm" type="button" ${hints.can_hint_tier3 ? "" : "disabled"} title="${esc(hints.hint_tier3_reason || "")}">
+            Mở Tầng 3 (Lời giải chuẩn · λ=0.00)
+          </button>
+          ${hints.can_request_transfer ? `
+            <button id="btn-soc-transfer" class="btn btn-primary btn-sm" type="button">
+              Làm Bài tập biến thể tương đương (Transfer Task)
+            </button>
+          ` : ""}
+        </div>
+
+        ${hints.can_ask_concept ? `
+          <div class="inline-actions" style="margin-top:10px;">
+            <input id="soc-concept-q" class="form-control" placeholder="Hỏi làm rõ khái niệm SGK (còn ${hints.conceptual_remaining} lượt ở Tầng 2, không tiết lộ đáp án)..." />
+            <button id="btn-soc-ask" class="btn btn-sm" type="button">Hỏi Gia sư</button>
+          </div>
+        ` : ""}
+
+        <div id="soc-diag-area">${renderDiagnosisBanner(sess.last_diagnosis, lastFeedback, lastGateRejected)}</div>
+        ${chatHtml}
+        ${renderVerifiedSolutionCard(activeSolution, it)}
+      `;
+
+      // Bind answer inputs
+      if (qt === "MCQ") {
+        box.querySelectorAll("[data-soc-mcq]").forEach((btn) => {
+          btn.onclick = () => {
+            draftAnswer.mcq = btn.dataset.socMcq;
+            renderSocraticWorkspace(lastFeedback, lastGateRejected);
+          };
+        });
+      } else if (qt === "SHORT_ANSWER") {
+        document.getElementById("soc-sa-input")?.addEventListener("input", (e) => {
+          draftAnswer.sa = e.target.value;
+        });
+      } else if (qt === "TRUE_FALSE") {
+        box.querySelectorAll('input[type="radio"]').forEach((rad) => {
+          rad.onchange = () => {
+            const k = rad.name.replace("soc_tf_", "");
+            draftAnswer.tf = { ...(draftAnswer.tf || {}), [k]: rad.value };
+          };
+        });
+      } else {
+        const ta = document.getElementById("soc-code-editor");
+        const gutter = document.getElementById("soc-code-gutter");
+        if (ta && gutter) {
+          updateCodeGutter(ta, gutter);
+          ta.addEventListener("input", () => {
+            draftAnswer.code = ta.value;
+            updateCodeGutter(ta, gutter);
+          });
+          ta.addEventListener("keydown", (e) => {
+            if (e.key === "Tab") {
+              e.preventDefault();
+              const s = ta.selectionStart, end = ta.selectionEnd;
+              ta.value = ta.value.slice(0, s) + "    " + ta.value.slice(end);
+              ta.selectionStart = ta.selectionEnd = s + 4;
+              draftAnswer.code = ta.value;
+              updateCodeGutter(ta, gutter);
+            } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              document.getElementById("btn-soc-submit")?.click();
+            }
+          });
+        }
+      }
+
+      // Bind actions
+      document.getElementById("btn-soc-submit")?.addEventListener("click", async () => {
+        const sub = buildSubmissionFromUI();
+        const dwell = questionOpenedAtMs ? Math.max(0.5, (Date.now() - questionOpenedAtMs) / 1000) : 1.0;
+        const btn = document.getElementById("btn-soc-submit");
+        btn.disabled = true;
+        try {
+          const res = await apiFetch("/api/socratic/session/submit", {
+            method: "POST",
+            body: { content_uid: activeItem.content_uid, submission: sub, dwell_sec: Number(dwell.toFixed(2)) },
+          });
+          activeSession = res.session;
+          activeUiHints = res.ui_hints;
+          if (res.verified_solution) activeSolution = res.verified_solution;
+          questionOpenedAtMs = Date.now();
+          renderSocraticWorkspace(res.feedback_message || "", Boolean(res.gate_rejected));
+          if (!res.gate_rejected) {
+            await refreshLessonList(currentLesson);
+          }
+        } catch (err) {
+          btn.disabled = false;
+          showToast(err.message, "error");
+        }
+      });
+
+      for (const tier of [1, 2, 3]) {
+        document.getElementById(`btn-soc-h${tier}`)?.addEventListener("click", async () => {
+          const btn = document.getElementById(`btn-soc-h${tier}`);
+          btn.disabled = true;
+          try {
+            const res = await apiFetch("/api/socratic/session/hint", {
+              method: "POST",
+              body: { content_uid: activeItem.content_uid, target_tier: tier },
+            });
+            activeSession = res.session;
+            activeUiHints = res.ui_hints;
+            if (res.verified_solution) activeSolution = res.verified_solution;
+            renderSocraticWorkspace("", false);
+          } catch (err) {
+            btn.disabled = false;
+            showToast(err.message, "error");
+          }
+        });
+      }
+
+      document.getElementById("btn-soc-ask")?.addEventListener("click", async () => {
+        const qInput = document.getElementById("soc-concept-q");
+        const txt = (qInput?.value || "").trim();
+        if (!txt) return;
+        try {
+          const res = await apiFetch("/api/socratic/session/ask-concept", {
+            method: "POST",
+            body: { content_uid: activeItem.content_uid, question_text: txt },
+          });
+          activeSession = res.session;
+          activeUiHints = res.ui_hints;
+          renderSocraticWorkspace("", false);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+
+      document.getElementById("btn-soc-transfer")?.addEventListener("click", async () => {
+        try {
+          const res = await apiFetch("/api/socratic/session/transfer", {
+            method: "POST",
+            body: { content_uid: activeItem.content_uid, start_immediately: true },
+          });
+          activeItem = res.item;
+          activeSession = res.session;
+          activeUiHints = res.ui_hints;
+          activeSolution = null;
+          draftAnswer = {};
+          questionOpenedAtMs = Date.now();
+          showToast("Đã mở Bài tập biến thể tương đương (Transfer Task)!", "success");
+          renderSocraticWorkspace("", false);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    }
+
+    async function loadPracticeQuestion(explicitUid = null) {
       const lv = document.getElementById("pr-level").value;
       const qt = document.getElementById("pr-type").value;
       const box = document.getElementById("practice-box");
-      box.textContent = "Đang sinh câu hỏi tự luyện...";
+      box.textContent = "Đang mở phiên Gia sư Socratic từ Kho Luyện tập Vault B...";
       try {
-        const data = await apiFetch(`/api/study/practice/question?lesson_code=${encodeURIComponent(currentLesson)}&cognitive_level=${lv}&q_type=${qt}`, { method: "POST" });
-        const q = data.question_json || {};
-        if (qt === "MCQ") {
-          box.innerHTML = `
-            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi || "")}</div>
-            ${["A", "B", "C", "D"].map((k) => `<button class="mcq-option" style="width:100%; text-align:left;" data-pick="${k}" type="button"><span class="mcq-key">${k}</span><span>${esc(q[k] || "")}</span></button>`).join("")}
-            <div id="pr-feedback" style="margin-top:10px;"></div>
-          `;
-          box.querySelectorAll("[data-pick]").forEach((b) => {
-            b.onclick = async () => {
-              const ok = b.dataset.pick === String(q.dap_an || "").toUpperCase();
-              document.getElementById("pr-feedback").innerHTML = `
-                <div class="alert ${ok ? "alert-success" : "alert-error"}">
-                  <strong>${ok ? "Chính xác!" : `Chưa đúng. Đáp án chuẩn là ${esc(q.dap_an)}.`}</strong><br/>
-                  ${esc(data.verified_explanation || q.giai_thich || "")}
-                </div>
-              `;
-              await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: ok ? 1 : 0 } });
-            };
-          });
-        } else if (qt === "SHORT_ANSWER") {
-          box.innerHTML = `
-            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi || "")}</div>
-            <div class="inline-actions">
-              <input id="pr-sa-in" class="form-control mono" style="max-width:240px;" placeholder="Nhập đáp án ngắn..." />
-              <button id="pr-sa-check" class="btn btn-emerald btn-sm" type="button">Kiểm tra</button>
-            </div>
-            <div id="pr-feedback" style="margin-top:10px;"></div>
-          `;
-          document.getElementById("pr-sa-check").onclick = async () => {
-            const val = document.getElementById("pr-sa-in").value.trim().toLowerCase();
-            const ans = String(q.dap_an_ngan || "").trim().toLowerCase();
-            const ok = val === ans;
-            document.getElementById("pr-feedback").innerHTML = `
-              <div class="alert ${ok ? "alert-success" : "alert-error"}">
-                <strong>${ok ? "Chính xác!" : `Đáp án đúng là: ${esc(q.dap_an_ngan)}`}</strong><br/>
-                ${esc(data.verified_explanation || q.giai_thich || "")}
-              </div>
-            `;
-            await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: ok ? 1 : 0 } });
-          };
-        } else {
-          box.innerHTML = `
-            <div style="white-space:pre-line; font-weight:600; margin-bottom:10px;">${esc(q.cau_hoi_chung || "")}</div>
-            <table class="tf-table">
-              <thead><tr><th style="text-align:left;">Mệnh đề</th><th>Đúng</th><th>Sai</th></tr></thead>
-              <tbody>
-                ${["a", "b", "c", "d"].map((k) => `
-                  <tr>
-                    <td><strong>${k})</strong> ${esc(q[k]?.menh_de || "")}</td>
-                    <td style="text-align:center;"><input type="radio" name="pr_tf_${k}" value="Đúng" /></td>
-                    <td style="text-align:center;"><input type="radio" name="pr_tf_${k}" value="Sai" /></td>
-                  </tr>
-                `).join("")}
-              </tbody>
-            </table>
-            <button id="pr-tf-check" class="btn btn-emerald btn-sm" style="margin-top:10px;" type="button">Kiểm tra 4 ý</button>
-            <div id="pr-feedback" style="margin-top:10px;"></div>
-          `;
-          document.getElementById("pr-tf-check").onclick = async () => {
-            let matched = 0;
-            const lines = [];
-            for (const k of ["a", "b", "c", "d"]) {
-              const sel = box.querySelector(`input[name="pr_tf_${k}"]:checked`)?.value || "";
-              const corr = q[k]?.dap_an || "";
-              if (sel === corr) matched++;
-              lines.push(`<div><strong>${k}) ${esc(corr)}</strong> — ${esc(data.verified_tf_explanations?.[k] || q[k]?.giai_thich || "")}</div>`);
-            }
-            const ok = matched === 4;
-            document.getElementById("pr-feedback").innerHTML = `
-              <div class="alert ${ok ? "alert-success" : "alert-warn"}">
-                <strong>Đúng ${matched}/4 ý</strong>${lines.join("")}
-              </div>
-            `;
-            await apiFetch("/api/study/practice/submit", { method: "POST", body: { lesson_code: currentLesson, cognitive_level: lv, q_type: qt, is_correct: ok, score: matched / 4 } });
-          };
-        }
+        const res = await apiFetch("/api/socratic/session/start", {
+          method: "POST",
+          body: {
+            lesson_code: currentLesson,
+            q_type: qt,
+            cognitive_level: lv,
+            content_uid: explicitUid || null,
+            force_new: true,
+          },
+        });
+        activeItem = res.item;
+        activeSession = res.session;
+        activeUiHints = res.ui_hints;
+        activeSolution = null;
+        draftAnswer = {};
+        questionOpenedAtMs = Date.now();
+        renderSocraticWorkspace("", false);
       } catch (err) {
-        box.textContent = err.message;
+        box.innerHTML = `<div class="alert alert-warn">${esc(err.message)}</div>`;
         showToast(err.message, "error");
       }
     }
 
     if (user) {
-      const listRes = await apiFetch("/api/study/lessons");
-      const listBox = document.getElementById("lesson-list");
-      listBox.innerHTML = listRes.lessons.map((l) => `
-        <button class="btn" data-lesson="${esc(l.lesson_code)}" style="width:100%; justify-content:space-between; margin-bottom:6px; text-align:left;" type="button">
-          <span><strong>${esc(l.lesson_code)}</strong> · ${esc(l.title.slice(0, 28))}${l.title.length > 28 ? "…" : ""}</span>
-          <span class="badge">${l.practiced_count}</span>
-        </button>
-      `).join("");
-      listBox.querySelectorAll("[data-lesson]").forEach((b) => {
-        b.onclick = () => loadLessonDetail(b.dataset.lesson, false);
-      });
+      const cat = await apiFetch("/api/socratic/catalog");
+      catalogByLesson = Object.fromEntries((cat.lessons || []).map((x) => [x.lesson_code, x]));
 
-      const pref = new URLSearchParams(location.search).get("lesson") || "Bài 19";
-      await loadLessonDetail(pref, false);
-      document.getElementById("btn-new-practice").onclick = loadPracticeQuestion;
+      const params = new URLSearchParams(location.search);
+      const prefLesson = params.get("lesson") || "Bài 19";
+      const prefUid = params.get("uid");
+
+      await loadLessonDetail(prefLesson, false);
+      await refreshLessonList(prefLesson);
+      document.getElementById("btn-new-practice").onclick = () => loadPracticeQuestion(null);
+      if (prefUid) {
+        await loadPracticeQuestion(prefUid);
+      }
     }
   </script>
 </body>

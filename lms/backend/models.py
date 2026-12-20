@@ -113,6 +113,12 @@ class Question(Base):
     explanation = Column(Text, nullable=False, default="")
     sgk_evidence = Column(Text, nullable=False, default="")
     test_cases_json = Column(Text, nullable=False, default="[]")
+    # Telemetry thẩm định Giáo viên (Human-in-the-Loop — tương thích ngược 100% qua auto-migration)
+    review_status = Column(String(24), nullable=False, default="CHO_DUYET")  # CHO_DUYET | DA_DUYET | REVISE | REJECT
+    reject_reason = Column(String(120), nullable=False, default="")
+    edit_distance = Column(Integer, nullable=False, default=0)
+    review_dwell_sec = Column(Float, nullable=False, default=0.0)
+    ai_draft_snapshot_json = Column(Text, nullable=False, default="")
 
     exam = relationship("Exam", back_populates="questions")
 

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from backend.auth import (
     clear_session_cookie,
     get_current_user,
+    get_optional_user,
     hash_password,
     set_session_cookie,
     verify_password,
@@ -33,7 +34,12 @@ def _serialize_user(user: User) -> dict:
 
 
 @router.post("/login")
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
+def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     email = payload.email.strip().lower()
     user = db.query(User).filter(User.email == email).first()
     if not user or not verify_password(payload.password, user.password_hash):
@@ -46,7 +52,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tài khoản đã bị khóa bởi quản trị viên.",
         )
-    set_session_cookie(response, user)
+    set_session_cookie(response, user, request=request)
     return {"ok": True, "user": _serialize_user(user)}
 
 
@@ -57,7 +63,12 @@ def logout(response: Response):
 
 
 @router.post("/register")
-def register_student(payload: RegisterStudentRequest, response: Response, db: Session = Depends(get_db)):
+def register_student(
+    payload: RegisterStudentRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
     email = payload.email.strip().lower()
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=400, detail="Email này đã được đăng ký.")
@@ -81,10 +92,20 @@ def register_student(payload: RegisterStudentRequest, response: Response, db: Se
     db.add(user)
     db.commit()
     db.refresh(user)
-    set_session_cookie(response, user)
+    set_session_cookie(response, user, request=request)
     return {"ok": True, "user": _serialize_user(user)}
 
 
 @router.get("/me")
-def me(current_user: User = Depends(get_current_user)):
-    return {"user": _serialize_user(current_user)}
+def me(
+    optional: bool = False,
+    current_user: User | None = Depends(get_optional_user),
+):
+    if current_user is None:
+        if optional:
+            return {"authenticated": False, "user": None}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Vui lòng đăng nhập để tiếp tục.",
+        )
+    return {"authenticated": True, "user": _serialize_user(current_user)}

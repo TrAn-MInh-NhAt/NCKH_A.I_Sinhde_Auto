@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -59,6 +60,15 @@ app.include_router(student_router.router)
 app.include_router(study_router.router)
 app.include_router(admin_router.router)
 app.include_router(tunnel_router.router)
+
+logger = logging.getLogger(__name__)
+try:
+    from student_module.api.lms_bridge_router import router as socratic_router
+
+    app.include_router(socratic_router)
+except ImportError:
+    logger.exception("CRITICAL: Không thể nạp cầu nối student_module.api.lms_bridge_router!")
+    raise
 
 
 def _serve_page(filename: str) -> FileResponse:

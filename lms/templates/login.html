@@ -36,12 +36,12 @@
           <div class="kpi-value" style="font-size:24px;">4 Dạng câu</div>
           <div class="kpi-meta">Bậc thang Đ/S + Sandbox AST cô lập</div>
         </div>
-        <div class="card span-12">
-          <div class="card-title" style="margin-bottom:8px;">Tài khoản dùng thử cục bộ (Click để điền nhanh)</div>
+        <div class="card span-12" id="demo-accounts-card">
+          <div class="card-title" id="demo-accounts-title" style="margin-bottom:8px;">Tài khoản dùng thử cục bộ (Click để điền nhanh)</div>
           <div class="inline-actions">
-            <button type="button" class="btn btn-sm" data-fill="gv.tinhoc@tinhoc10.edu.vn" data-pw="Teacher@123">Giáo viên: TS. Đoàn Duy Bình</button>
-            <button type="button" class="btn btn-sm" data-fill="hs01@tinhoc10.edu.vn" data-pw="Student@123">Học sinh 01 (Lớp 10A1)</button>
-            <button type="button" class="btn btn-sm" data-fill="admin@tinhoc10.edu.vn" data-pw="Admin@123">Quản trị (admin)</button>
+            <button type="button" class="btn btn-sm" data-demo-role="TEACHER" data-fill="gv.tinhoc@tinhoc10.edu.vn" data-pw="Teacher@123">Giáo viên: TS. Đoàn Duy Bình</button>
+            <button type="button" class="btn btn-sm" data-demo-role="STUDENT" data-fill="hs01@tinhoc10.edu.vn" data-pw="Student@123">Học sinh 01 (Lớp 10A1)</button>
+            <button type="button" class="btn btn-sm" data-demo-role="ADMIN" data-fill="admin@tinhoc10.edu.vn" data-pw="Admin@123">Quản trị (admin)</button>
           </div>
         </div>
       </div>
@@ -101,11 +101,22 @@
   </div>
 
   <script type="module">
-    import { apiFetch, initTheme } from "/static/js/api.js";
+    import { apiFetch, initTheme, isLoopbackHost } from "/static/js/api.js";
     initTheme();
 
-    // Nếu đã đăng nhập, chuyển thẳng tới trang vai trò
-    apiFetch("/api/auth/me").then(({ user }) => {
+    // Bảo mật đường truyền công cộng (*.trycloudflare.com / LAN / WAN):
+    // Trên localhost / 127.0.0.1 giữ nguyên đủ 3 nút để tiện kiểm thử; trên domain khác ẩn ngay Admin & Teacher.
+    if (!isLoopbackHost(location.hostname)) {
+      document.querySelectorAll('[data-demo-role="ADMIN"], [data-demo-role="TEACHER"]').forEach((el) => {
+        el.remove();
+      });
+      const demoTitle = document.getElementById("demo-accounts-title");
+      if (demoTitle) demoTitle.textContent = "Tài khoản Học sinh dùng thử";
+    }
+
+    // Nếu đã đăng nhập, chuyển thẳng tới trang vai trò (optional=1 tránh 401 ConsoleError khi chưa có cookie)
+    apiFetch("/api/auth/me?optional=1").then(({ user }) => {
+      if (!user) return;
       if (user.role === "ADMIN") location.href = "/admin";
       else if (user.role === "TEACHER") location.href = "/teacher";
       else location.href = "/student";

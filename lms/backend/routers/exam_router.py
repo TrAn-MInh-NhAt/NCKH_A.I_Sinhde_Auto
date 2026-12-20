@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from sqlalchemy.orm import Session
 
 from backend.auth import require_roles
-from backend.config import UPLOADS_DIR
+from backend.config import MAX_UPLOAD_BYTES, UPLOADS_DIR
 from backend.core_adapter import (
     export_exam_docx_via_core,
     get_core_status,
@@ -34,11 +34,66 @@ from backend.schemas import (
     CloudLLMConfigInput,
     ExamStatusUpdateRequest,
     GenerateExamRequest,
+    QuestionReviewRequest,
     QuestionUpdateRequest,
     RegenerateQuestionRequest,
 )
 
 router = APIRouter(tags=["Exams & AI Studio"])
+
+REJECT_ERROR_TAXONOMY: dict[str, str] = {
+    "HALLUCINATION_SGK": "Ảo giác / Sai lệch căn cứ SGK",
+    "PYTHON_SYNTAX_OR_LOGIC": "Sai cú pháp / Kết quả mã Python",
+    "WEAK_DISTRACTOR": "Phương án nhiễu yếu / Trùng lặp",
+    "COGNITIVE_MATRIX_MISMATCH": "Lệch mức độ nhận thức / Ma trận",
+    "TERMINOLOGY_ERROR": "Sai thuật ngữ chuyên ngành Tin học",
+}
+
+
+def compute_levenshtein_distance(s1: str, s2: str) -> int:
+    """Tính khoảng cách chỉnh sửa Levenshtein chính xác (thuần Python stdlib, bộ nhớ O(min(N, M)))."""
+    a = str(s1 or "")
+    b = str(s2 or "")
+    if a == b:
+        return 0
+    if len(a) < len(b):
+        a, b = b, a
+    if not b:
+        return len(a)
+    prev_row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr_row = [i]
+        for j, cb in enumerate(b, 1):
+            ins = curr_row[j - 1] + 1
+            dele = prev_row[j] + 1
+            sub = prev_row[j - 1] + (0 if ca == cb else 1)
+            curr_row.append(min(ins, dele, sub))
+        prev_row = curr_row
+    return prev_row[-1]
+
+
+def _build_question_text_signature(q: Question) -> str:
+    """Ghép toàn bộ nội dung hiển thị & đáp án của câu hỏi để đo khoảng cách chỉnh sửa HITL."""
+    return "\n".join(
+        [
+            str(q.stem_html or "").strip(),
+            str(q.code_snippet or "").strip(),
+            str(q.options_json or "{}").strip(),
+            str(q.correct_answer_json or "{}").strip(),
+            str(q.explanation or "").strip(),
+        ]
+    )
+
+
+def _assert_exam_owner(exam: Exam, current_user: User) -> None:
+    """Chặn lỗ hổng phân quyền ngang Cross-Teacher IDOR: chỉ chủ đề thi hoặc ADMIN mới được sửa/xóa."""
+    if current_user.role.upper() == "ADMIN":
+        return
+    if exam.teacher_id is not None and exam.teacher_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn chỉ có quyền chỉnh sửa, duyệt hoặc xóa đề thi do chính mình quản lý.",
+        )
 
 
 def _serialize_question_teacher(q: Question) -> dict[str, Any]:
@@ -59,6 +114,30 @@ def _serialize_question_teacher(q: Question) -> dict[str, Any]:
         "explanation": q.explanation,
         "sgk_evidence": q.sgk_evidence,
         "test_cases": json.loads(q.test_cases_json or "[]"),
+        "review_status": getattr(q, "review_status", "CHO_DUYET") or "CHO_DUYET",
+        "reject_reason": getattr(q, "reject_reason", "") or "",
+        "edit_distance": int(getattr(q, "edit_distance", 0) or 0),
+        "review_dwell_sec": round(float(getattr(q, "review_dwell_sec", 0.0) or 0.0), 2),
+    }
+
+
+def _compute_exam_hitl_stats(exam: Exam) -> dict[str, Any]:
+    qs = list(exam.questions or [])
+    total = len(qs)
+    approved = sum(1 for q in qs if (getattr(q, "review_status", "") or "") == "DA_DUYET")
+    revised = sum(1 for q in qs if (getattr(q, "review_status", "") or "") == "REVISE")
+    rejected = sum(1 for q in qs if (getattr(q, "review_status", "") or "") == "REJECT")
+    pending = max(0, total - approved - revised - rejected)
+    edits = [int(getattr(q, "edit_distance", 0) or 0) for q in qs if (getattr(q, "review_status", "") or "") == "REVISE"]
+    total_dwell = round(sum(float(getattr(q, "review_dwell_sec", 0.0) or 0.0) for q in qs), 2)
+    return {
+        "total_questions": total,
+        "approved_count": approved,
+        "revised_count": revised,
+        "rejected_count": rejected,
+        "pending_count": pending,
+        "avg_edit_distance": round(sum(edits) / len(edits), 1) if edits else 0.0,
+        "total_review_dwell_sec": total_dwell,
     }
 
 
@@ -91,6 +170,7 @@ def _serialize_exam_summary(exam: Exam) -> dict[str, Any]:
         "created_at": exam.created_at.isoformat() if exam.created_at else None,
         "lessons": sorted({q.lesson for q in exam.questions}),
         "assignments": assignments_info,
+        "hitl_stats": _compute_exam_hitl_stats(exam),
     }
 
 
@@ -221,9 +301,12 @@ def list_exams(
     lesson: str | None = Query(default=None),
     search: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
-    exams = db.query(Exam).order_by(Exam.id.desc()).all()
+    q_exams = db.query(Exam)
+    if current_user.role.upper() != "ADMIN":
+        q_exams = q_exams.filter(Exam.teacher_id == current_user.id)
+    exams = q_exams.order_by(Exam.id.desc()).all()
     out = []
     for ex in exams:
         if status_filter and ex.status != status_filter.upper():
@@ -236,15 +319,84 @@ def list_exams(
     return {"exams": out}
 
 
+@router.get("/api/exams/hitl-analytics")
+def get_hitl_analytics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
+):
+    """
+    Thống kê Telemetry Thẩm định Giáo viên (Human-in-the-Loop — Checklist B6.8, B6.9, B15.4, B15.5):
+    Tỷ lệ Approve (`DA_DUYET`) / Revise (`REVISE`) / Reject (`REJECT`), phân bố Taxonomy lỗi,
+    khoảng cách chỉnh sửa Levenshtein trung bình và thời gian duyệt đề `review_dwell_sec`.
+    """
+    q_exams = db.query(Exam)
+    if current_user.role.upper() != "ADMIN":
+        q_exams = q_exams.filter(Exam.teacher_id == current_user.id)
+    exams = q_exams.all()
+
+    total_q = 0
+    approved = 0
+    revised = 0
+    rejected = 0
+    pending = 0
+    edit_distances: list[int] = []
+    total_dwell_sec = 0.0
+    taxonomy_counts: dict[str, int] = {k: 0 for k in REJECT_ERROR_TAXONOMY}
+
+    for ex in exams:
+        for q in ex.questions:
+            total_q += 1
+            st = (getattr(q, "review_status", "CHO_DUYET") or "CHO_DUYET").upper()
+            if st == "DA_DUYET":
+                approved += 1
+            elif st == "REVISE":
+                revised += 1
+                edit_distances.append(int(getattr(q, "edit_distance", 0) or 0))
+            elif st == "REJECT":
+                rejected += 1
+                reason_raw = str(getattr(q, "reject_reason", "") or "").split(":", 1)[0].strip().upper()
+                if reason_raw in taxonomy_counts:
+                    taxonomy_counts[reason_raw] += 1
+            else:
+                pending += 1
+            total_dwell_sec += float(getattr(q, "review_dwell_sec", 0.0) or 0.0)
+
+    reviewed_total = approved + revised + rejected
+    denom = max(1, reviewed_total)
+    return {
+        "ok": True,
+        "taxonomy_labels": REJECT_ERROR_TAXONOMY,
+        "total_exams": len(exams),
+        "total_questions": total_q,
+        "reviewed_questions": reviewed_total,
+        "approved_count": approved,
+        "revised_count": revised,
+        "rejected_count": rejected,
+        "pending_count": pending,
+        "approve_rate_pct": round(approved / denom * 100.0, 2) if reviewed_total else 0.0,
+        "revise_rate_pct": round(revised / denom * 100.0, 2) if reviewed_total else 0.0,
+        "reject_rate_pct": round(rejected / denom * 100.0, 2) if reviewed_total else 0.0,
+        "avg_levenshtein_edit_distance": (
+            round(sum(edit_distances) / len(edit_distances), 2) if edit_distances else 0.0
+        ),
+        "total_review_dwell_sec": round(total_dwell_sec, 2),
+        "avg_review_dwell_per_question_sec": (
+            round(total_dwell_sec / denom, 2) if reviewed_total else 0.0
+        ),
+        "reject_taxonomy_counts": taxonomy_counts,
+    }
+
+
 @router.get("/api/exams/{exam_id}")
 def get_exam_detail(
     exam_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    _assert_exam_owner(exam, current_user)
     data = _serialize_exam_summary(exam)
     data["questions"] = [_serialize_question_teacher(q) for q in sorted(exam.questions, key=lambda x: x.order_index)]
     return data
@@ -255,17 +407,33 @@ def update_exam(
     exam_id: int,
     payload: ExamStatusUpdateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    _assert_exam_owner(exam, current_user)
     if payload.title is not None:
         exam.title = payload.title.strip()
     if payload.duration_min is not None:
         exam.duration_min = max(5, int(payload.duration_min))
     if payload.status is not None and payload.status.upper() in ("DRAFT", "PUBLISHED", "ARCHIVED"):
-        exam.status = payload.status.upper()
+        new_status = payload.status.upper()
+        exam.status = new_status
+        if new_status == "PUBLISHED":
+            pending_qs = [
+                q for q in exam.questions
+                if (getattr(q, "review_status", "CHO_DUYET") or "CHO_DUYET") == "CHO_DUYET"
+            ]
+            per_q_dwell = (
+                float(payload.review_dwell_sec) / max(1, len(pending_qs))
+                if (payload.review_dwell_sec and pending_qs)
+                else 0.0
+            )
+            for q in pending_qs:
+                q.review_status = "DA_DUYET"
+                if per_q_dwell > 0.0:
+                    q.review_dwell_sec = round(float(q.review_dwell_sec or 0.0) + per_q_dwell, 2)
     db.commit()
     return {"ok": True, "exam": _serialize_exam_summary(exam)}
 
@@ -274,11 +442,12 @@ def update_exam(
 def delete_exam(
     exam_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    _assert_exam_owner(exam, current_user)
     db.delete(exam)
     db.commit()
     return {"ok": True}
@@ -293,6 +462,7 @@ def clone_exam(
     src = db.query(Exam).filter(Exam.id == exam_id).first()
     if not src:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi gốc.")
+    _assert_exam_owner(src, current_user)
     new_code = f"TH10-{datetime.now().strftime('%m%d')}-{secrets.token_hex(3).upper()}"
     cloned = Exam(
         title=f"{src.title} (Bản sao {new_code[-4:]})",
@@ -337,11 +507,20 @@ def quick_edit_question(
     question_id: int,
     payload: QuestionUpdateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     q = db.query(Question).filter(Question.id == question_id, Question.exam_id == exam_id).first()
     if not q:
         raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
+    _assert_exam_owner(q.exam, current_user)
+
+    # Lưu bản nháp AI gốc trước lần chỉnh sửa đầu tiên của Giáo viên để đo Levenshtein Edit-Distance
+    if not getattr(q, "ai_draft_snapshot_json", ""):
+        q.ai_draft_snapshot_json = json.dumps(
+            {"signature": _build_question_text_signature(q)},
+            ensure_ascii=False,
+        )
+
     if payload.lesson is not None:
         q.lesson = payload.lesson.strip()
     if payload.cognitive_level is not None:
@@ -365,11 +544,96 @@ def quick_edit_question(
     if payload.test_cases is not None:
         q.test_cases_json = json.dumps(payload.test_cases, ensure_ascii=False)
 
+    try:
+        orig_sig = json.loads(q.ai_draft_snapshot_json or "{}").get("signature", "")
+    except Exception:
+        orig_sig = ""
+    new_sig = _build_question_text_signature(q)
+    dist = compute_levenshtein_distance(orig_sig, new_sig) if orig_sig else 0
+    q.edit_distance = dist
+    q.review_status = "REVISE" if dist > 0 else "DA_DUYET"
+    q.reject_reason = ""
+    if payload.review_dwell_sec is not None:
+        q.review_dwell_sec = round(float(q.review_dwell_sec or 0.0) + max(0.0, float(payload.review_dwell_sec)), 2)
+
     exam = q.exam
     exam.total_points = round(sum(float(item.points) for item in exam.questions), 2)
     db.commit()
     db.refresh(q)
-    return {"ok": True, "question": _serialize_question_teacher(q), "total_points": exam.total_points}
+    return {
+        "ok": True,
+        "question": _serialize_question_teacher(q),
+        "total_points": exam.total_points,
+        "hitl_stats": _compute_exam_hitl_stats(exam),
+    }
+
+
+@router.post("/api/exams/{exam_id}/questions/{question_id}/review")
+def review_question(
+    exam_id: int,
+    question_id: int,
+    payload: QuestionReviewRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
+):
+    """
+    Thao tác Thẩm định Giáo viên (Approve / Reject kèm chọn nhãn Taxonomy lỗi & bấm giờ `review_dwell_sec`).
+    """
+    q = db.query(Question).filter(Question.id == question_id, Question.exam_id == exam_id).first()
+    if not q:
+        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
+    _assert_exam_owner(q.exam, current_user)
+
+    act = str(payload.action or "").strip().upper()
+    dwell = max(0.0, float(payload.review_dwell_sec or 0.0))
+    if act == "APPROVE":
+        if getattr(q, "review_status", "") != "REVISE":
+            q.review_status = "DA_DUYET"
+        q.reject_reason = ""
+        q.review_dwell_sec = round(float(q.review_dwell_sec or 0.0) + dwell, 2)
+        db.commit()
+        db.refresh(q)
+        return {
+            "ok": True,
+            "question": _serialize_question_teacher(q),
+            "hitl_stats": _compute_exam_hitl_stats(q.exam),
+        }
+
+    if act == "REJECT":
+        reason = str(payload.reject_reason or "").strip()
+        if not reason:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng chọn nhãn Taxonomy lỗi khi Từ chối (Reject) câu hỏi.",
+            )
+        reason_code = reason.split(":", 1)[0].strip().upper()
+        if reason_code not in REJECT_ERROR_TAXONOMY and reason not in REJECT_ERROR_TAXONOMY.values():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Nhãn lỗi '{reason}' không thuộc 5 nhóm Taxonomy chuẩn: {', '.join(REJECT_ERROR_TAXONOMY)}.",
+            )
+        q.review_status = "REJECT"
+        q.reject_reason = reason[:120]
+        q.review_dwell_sec = round(float(q.review_dwell_sec or 0.0) + dwell, 2)
+        db.commit()
+        db.refresh(q)
+
+        if payload.auto_regenerate:
+            return regenerate_question(
+                exam_id=exam_id,
+                question_id=question_id,
+                payload=RegenerateQuestionRequest(llm_config=payload.llm_config),
+                db=db,
+                current_user=current_user,
+            )
+
+        return {
+            "ok": True,
+            "question": _serialize_question_teacher(q),
+            "hitl_stats": _compute_exam_hitl_stats(q.exam),
+        }
+
+    raise HTTPException(status_code=400, detail="Hành động duyệt chỉ hỗ trợ APPROVE hoặc REJECT.")
 
 
 @router.post("/api/exams/{exam_id}/questions/{question_id}/regenerate")
@@ -378,11 +642,14 @@ def regenerate_question(
     question_id: int,
     payload: RegenerateQuestionRequest | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     q = db.query(Question).filter(Question.id == question_id, Question.exam_id == exam_id).first()
     if not q:
         raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
+    _assert_exam_owner(q.exam, current_user)
+    prev_dwell = float(getattr(q, "review_dwell_sec", 0.0) or 0.0)
+    extra_dwell = max(0.0, float((payload.review_dwell_sec if payload else 0.0) or 0.0))
     llm_cfg = payload.llm_config.model_dump() if (payload and payload.llm_config) else None
     try:
         res = regenerate_single_question_via_core(
@@ -401,6 +668,7 @@ def regenerate_question(
             "muc_do": res.get("muc_do", q.cognitive_level),
             "chi_bao_NLc": res.get("chi_bao_NLc", []),
             "diem_toi_da": q.points,
+            "blueprint_id": res.get("blueprint_id", ""),
             "question_json": res.get("question_json", {}),
             "rubric_9_criteria": (res.get("validation_result") or {}).get("rubric_9_criteria", {}),
         },
@@ -409,9 +677,18 @@ def regenerate_question(
     for k, v in fields.items():
         if k != "order_index":
             setattr(q, k, v)
+    q.review_status = "CHO_DUYET"
+    q.reject_reason = ""
+    q.edit_distance = 0
+    q.ai_draft_snapshot_json = ""
+    q.review_dwell_sec = round(prev_dwell + extra_dwell, 2)
     db.commit()
     db.refresh(q)
-    return {"ok": True, "question": _serialize_question_teacher(q)}
+    return {
+        "ok": True,
+        "question": _serialize_question_teacher(q),
+        "hitl_stats": _compute_exam_hitl_stats(q.exam),
+    }
 
 
 @router.get("/api/exams/{exam_id}/export-docx")
@@ -419,11 +696,12 @@ def export_exam_docx(
     exam_id: int,
     include_answers: bool = Query(default=True),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    _assert_exam_owner(exam, current_user)
     pkg = exam_to_core_pkg(exam)
     fname = f"DeThi_{exam.code}_{'CoDapAn' if include_answers else 'HocSinh'}.docx"
     try:
@@ -448,11 +726,12 @@ def preview_exam_a4_html(
     exam_id: int,
     include_answers: bool = Query(default=True),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    _assert_exam_owner(exam, current_user)
     pkg = exam_to_core_pkg(exam)
     html_doc = build_exam_html_preview(
         pkg,
@@ -476,7 +755,12 @@ async def import_exam_file(
 
     save_name = f"import_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}{ext}"
     saved_path = UPLOADS_DIR / save_name
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Dung lượng tệp tải lên vượt quá giới hạn an toàn {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
     saved_path.write_bytes(content)
 
     try:

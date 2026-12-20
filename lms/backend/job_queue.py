@@ -57,6 +57,112 @@ def _reconstruct_full_stem(stem_html: str, code_snippet: str) -> str:
     return stem
 
 
+def _normalize_nlc_codes_str(nlc_raw: Any) -> str:
+    """Chuẩn hóa `chi_bao_NLc` từ `list[dict]` / `list[str]` / `str` về chuỗi mã ngăn cách bằng dấu phẩy."""
+    if isinstance(nlc_raw, (list, tuple, set)):
+        codes: list[str] = []
+        for elem in nlc_raw:
+            if isinstance(elem, dict):
+                code = str(elem.get("ma") or elem.get("code") or "").strip().upper()
+            else:
+                code = str(elem or "").strip().upper()
+            if code and code not in codes:
+                codes.append(code)
+        return ",".join(codes)
+    return str(nlc_raw or "").strip()
+
+
+def _format_oracle_tc_preview(
+    tc_dict: dict[str, Any],
+    grading_mode: str,
+    entry_function: str,
+) -> tuple[str, str]:
+    """Tạo chuỗi mô tả đầu vào / đầu ra thân thiện cho test công khai hiển thị trong phòng thi."""
+    if grading_mode == "function_call" and entry_function:
+        args_repr = ", ".join(repr(a) for a in (tc_dict.get("call_args") or []))
+        kwargs_repr = ", ".join(f"{k}={v!r}" for k, v in (tc_dict.get("call_kwargs") or {}).items())
+        joined = ", ".join(p for p in (args_repr, kwargs_repr) if p)
+        inp_str = f"{entry_function}({joined})"
+        exp_str = repr(tc_dict.get("expected_return"))
+        return inp_str, exp_str
+    if grading_mode == "legacy_var_override" and tc_dict.get("var_overrides"):
+        inp_str = ", ".join(f"{k} = {v!r}" for k, v in tc_dict["var_overrides"].items())
+        exp_str = str(tc_dict.get("expected_stdout") or "")
+        return inp_str, exp_str
+    return str(tc_dict.get("stdin") or ""), str(tc_dict.get("expected_stdout") or "")
+
+
+def _build_oracle_essay_code_bundle(
+    item: dict[str, Any],
+    q: dict[str, Any],
+    nlc_str: str,
+) -> tuple[str, list[str], list[dict[str, Any]], str] | None:
+    """
+    Gắn `PoolBuildOracle` (2 visible + >=4 hidden tests đã kiểm chứng chống hardcode)
+    cho câu `ESSAY_CODE` TRƯỚC khi dựng `stem_html` và lưu vào bảng `questions`.
+    """
+    sample_code = str(q.get("dap_an_mau") or q.get("code_mau") or "").strip()
+    if not sample_code:
+        return None
+    try:
+        from student_module.config import load_config
+        from student_module.data_access.pool_build_oracle import PoolBuildOracle
+        from student_module.schemas.normalizer import SchemaNormalizer
+
+        cfg = load_config()
+        normalizer = SchemaNormalizer(cfg.ma_tran_path, cfg.glossary_path)
+        oracle = PoolBuildOracle()
+        bp_id = str(item.get("blueprint_id") or q.get("blueprint_id") or "").strip().upper()
+        raw_pack = {
+            "blueprint_id": bp_id,
+            "bai_hoc": str(item.get("bai_hoc") or "Bài 26").strip(),
+            "muc_do": str(item.get("muc_do") or "VD").strip().upper(),
+            "loai_cau_hoi": "ESSAY_CODE",
+            "chi_bao_NLc": [c.strip() for c in nlc_str.split(",") if c.strip()],
+            "question_json": dict(q),
+        }
+        if oracle.supports_blueprint(bp_id):
+            canonical = oracle.attach_tests_and_verify(raw_pack, normalizer)
+        else:
+            base_can = normalizer.normalize_item(raw_pack, usage_scope="PRACTICE")
+            canonical = oracle.attach_tests_to_canonical(base_can, normalizer)
+        if canonical is None:
+            return None
+
+        pub = canonical.public
+        sec = canonical.secret
+        th = str(pub.tinh_huong or "").strip()
+        yc = str(pub.yeu_cau_hoc_sinh or "").strip()
+        stem_built = f"{th}\n{yc}".strip() if th and yc else (th or yc)
+        criteria_list = list(pub.public_rubric_summary) or [
+            str(x) for x in (q.get("tieu_chi_cham_diem") or [])
+        ]
+
+        serialized_tcs: list[dict[str, Any]] = []
+        for tc in list(pub.visible_tests) + list(sec.hidden_tests):
+            tcd = tc.to_dict()
+            tcd["grading_mode"] = pub.grading_mode
+            tcd["entry_function"] = pub.entry_function
+            tcd["input_var_names"] = list(pub.input_var_names)
+            tcd["allowed_imports"] = list(pub.allowed_imports)
+            tcd["allow_global"] = pub.allow_global
+            tcd["allow_try_except"] = pub.allow_try_except
+            tcd["ast_rubric_checks"] = dict(sec.ast_rubric_checks)
+            tcd["blueprint_id"] = pub.blueprint_id
+            tcd["bai_hoc"] = pub.bai_hoc
+            if not tc.is_hidden:
+                inp_prev, exp_prev = _format_oracle_tc_preview(
+                    tcd, pub.grading_mode, pub.entry_function
+                )
+                tcd["input"] = inp_prev
+                tcd["expected_output"] = exp_prev
+            serialized_tcs.append(tcd)
+
+        return stem_built, criteria_list, serialized_tcs, str(sec.dap_an_mau or "").strip()
+    except Exception:
+        return None
+
+
 def core_item_to_question_fields(item: dict[str, Any], order_index: int) -> dict[str, Any]:
     """Chuyển đổi 1 câu hỏi chuẩn từ lõi AI sang định dạng cột bảng `questions`."""
     loai = str(item.get("loai_cau_hoi") or "MCQ").strip().upper()
@@ -66,7 +172,7 @@ def core_item_to_question_fields(item: dict[str, Any], order_index: int) -> dict
         or {"MCQ": 0.25, "TRUE_FALSE": 1.0, "SHORT_ANSWER": 0.5, "ESSAY_CODE": 1.0}.get(loai, 0.25)
     )
     nlc_raw = item.get("chi_bao_NLc") or []
-    nlc_str = ",".join(str(x).strip() for x in nlc_raw if str(x).strip()) if isinstance(nlc_raw, list) else str(nlc_raw)
+    nlc_str = _normalize_nlc_codes_str(nlc_raw)
     rubric = item.get("rubric_9_criteria") or (item.get("validation_result") or {}).get("rubric_9_criteria") or {}
     sgk = str(q.get("trich_dan_sgk") or "").strip()
 
@@ -104,12 +210,24 @@ def core_item_to_question_fields(item: dict[str, Any], order_index: int) -> dict
         sample_code = str(q.get("dap_an_mau") or q.get("code_mau") or "").strip()
         code_snippet = ""
         criteria = q.get("tieu_chi_cham_diem") or []
-        options = {"criteria": criteria if isinstance(criteria, list) else [str(criteria)]}
+        criteria_list = criteria if isinstance(criteria, list) else [str(criteria)]
         correct_ans = {"sample_code": sample_code}
         if not explanation and sample_code:
             explanation = f"Mã giải mẫu chuẩn Python 3:\n{sample_code}"
-        # Tạo test case kiểm chứng đầu ra từ mã mẫu (nếu chạy được)
-        if sample_code:
+
+        oracle_bundle = _build_oracle_essay_code_bundle(item, q, nlc_str)
+        if oracle_bundle is not None:
+            stem_html, criteria_list, test_cases, norm_sample_code = oracle_bundle
+            if norm_sample_code:
+                sample_code = norm_sample_code
+                correct_ans = {"sample_code": sample_code}
+                if not str(q.get("giai_thich") or "").strip():
+                    explanation = f"Mã giải mẫu chuẩn Python 3:\n{sample_code}"
+        elif isinstance(item.get("test_cases") or q.get("test_cases"), list) and (
+            item.get("test_cases") or q.get("test_cases")
+        ):
+            test_cases = list(item.get("test_cases") or q.get("test_cases"))
+        elif sample_code and "input(" not in sample_code:
             from backend.code_grader import run_student_code_isolated
 
             run_check = run_student_code_isolated(sample_code, "")
@@ -122,6 +240,7 @@ def core_item_to_question_fields(item: dict[str, Any], order_index: int) -> dict
                         "is_hidden": False,
                     }
                 ]
+        options = {"criteria": criteria_list}
 
     return {
         "order_index": order_index,

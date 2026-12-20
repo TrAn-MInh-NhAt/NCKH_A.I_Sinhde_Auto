@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/css/theme.css" />
   <link rel="stylesheet" href="/static/css/layout.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
+  <link rel="stylesheet" href="/static/css/exam.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -21,7 +22,10 @@
           <h1 class="page-title" id="res-title">Kết quả bài làm</h1>
           <p class="page-subtitle" id="res-sub">Đang tải kết quả...</p>
         </div>
-        <a class="btn" href="/student">Về trang Học sinh</a>
+        <div class="inline-actions">
+          <a class="btn btn-primary" href="/student/study">Luyện bù lỗ hổng với Gia sư Socratic</a>
+          <a class="btn" href="/student">Về trang Học sinh</a>
+        </div>
       </div>
 
       <section class="bento-grid" style="margin-bottom:16px;">
@@ -39,8 +43,122 @@
   </div>
 
   <script type="module">
-    import { apiFetch, esc, fmtDateTime } from "/static/js/api.js";
+    import { apiFetch, esc, fmtDateTime, renderQuestionStemHtml, renderSafeInlineMd } from "/static/js/api.js";
     import { mountAppShell } from "/static/js/shell.js";
+
+    function renderStructuredAnswerDetail(it) {
+      const qt = String(it.q_type || "MCQ").toUpperCase();
+      const stu = it.student_answer || {};
+      const corr = it.correct_answer || {};
+      const opts = it.options || {};
+
+      if (qt === "MCQ") {
+        const picked = String(stu.answer || "").trim().toUpperCase();
+        const right = String(corr.answer || "").trim().toUpperCase();
+        const optRows = ["A", "B", "C", "D"].map((k) => {
+          const isPicked = picked === k;
+          const isRight = right === k;
+          let borderStyle = "border:1.5px solid var(--border-soft); background:var(--bg-surface);";
+          if (isRight) {
+            borderStyle = "border:2px solid var(--accent-emerald); background:rgba(16,185,129,0.08);";
+          } else if (isPicked && !isRight) {
+            borderStyle = "border:2px solid var(--accent-coral); background:rgba(239,68,68,0.08);";
+          }
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 12px; border-radius:8px; margin-bottom:6px; ${borderStyle}">
+              <div>
+                <strong class="mono" style="margin-right:6px;">${k}.</strong>
+                <span>${renderSafeInlineMd(opts[k] || "")}</span>
+              </div>
+              <div class="inline-actions">
+                ${isPicked ? `<span class="badge ${isRight ? "badge-emerald" : "badge-coral"}">Bạn chọn</span>` : ""}
+                ${isRight ? `<span class="badge badge-emerald">Đáp án đúng</span>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+        const emptyNotice = !picked
+          ? `<div class="muted" style="font-size:13px; margin-bottom:6px;">Bạn chưa chọn phương án nào ở câu này.</div>`
+          : "";
+        return `<div style="margin-top:10px;">${emptyNotice}${optRows}</div>`;
+      }
+
+      if (qt === "TRUE_FALSE") {
+        const rows = ["a", "b", "c", "d"].map((k) => {
+          const stuVal = String(stu[k] || "").trim();
+          const corrVal = String(corr[k] || "").trim();
+          const matched = Boolean(stuVal && corrVal && stuVal.toLowerCase() === corrVal.toLowerCase());
+          return `
+            <tr>
+              <td><strong>${k})</strong> ${renderSafeInlineMd(opts[k] || "")}</td>
+              <td style="text-align:center;">
+                <span class="badge ${!stuVal ? "" : (matched ? "badge-emerald" : "badge-coral")}">
+                  ${esc(stuVal || "Chưa chọn")}
+                </span>
+              </td>
+              <td style="text-align:center;">
+                <span class="badge badge-emerald">${esc(corrVal || "—")}</span>
+              </td>
+            </tr>
+          `;
+        }).join("");
+        return `
+          <div class="table-wrap" style="margin-top:10px;">
+            <table class="tf-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left;">Mệnh đề</th>
+                  <th style="width:130px; text-align:center;">Bài làm của bạn</th>
+                  <th style="width:130px; text-align:center;">Đáp án chuẩn</th>
+                </tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        `;
+      }
+
+      if (qt === "SHORT_ANSWER") {
+        const stuText = String(stu.answer ?? "").trim();
+        const corrText = String(corr.answer ?? "").trim();
+        return `
+          <div style="margin-top:10px; display:flex; gap:16px; flex-wrap:wrap; font-size:13.5px;">
+            <div class="card" style="padding:10px 14px; background:var(--bg-subtle); flex:1; min-width:200px;">
+              <div class="muted" style="font-size:12px;">Bài làm của bạn</div>
+              <div class="mono" style="font-weight:700; margin-top:4px; color:${it.is_correct ? "var(--accent-emerald)" : "var(--accent-coral)"};">
+                ${esc(stuText || "(Chưa trả lời)")}
+              </div>
+            </div>
+            <div class="card" style="padding:10px 14px; background:var(--bg-subtle); flex:1; min-width:200px;">
+              <div class="muted" style="font-size:12px;">Đáp án chuẩn</div>
+              <div class="mono" style="font-weight:700; margin-top:4px; color:var(--accent-emerald);">
+                ${esc(corrText || "—")}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // ESSAY_CODE
+      const stuCode = String(stu.code ?? "").replace(/\r\n/g, "\n");
+      const sampleCode = String(corr.sample_code ?? "").replace(/\r\n/g, "\n");
+      return `
+        <div style="margin-top:10px;">
+          <div style="font-size:13px; font-weight:700; margin-bottom:4px;">Bài mã Python bạn đã nộp:</div>
+          <pre class="code-block" style="white-space:pre; overflow-x:auto; tab-size:4;"><code>${esc(stuCode.trim() ? stuCode : "# Bạn chưa nộp mã nguồn cho câu này")}</code></pre>
+          ${it.code_output ? `
+            <div style="font-size:13px; font-weight:700; margin-top:8px; margin-bottom:4px;">Kết quả thực thi Sandbox:</div>
+            <div class="code-output-box" style="white-space:pre-wrap;">${esc(it.code_output)}</div>
+          ` : ""}
+          ${sampleCode.trim() ? `
+            <details style="margin-top:8px;">
+              <summary style="cursor:pointer; font-size:13px; font-weight:600; color:var(--accent-emerald);">Xem chương trình mẫu tham khảo</summary>
+              <pre class="code-block" style="white-space:pre; overflow-x:auto; margin-top:6px; tab-size:4;"><code>${esc(sampleCode)}</code></pre>
+            </details>
+          ` : ""}
+        </div>
+      `;
+    }
 
     const user = await mountAppShell(["STUDENT"]);
     const aid = new URLSearchParams(location.search).get("attempt");
@@ -52,12 +170,12 @@
 
       document.getElementById("res-score-card").innerHTML = `
         <div class="kpi-label">Điểm tổng kết</div>
-        <div class="kpi-value">${att.total_score} <span style="font-size:18px; color:var(--ink-muted)">/ ${att.max_score}</span></div>
+        <div class="kpi-value">${att.total_score ?? "—"} <span style="font-size:18px; color:var(--ink-muted)">/ ${att.max_score}</span></div>
         <div class="kpi-meta">Trạng thái: <span class="badge badge-emerald">${esc(att.status)}</span></div>
         ${att.teacher_note ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:0;"><strong>Nhận xét GV:</strong> ${esc(att.teacher_note)}</div>` : ""}
       `;
 
-      if (typeof Chart !== "undefined" && data.nlc_summary.length) {
+      if (typeof Chart !== "undefined" && (data.nlc_summary || []).length) {
         new Chart(document.getElementById("res-nlc-chart").getContext("2d"), {
           type: "bar",
           data: {
@@ -69,37 +187,42 @@
       }
 
       if (!data.can_show_detail) {
+        const multiAttemptReason = data.has_remaining_attempts
+          ? `Bạn hiện đã dùng <strong>${data.used_attempts}/${data.max_attempts}</strong> lượt làm bài. Để bảo đảm công bằng khảo thí, đáp án và điểm từng câu được khóa cho đến khi bạn hoàn tất đủ số lượt hoặc sau hạn đóng đề (${fmtDateTime(data.close_at)}).`
+          : `Đáp án chi tiết và lời giải thích hiện đang được ẩn theo cấu hình <strong>${esc(data.show_result_mode)}</strong> của giáo viên${data.show_result_mode === "AFTER_CLOSE" ? ` (sẽ mở sau ${fmtDateTime(data.close_at)})` : ""}.`;
         document.getElementById("res-notice").innerHTML = `
           <div class="alert alert-warn">
-            <strong>Chế độ công bố: ${esc(data.show_result_mode)}</strong> — Đáp án chi tiết và lời giải thích hiện đang được ẩn theo cấu hình của giáo viên${data.show_result_mode === "AFTER_CLOSE" ? ` (sẽ mở sau ${fmtDateTime(data.close_at)})` : ""}.
+            ${multiAttemptReason}
           </div>
         `;
       }
 
-      document.getElementById("res-items").innerHTML = data.items.map((it) => `
-        <div class="card" style="margin-bottom:12px;">
-          <div class="card-header" style="margin-bottom:8px;">
-            <div class="inline-actions">
-              <span class="badge ${it.is_correct ? "badge-emerald" : "badge-coral"}">Câu ${it.display_index}</span>
-              <span class="badge">${esc(it.lesson)}</span>
-              <span class="badge">${esc(it.q_type)}</span>
-              <span class="badge">NLc: ${esc(it.nlc_codes)}</span>
+      document.getElementById("res-items").innerHTML = data.items.map((it) => {
+        const badgeCls = !data.can_show_detail
+          ? "badge-indigo"
+          : (it.is_correct ? "badge-emerald" : "badge-coral");
+        const scoreLabel = it.earned_score != null ? `${it.earned_score} / ${it.points}đ` : `— / ${it.points}đ`;
+        return `
+          <div class="card" style="margin-bottom:12px;">
+            <div class="card-header" style="margin-bottom:8px;">
+              <div class="inline-actions">
+                <span class="badge ${badgeCls}">Câu ${it.display_index}</span>
+                <span class="badge">${esc(it.lesson)}</span>
+                <span class="badge">${esc(it.q_type)}</span>
+                <span class="badge">NLc: ${esc(it.nlc_codes)}</span>
+              </div>
+              <strong class="mono">${scoreLabel}</strong>
             </div>
-            <strong class="mono">${it.earned_score} / ${it.points}đ</strong>
+            ${data.can_show_detail ? `
+              <div style="font-weight:500;">${renderQuestionStemHtml(it.stem_html || "", it.code_snippet || "")}</div>
+              ${renderStructuredAnswerDetail(it)}
+              ${it.explanation ? `<div class="alert alert-info" style="margin-top:10px; margin-bottom:4px; white-space:pre-wrap;"><strong>Giải thích:</strong> ${renderSafeInlineMd(it.explanation)}</div>` : ""}
+              ${it.sgk_evidence ? `<div class="muted" style="font-size:12.5px; margin-top:4px;"><strong>Bằng chứng SGK:</strong> ${renderSafeInlineMd(it.sgk_evidence)}</div>` : ""}
+            ` : `<div class="muted">Đã ghi nhận bài nộp cho câu này (chi tiết đáp án đang khóa bảo mật).</div>`}
+            ${it.teacher_feedback ? `<div class="alert alert-success" style="margin-top:8px; margin-bottom:0;"><strong>Nhận xét GV:</strong> ${esc(it.teacher_feedback)}</div>` : ""}
           </div>
-          ${data.can_show_detail ? `
-            <div style="white-space:pre-line; font-weight:500;">${esc((it.stem_html || "").replace("[[CODE_BLOCK]]", "").trim())}</div>
-            ${it.code_snippet ? `<pre class="code-block">${esc(it.code_snippet)}</pre>` : ""}
-            <div style="margin-top:8px; font-size:13.5px;">
-              <strong>Bài làm của bạn:</strong> <span class="mono">${esc(JSON.stringify(it.student_answer))}</span><br/>
-              <strong>Đáp án chuẩn:</strong> <span class="mono" style="color:var(--accent-emerald);">${esc(JSON.stringify(it.correct_answer))}</span>
-            </div>
-            ${it.explanation ? `<div class="alert alert-info" style="margin-top:8px; margin-bottom:4px;"><strong>Giải thích:</strong> ${esc(it.explanation)}</div>` : ""}
-            ${it.sgk_evidence ? `<div class="muted" style="font-size:12.5px;"><strong>Bằng chứng SGK:</strong> ${esc(it.sgk_evidence)}</div>` : ""}
-          ` : `<div class="muted">Đã ghi nhận điểm câu này (${it.earned_score}/${it.points}đ).</div>`}
-          ${it.teacher_feedback ? `<div class="alert alert-success" style="margin-top:8px; margin-bottom:0;"><strong>Nhận xét GV:</strong> ${esc(it.teacher_feedback)}</div>` : ""}
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
   </script>
 </body>

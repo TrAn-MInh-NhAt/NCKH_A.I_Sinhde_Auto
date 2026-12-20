@@ -1,0 +1,1098 @@
+# -*- coding: utf-8 -*-
+"""
+Bộ kiểm thử tích hợp toàn diện FastAPI LMS <-> Student Module <-> Core Neuro-Symbolic
+(`student_module/tests/test_lms_fastapi_bridge.py`).
+
+Bao phủ 12 nhóm kiểm định bắt buộc:
+1. Migration tự động an toàn trên `lms.db` schema cũ (0% mất dữ liệu đề thi/tài khoản).
+2. Chặn tuyệt đối RCE vượt ngục `match-case __globals__` trên cả 3 cổng chạy code + cho phép `global` Bài 28.
+3. Xóa bỏ nhánh chấm điểm ảo `test_cases == [] -> 100%` + Anti-Gaming Cap `<= 20%` cho hardcode print.
+4. Chấm tự động chuẩn xác 36/36 blueprints `ESSAY_CODE` qua `PoolBuildOracle` + `AutoGrader` (cả trong phòng thi).
+5. Máy trạng thái Gia sư Socratic `S0–S6` qua REST API: 0% rò rỉ `SecretEnvelope`, khóa `Bài 31 + MCQ`,
+   `Attempt-Gating` chặn xin gợi ý sớm / văn xuôi / ping-pong `A -> B -> A`, đồng bộ `PracticeLog` & `Transfer Task`.
+6. Dashboard Pelánek Elo 2 chiều (`Bài 16–32 × NLc`), `PrerequisiteDAG`, `60/20/20`, khảo sát `SUS/TAM`
+   và xuất 3 bảng CSV SPSS giả danh chuẩn Điều 20 NĐ 13/2023/NĐ-CP (0% PII).
+7. Khóa lộ đáp án giữa các lượt thi khi `used_attempts < max_attempts` & ánh xạ 1 lượt nhãn đảo phương án.
+8. Cờ `Secure` cookie động qua HTTPS Proxy, chặn Cross-Teacher IDOR, chống CSV Formula Injection,
+   bảo vệ role `TEACHER/ADMIN` khi nhập CSV và trần upload `MAX_UPLOAD_BYTES`.
+9. Luồng Giáo viên HITL: `Approve`, `Quick Edit` đo khoảng cách Levenshtein + `review_dwell_sec`,
+   `Reject` bắt buộc gắn mã `Error Taxonomy` 5 nhóm lỗi và thống kê `/api/exams/hitl-analytics`.
+10. Dữ liệu `seed.py` chuẩn cú pháp Python lớp 10 (0 List Comprehension) & 3 Preset ma trận pháp quy.
+11. Kiểm thử cô lập tiến trình con cho `core/` (vá `TypeError` `validator.py`, đồng bộ 3 cổng `C1..C3`,
+    chặn SSRF `base_url`, mở khóa `Cloud Fallback` trên `HTTP 401/404/429`, tẩy PII `PayloadRedactor`,
+    cờ `use_glossary` & vòng lặp `Agentic Query-Rewrite / Insufficient-Evidence Refusal`).
+12. Kiểm thử cô lập tiến trình con cho `experiments/run_ablation.py` (chống tự chấm đồng nhất thức `T01`
+    trong `_evaluate_independent_external_oracle` và kiểm định thống kê `Cochran's Q`, `McNemar`,
+    `Friedman`, `Wilcoxon` + `Holm-Bonferroni`).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+os.environ.setdefault("LMS_DISABLE_TUNNEL", "1")
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LMS_DIR = REPO_ROOT / "lms"
+for _p in (REPO_ROOT, LMS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+import backend.config as lms_config
+from backend.auth import hash_password
+from backend.code_grader import grade_code_submission
+from backend.core_adapter import build_specs_from_preset
+from backend.database import get_db, init_db
+from backend.job_queue import core_item_to_question_fields
+from backend.main import app as fastapi_app
+from backend.models import Assignment, ClassRoom, Exam, PracticeLog, Question, StudyLesson, User
+from backend.routers.student_router import _remap_mcq_explanation_labels
+from backend.seed import seed_initial_data
+from student_module.api.lms_bridge_router import (
+    _FORBIDDEN_SECRET_KEYS,
+    reset_lms_student_bridge_for_tests,
+)
+from student_module.config import StudentModuleConfig, load_config
+from student_module.sandbox.ast_gate import SecurityASTGate
+
+
+RCE_MATCH_CASE_PAYLOAD = (
+    "Obj = int.mro()[1]\n"
+    "f = __builtins__['__import__']\n"
+    "match f:\n"
+    "    case Obj(__globals__=g):\n"
+    "        print('PWNED')\n"
+)
+
+
+def _find_forbidden_keys(obj, path: str = "root") -> list[str]:
+    found: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k) in _FORBIDDEN_SECRET_KEYS:
+                found.append(f"{path}.{k}")
+            found.extend(_find_forbidden_keys(v, f"{path}.{k}"))
+    elif isinstance(obj, list):
+        for idx, item in enumerate(obj):
+            found.extend(_find_forbidden_keys(item, f"{path}[{idx}]"))
+    return found
+
+
+class TestLMSFastAPIBridgeIntegration(unittest.TestCase):
+    """Kiểm thử tích hợp đầu-cuối trên FastAPI TestClient và CSDL SQLite cô lập tạm thời."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmpdir = tempfile.TemporaryDirectory(prefix="tinhoc10_lms_bridge_test_")
+        cls.tmp_path = Path(cls._tmpdir.name)
+
+        cls.lms_db_path = cls.tmp_path / "test_lms.db"
+        cls.test_engine = create_engine(
+            f"sqlite:///{cls.lms_db_path.as_posix()}",
+            connect_args={"check_same_thread": False, "timeout": 30},
+            future=True,
+        )
+        cls.TestSessionLocal = sessionmaker(
+            bind=cls.test_engine, autocommit=False, autoflush=False, class_=Session
+        )
+        init_db(cls.test_engine)
+        with cls.TestSessionLocal() as db:
+            seed_initial_data(db)
+
+        cls.stu_cfg = load_config(
+            repo_root=REPO_ROOT,
+            environ={
+                "STUDENT_DATA_DIR": str(cls.tmp_path / "stu_runtime"),
+                "STUDENT_INFERENCE_MODE": "deterministic",
+                "RATE_LIMIT_PER_MIN": "200",
+            },
+        )
+        cls.bridge = reset_lms_student_bridge_for_tests(cls.stu_cfg)
+
+        def _override_get_db():
+            db = cls.TestSessionLocal()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        fastapi_app.dependency_overrides[get_db] = _override_get_db
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        fastapi_app.dependency_overrides.pop(get_db, None)
+        reset_lms_student_bridge_for_tests(None)
+        cls.test_engine.dispose()
+        try:
+            cls._tmpdir.cleanup()
+        except OSError:
+            pass
+
+    @staticmethod
+    def _make_client():
+        class _NoLifespanClient:
+            def __init__(self) -> None:
+                self.client = TestClient(fastapi_app)
+
+            def __enter__(self) -> TestClient:
+                return self.client
+
+            def __exit__(self, exc_type, exc, tb) -> None:
+                self.client.cookies.clear()
+
+        return _NoLifespanClient()
+
+    def _login(self, client: TestClient, email: str, password: str, headers: dict | None = None):
+        resp = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": password},
+            headers=headers or {},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        return resp
+
+    def test_01_legacy_lms_db_migration_preserves_all_existing_data(self) -> None:
+        legacy_db_file = self.tmp_path / "legacy_nhat_machine.db"
+        raw_conn = sqlite3.connect(str(legacy_db_file))
+        try:
+            raw_conn.executescript(
+                """
+                CREATE TABLE classes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name VARCHAR(80) NOT NULL,
+                    grade VARCHAR(20) DEFAULT '10',
+                    join_code VARCHAR(24) UNIQUE NOT NULL,
+                    teacher_id INTEGER,
+                    academic_year VARCHAR(30) DEFAULT '2025-2026',
+                    created_at DATETIME
+                );
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    full_name VARCHAR(120) NOT NULL,
+                    email VARCHAR(160) UNIQUE NOT NULL,
+                    student_code VARCHAR(40),
+                    password_hash VARCHAR(255) NOT NULL,
+                    role VARCHAR(20) DEFAULT 'STUDENT',
+                    class_id INTEGER,
+                    created_at DATETIME,
+                    is_active BOOLEAN DEFAULT 1
+                );
+                CREATE TABLE exams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title VARCHAR(200) NOT NULL,
+                    code VARCHAR(40) UNIQUE NOT NULL,
+                    duration_min INTEGER DEFAULT 45,
+                    total_points FLOAT DEFAULT 10.0,
+                    matrix_json TEXT DEFAULT '{}',
+                    engine_used VARCHAR(160) DEFAULT 'Local Ollama: llama3.2_tinhoc10',
+                    status VARCHAR(20) DEFAULT 'PUBLISHED',
+                    teacher_id INTEGER,
+                    created_at DATETIME
+                );
+                CREATE TABLE questions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    exam_id INTEGER NOT NULL,
+                    order_index INTEGER DEFAULT 1,
+                    lesson VARCHAR(80) DEFAULT 'Bài 19',
+                    q_type VARCHAR(20) DEFAULT 'MCQ',
+                    cognitive_level VARCHAR(10) DEFAULT 'TH',
+                    nlc_codes VARCHAR(120) DEFAULT 'CC4',
+                    rubric_json TEXT DEFAULT '{}',
+                    points FLOAT DEFAULT 0.25,
+                    stem_html TEXT NOT NULL,
+                    code_snippet TEXT DEFAULT '',
+                    options_json TEXT DEFAULT '{}',
+                    correct_answer_json TEXT DEFAULT '{}',
+                    explanation TEXT DEFAULT '',
+                    sgk_evidence TEXT DEFAULT '',
+                    test_cases_json TEXT DEFAULT '[]'
+                );
+                INSERT INTO users (id, full_name, email, password_hash, role, created_at)
+                VALUES (1, 'GV Cũ Máy Anh Nhật', 'teacher_old@ued.vn', 'hash123', 'TEACHER', '2026-01-01 08:00:00');
+                INSERT INTO exams (id, title, code, teacher_id, created_at)
+                VALUES (10, 'Đề Kiểm Tra Cũ Đang Có Sẵn', 'OLD-001', 1, '2026-01-01 08:00:00');
+                INSERT INTO questions (id, exam_id, q_type, stem_html)
+                VALUES
+                    (101, 10, 'MCQ', 'Câu hỏi cũ số 1'),
+                    (102, 10, 'TRUE_FALSE', 'Câu hỏi cũ số 2');
+                """
+            )
+            raw_conn.commit()
+        finally:
+            raw_conn.close()
+
+        legacy_engine = create_engine(
+            f"sqlite:///{legacy_db_file.as_posix()}",
+            connect_args={"check_same_thread": False},
+            future=True,
+        )
+        try:
+            added_first = init_db(legacy_engine)
+            self.assertEqual(
+                set(added_first),
+                {
+                    "questions.review_status",
+                    "questions.reject_reason",
+                    "questions.edit_distance",
+                    "questions.review_dwell_sec",
+                    "questions.ai_draft_snapshot_json",
+                },
+            )
+            added_second = init_db(legacy_engine)
+            self.assertEqual(added_second, [])
+
+            LegacySession = sessionmaker(bind=legacy_engine, future=True)
+            with LegacySession() as db:
+                u = db.query(User).filter(User.id == 1).first()
+                self.assertIsNotNone(u)
+                self.assertEqual(u.full_name, "GV Cũ Máy Anh Nhật")
+                ex = db.query(Exam).filter(Exam.id == 10).first()
+                self.assertIsNotNone(ex)
+                self.assertEqual(ex.title, "Đề Kiểm Tra Cũ Đang Có Sẵn")
+                qs = db.query(Question).filter(Question.exam_id == 10).order_by(Question.id).all()
+                self.assertEqual(len(qs), 2)
+                self.assertEqual(qs[0].stem_html, "Câu hỏi cũ số 1")
+                self.assertEqual(qs[0].review_status, "CHO_DUYET")
+                self.assertEqual(qs[0].edit_distance, 0)
+        finally:
+            legacy_engine.dispose()
+
+    def test_02_rce_match_case_dunder_globals_blocked_and_bai28_global_allowed(self) -> None:
+        rce_grade = grade_code_submission(
+            RCE_MATCH_CASE_PAYLOAD,
+            [{"input": "", "expected_output": "PWNED"}],
+            max_points=1.0,
+        )
+        self.assertEqual(rce_grade["score"], 0.0)
+        self.assertEqual(rce_grade["status"], "SECURITY_BLOCKED")
+
+        with self._make_client() as client:
+            self._login(client, "hs01@tinhoc10.edu.vn", "Student@123")
+
+            r_study = client.post("/api/study/run-code", json={"code": RCE_MATCH_CASE_PAYLOAD, "stdin": ""})
+            self.assertEqual(r_study.status_code, 200)
+            self.assertFalse(r_study.json()["ok"])
+            self.assertEqual(r_study.json()["status"], "SECURITY_BLOCKED")
+
+            r_soc = client.post("/api/socratic/sandbox/run", json={"code": RCE_MATCH_CASE_PAYLOAD, "stdin": ""})
+            self.assertEqual(r_soc.status_code, 200)
+            self.assertFalse(r_soc.json()["ok"])
+            self.assertEqual(r_soc.json()["status"], "SECURITY_BLOCKED")
+
+            # Bài 28: từ khóa `global` chuẩn SGK Tin học 10 trang 138 phải chạy thành công
+            bai28_code = "dem = 10\ndef cong_them():\n    global dem\n    dem = dem + 5\ncong_them()\nprint(dem)\n"
+            r_b28 = client.post("/api/study/run-code", json={"code": bai28_code, "stdin": ""})
+            self.assertEqual(r_b28.status_code, 200)
+            self.assertTrue(r_b28.json()["ok"], r_b28.json())
+            self.assertEqual(r_b28.json()["stdout"].strip(), "15")
+
+            # Kiểm tra cổng run-code trong phòng thi (trên bài giao đang mở)
+            assigns = client.get("/api/student/assignments").json()["assignments"]
+            open_assign = next(a for a in assigns if a["state"] == "OPEN")
+            att = client.post(f"/api/student/assignments/{open_assign['id']}/start").json()
+            r_exam_rce = client.post(
+                f"/api/student/attempts/{att['attempt_id']}/run-code",
+                json={"code": RCE_MATCH_CASE_PAYLOAD, "stdin": ""},
+            )
+            self.assertEqual(r_exam_rce.status_code, 200)
+            self.assertFalse(r_exam_rce.json()["ok"])
+            self.assertEqual(r_exam_rce.json()["status"], "SECURITY_BLOCKED")
+
+    def test_03_empty_test_cases_never_awards_free_full_points_and_caps_hardcode(self) -> None:
+        empty_res = grade_code_submission("x = 1", [], max_points=1.0)
+        self.assertEqual(empty_res["score"], 0.0)
+        self.assertEqual(empty_res["status"], "MANUAL_GRADING_REQUIRED")
+
+        legacy_cases = [
+            {"input": "4", "expected_output": "16"},
+            {"input": "5", "expected_output": "25"},
+            {"input": "6", "expected_output": "36"},
+            {"input": "7", "expected_output": "49"},
+        ]
+        good_res = grade_code_submission("n = int(input())\nprint(n * n)", legacy_cases, max_points=1.0)
+        self.assertEqual(good_res["score"], 1.0)
+        self.assertEqual(good_res["passed"], 4)
+
+        hardcode_res = grade_code_submission("print(16)", legacy_cases, max_points=1.0)
+        self.assertLessEqual(hardcode_res["score"], 0.20)
+        self.assertTrue(hardcode_res.get("anti_gaming_capped"))
+
+    def test_04_all_36_essay_code_blueprints_grade_100pct_and_reject_spoof(self) -> None:
+        from core import symbolic_engine
+
+        registry = symbolic_engine._build_registry()
+        essay_entries: list[tuple[int, str, dict]] = []
+        for (lesson_num, q_type), fns in sorted(registry.items()):
+            if q_type != "ESSAY_CODE":
+                continue
+            for fn in fns:
+                built = fn()
+                bp_id = str(built.get("blueprint_id", "")).strip()
+                essay_entries.append((lesson_num, bp_id, built))
+
+        self.assertEqual(len(essay_entries), 36)
+
+        for idx, (lesson_num, bp_id, built) in enumerate(essay_entries, 1):
+            raw_item = {
+                "bai_hoc": built.get("bai_hoc") or f"Bài {lesson_num}",
+                "loai_cau_hoi": "ESSAY_CODE",
+                "muc_do": built.get("muc_do") or "VD",
+                "blueprint_id": bp_id,
+                "chi_bao_NLc": [{"ma": "CC4"}, {"ma": "CS1"}],
+                "question_json": built["question_json"],
+            }
+            fields = core_item_to_question_fields(raw_item, order_index=idx)
+            self.assertEqual(fields["nlc_codes"], "CC4,CS1")
+            tc_bundle = json.loads(fields["test_cases_json"])
+            self.assertIsInstance(tc_bundle, list, f"Blueprint {bp_id} chưa gắn Oracle list!")
+            self.assertGreaterEqual(len(tc_bundle), 6)
+            self.assertIn(tc_bundle[0].get("grading_mode"), ("function_call", "legacy_var_override"))
+            vis_tcs = [t for t in tc_bundle if not t.get("is_hidden", False)]
+            hid_tcs = [t for t in tc_bundle if t.get("is_hidden", False)]
+            self.assertGreaterEqual(len(vis_tcs), 2)
+            self.assertGreaterEqual(len(hid_tcs), 4)
+
+            ans_payload = json.loads(fields["correct_answer_json"])
+            sample_solution = ans_payload["sample_code"]
+            full_grade = grade_code_submission(sample_solution, tc_bundle, max_points=1.0)
+            self.assertEqual(
+                full_grade["score"],
+                1.0,
+                f"Blueprint {bp_id} không đạt 1.0 điểm với đáp án mẫu: {full_grade}",
+            )
+
+            spoof_grade = grade_code_submission("x = 1", tc_bundle, max_points=1.0)
+            self.assertFalse(spoof_grade["ok"], f"Blueprint {bp_id} đánh PASS cho x = 1: {spoof_grade}")
+            self.assertLess(spoof_grade["passed"], spoof_grade["total"])
+            self.assertLessEqual(
+                spoof_grade["score"],
+                0.20,
+                f"Blueprint {bp_id} vượt trần Anti-Gaming Cap 0.20 cho x = 1: {spoof_grade}",
+            )
+
+    def test_05_socratic_s0_to_s6_zero_secret_leak_attempt_gating_and_transfer(self) -> None:
+        with self._make_client() as client:
+            self._login(client, "hs01@tinhoc10.edu.vn", "Student@123")
+
+            cat = client.get("/api/socratic/catalog")
+            self.assertEqual(cat.status_code, 200)
+            self.assertEqual(len(cat.json()["lessons"]), 17)
+
+            # 0% tráo ngầm Bài 31 + MCQ -> Bài 26; đồng thời từ chối bài học ngoài phạm vi (HTTP 400)
+            r_b31_mcq = client.post(
+                "/api/socratic/session/start",
+                json={"lesson_code": "Bài 31", "q_type": "MCQ", "cognitive_level": "TH"},
+            )
+            self.assertEqual(r_b31_mcq.status_code, 200, r_b31_mcq.text)
+            self.assertEqual(r_b31_mcq.json()["item"]["bai_hoc"], "Bài 31")
+
+            r_b31_study = client.post(
+                "/api/study/practice/question",
+                params={"lesson_code": "Bài 31", "q_type": "MCQ", "cognitive_level": "TH"},
+            )
+            self.assertEqual(r_b31_study.status_code, 200, r_b31_study.text)
+            self.assertEqual(r_b31_study.json()["lesson"], "Bài 31")
+            self.assertEqual(_find_forbidden_keys(r_b31_study.json()), [])
+
+            r_bad_study_scope = client.post(
+                "/api/study/practice/question",
+                params={"lesson_code": "Bài 99", "q_type": "MCQ", "cognitive_level": "TH"},
+            )
+            self.assertEqual(r_bad_study_scope.status_code, 400)
+
+            r_bad_scope = client.post(
+                "/api/socratic/session/start",
+                json={"lesson_code": "Bài 99", "q_type": "MCQ", "cognitive_level": "TH"},
+            )
+            self.assertEqual(r_bad_scope.status_code, 400)
+
+            # Kiểm tra trích dẫn SGK Bài 19 sạch nhiễu OCR "6DL"
+            r_les19 = client.get("/api/study/lessons/Bài 19?include_sgk=true")
+            self.assertEqual(r_les19.status_code, 200)
+            for snip in r_les19.json().get("sgk_snippets", []):
+                self.assertNotIn("6DL", snip.get("content", ""))
+
+            # Bắt đầu phiên Socratic ESSAY_CODE Bài 26
+            r_start = client.post(
+                "/api/socratic/session/start",
+                json={"lesson_code": "Bài 26", "q_type": "ESSAY_CODE", "cognitive_level": "TH"},
+            )
+            self.assertEqual(r_start.status_code, 200, r_start.text)
+            start_data = r_start.json()
+            self.assertEqual(_find_forbidden_keys(start_data), [])
+            self.assertEqual(start_data["item"]["bai_hoc"], "Bài 26")
+            self.assertEqual(start_data["session"]["state"], "S0_UNATTEMPTED")
+            uid = start_data["item"]["content_uid"]
+
+            # 1) Xin gợi ý Tầng 1 trước khi nộp bài -> bị chặn HTTP 400 (Attempt-Gating)
+            r_h_early = client.post("/api/socratic/session/hint", json={"content_uid": uid, "target_tier": 1})
+            self.assertEqual(r_h_early.status_code, 400)
+
+            # 2) Nộp văn xuôi không phải code -> Attempt-Gating từ chối mở gợi ý
+            r_prose = client.post(
+                "/api/socratic/session/submit",
+                json={"content_uid": uid, "submission": "em không biết làm giúp em giải bài này", "dwell_sec": 3.0},
+            )
+            self.assertEqual(r_prose.status_code, 200)
+            self.assertTrue(r_prose.json()["gate_rejected"])
+            self.assertFalse(r_prose.json()["ui_hints"]["can_hint_tier1"])
+
+            # 3) Nộp code Python sai thật lần 1 -> mở khóa Gợi ý Tầng 1
+            code_try_1 = "a = 1\nb = 2\nprint(a - b)\n"
+            r_sub1 = client.post(
+                "/api/socratic/session/submit",
+                json={"content_uid": uid, "submission": code_try_1, "dwell_sec": 8.0},
+            )
+            self.assertEqual(r_sub1.status_code, 200)
+            self.assertEqual(_find_forbidden_keys(r_sub1.json()), [])
+            self.assertTrue(r_sub1.json()["ui_hints"]["can_hint_tier1"])
+
+            r_h1 = client.post("/api/socratic/session/hint", json={"content_uid": uid, "target_tier": 1})
+            self.assertEqual(r_h1.status_code, 200, r_h1.text)
+            self.assertEqual(r_h1.json()["session"]["state"], "S2_TIER1_SHOWN")
+            self.assertNotIn("6DL", r_h1.json()["hint_message"]["text"])
+            self.assertEqual(_find_forbidden_keys(r_h1.json()), [])
+
+            # 4) Xin gợi ý Tầng 2 ngay khi chưa sửa code -> bị chặn HTTP 400
+            r_h2_early = client.post("/api/socratic/session/hint", json={"content_uid": uid, "target_tier": 2})
+            self.assertEqual(r_h2_early.status_code, 400)
+
+            # 5) Nộp code khác lần 2 -> mở gợi ý Tầng 2 (S4_TIER2_SHOWN) + hỏi đáp khái niệm SGK
+            code_try_2 = "def ham_thu(x):\n    return x - 999\nprint(ham_thu(5))\n"
+            r_sub2 = client.post(
+                "/api/socratic/session/submit",
+                json={"content_uid": uid, "submission": code_try_2, "dwell_sec": 9.0},
+            )
+            self.assertEqual(r_sub2.status_code, 200)
+            self.assertTrue(r_sub2.json()["ui_hints"]["can_hint_tier2"])
+
+            r_h2 = client.post("/api/socratic/session/hint", json={"content_uid": uid, "target_tier": 2})
+            self.assertEqual(r_h2.status_code, 200)
+            self.assertEqual(r_h2.json()["session"]["state"], "S4_TIER2_SHOWN")
+
+            r_ask = client.post(
+                "/api/socratic/session/ask-concept",
+                json={"content_uid": uid, "question_text": "Từ khóa def trong Python dùng để làm gì?"},
+            )
+            self.assertEqual(r_ask.status_code, 200, r_ask.text)
+            self.assertTrue(len(r_ask.json()["hint_message"]["text"]) >= 15)
+
+            # 6) Thử lách luật ping-pong A -> B -> A (nộp lại đúng code_try_1 cũ) -> bị chặn mở Tầng 3
+            r_pingpong = client.post(
+                "/api/socratic/session/submit",
+                json={"content_uid": uid, "submission": code_try_1, "dwell_sec": 4.0},
+            )
+            self.assertEqual(r_pingpong.status_code, 200)
+            self.assertTrue(r_pingpong.json()["gate_rejected"])
+            self.assertFalse(r_pingpong.json()["ui_hints"]["can_hint_tier3"])
+
+            # 7) Nộp code mới hoàn toàn lần 3 -> mở Gợi ý Tầng 3 (S6_TIER3_VERIFIED_REVEAL) + Bài tập tương đương
+            code_try_3 = "def ham_thu_ba(x, y):\n    kq = x * y - 777\n    return kq\nprint(ham_thu_ba(2, 3))\n"
+            r_sub3 = client.post(
+                "/api/socratic/session/submit",
+                json={"content_uid": uid, "submission": code_try_3, "dwell_sec": 10.0},
+            )
+            self.assertEqual(r_sub3.status_code, 200)
+            self.assertTrue(r_sub3.json()["ui_hints"]["can_hint_tier3"])
+
+            r_h3 = client.post("/api/socratic/session/hint", json={"content_uid": uid, "target_tier": 3})
+            self.assertEqual(r_h3.status_code, 200)
+            self.assertEqual(r_h3.json()["session"]["state"], "S6_TIER3_VERIFIED_REVEAL")
+            self.assertTrue(r_h3.json()["session"]["transfer_required"])
+
+            r_tr = client.post(
+                "/api/socratic/session/transfer",
+                json={"content_uid": uid, "start_immediately": True},
+            )
+            self.assertEqual(r_tr.status_code, 200, r_tr.text)
+            tr_item = r_tr.json()["item"]
+            self.assertEqual(tr_item["bai_hoc"], "Bài 26")
+            self.assertNotEqual(tr_item["content_uid"], uid)
+            self.assertEqual(_find_forbidden_keys(r_tr.json()), [])
+
+            # Kiểm tra đồng bộ PracticeLog sang lms.db
+            with self.TestSessionLocal() as db:
+                logs_cnt = db.query(PracticeLog).filter(PracticeLog.lesson_code == "Bài 26").count()
+                self.assertGreaterEqual(logs_cnt, 3)
+
+    def test_06_adaptive_pelanek_elo_dashboard_sus_tam_and_nd13_spss_export(self) -> None:
+        with self._make_client() as client:
+            self._login(client, "hs01@tinhoc10.edu.vn", "Student@123")
+
+            # Ghi nhận 2 câu ESSAY_CODE khác nhau đều làm sai ở Bài 22 (force_new=True -> n_items == 2 -> ASSESSED)
+            # để kích hoạt Pelánek Elo gap (<60%) + duyệt ngược PrerequisiteDAG (Bài 18, Bài 20 -> Bài 22)
+            for idx in range(2):
+                r_st = client.post(
+                    "/api/socratic/session/start",
+                    json={"lesson_code": "Bài 22", "q_type": "ESSAY_CODE", "force_new": True},
+                )
+                self.assertEqual(r_st.status_code, 200, r_st.text)
+                st_q = r_st.json()
+                client.post(
+                    "/api/socratic/session/submit",
+                    json={
+                        "content_uid": st_q["item"]["content_uid"],
+                        "submission": f"x = {idx}\nprint(x - 99999)\n",
+                        "dwell_sec": 6.0,
+                    },
+                )
+
+            dash = client.get("/api/socratic/adaptive/dashboard")
+            self.assertEqual(dash.status_code, 200, dash.text)
+            d_json = dash.json()
+            self.assertRegex(d_json["pseudonym_id"], r"^HS_C\d+_\d{4}$")
+            self.assertEqual(len(d_json["lesson_heatmap"]), 17)
+            self.assertEqual(len(d_json["nlc_heatmap"]), 6)
+            self.assertGreaterEqual(len(d_json["weak_lessons"]), 1)
+            self.assertIsInstance(d_json["weak_lessons"][0]["snapshot"], dict)
+            self.assertIn("recommendation_plan", d_json)
+
+            r_srv = client.post(
+                "/api/socratic/survey/submit",
+                json={
+                    "sus_answers": [5, 2, 5, 1, 5, 2, 4, 2, 5, 2],
+                    "tam_pu": [5, 5, 4],
+                    "tam_peou": [5, 4, 5],
+                    "tam_socratic": [5, 5, 5],
+                    "tam_bi": [5, 4],
+                    "cohort_tag": "THPT_10_PILOT",
+                    "open_feedback": "Em tên là Nguyễn Văn An, lớp 10A1, SĐT 0912345678, email an.nguyen@thpt.edu.vn thấy gợi ý rất dễ hiểu!",
+                },
+            )
+            self.assertEqual(r_srv.status_code, 200, r_srv.text)
+            self.assertGreater(r_srv.json()["sus_score"], 60.0)
+
+        with self._make_client() as admin_client:
+            self._login(admin_client, "admin@tinhoc10.edu.vn", "Admin@123")
+            for kind, expected_cols in (("attempts", 29), ("survey", 34), ("merged", 43)):
+                exp_resp = admin_client.get(f"/api/socratic/admin/export/{kind}")
+                self.assertEqual(exp_resp.status_code, 200, exp_resp.text)
+                csv_text = exp_resp.content.decode("utf-8-sig")
+                for forbidden_pii in ("Nguyễn Văn An", "0912345678", "an.nguyen@thpt.edu.vn", "hs01@tinhoc10.edu.vn"):
+                    self.assertNotIn(forbidden_pii, csv_text)
+                reader = list(csv.reader(io.StringIO(csv_text)))
+                self.assertGreaterEqual(len(reader), 2)
+                self.assertEqual(len(reader[0]), expected_cols)
+
+    def test_07_multi_attempt_exam_lock_shuffled_explanation_and_oracle_exam_grading(self) -> None:
+        # 1) Kiểm chứng ánh xạ nhãn đảo phương án 1 lượt (không bị lỗi đảo kép A->B->A)
+        remapped = _remap_mcq_explanation_labels(
+            "Đáp án A đúng vì x = 10, còn phương án B sai vì thiếu bước lặp.",
+            {"A": "B", "B": "A", "C": "C", "D": "D"},
+        )
+        self.assertIn("Đáp án B đúng", remapped)
+        self.assertIn("phương án A sai", remapped)
+
+        # 2) Bổ sung 1 câu ESSAY_CODE có Oracle test cases vào đề thi để kiểm chứng phòng thi & chấm điểm
+        from core import symbolic_engine
+
+        reg = symbolic_engine._build_registry()
+        sample_fn = next(fns[0] for (_ln, qt), fns in sorted(reg.items()) if qt == "ESSAY_CODE")
+        bp_built = sample_fn()
+        q_fields = core_item_to_question_fields(
+            {
+                "bai_hoc": bp_built.get("bai_hoc") or "Bài 20",
+                "loai_cau_hoi": "ESSAY_CODE",
+                "muc_do": bp_built.get("muc_do") or "VD",
+                "blueprint_id": bp_built.get("blueprint_id", ""),
+                "question_json": bp_built["question_json"],
+            },
+            order_index=99,
+        )
+
+        with self.TestSessionLocal() as db:
+            cls_room = db.query(ClassRoom).first()
+            exam = db.query(Exam).first()
+            oracle_q = Question(exam_id=exam.id, **q_fields)
+            db.add(oracle_q)
+            db.flush()
+            oracle_qid = oracle_q.id
+
+            multi_assign = Assignment(
+                exam_id=exam.id,
+                class_id=cls_room.id,
+                title="Bài thi 2 lượt kiểm thử chống lộ đáp án",
+                open_at=datetime.utcnow() - timedelta(minutes=10),
+                close_at=datetime.utcnow() + timedelta(days=2),
+                duration_min=45,
+                max_attempts=2,
+                shuffle_questions=False,
+                shuffle_options=True,
+                show_result_mode="IMMEDIATE",
+            )
+            db.add(multi_assign)
+            db.commit()
+            assign_id = multi_assign.id
+
+        with self._make_client() as client:
+            self._login(client, "hs02@tinhoc10.edu.vn", "Student@123")
+
+            att1 = client.post(f"/api/student/assignments/{assign_id}/start").json()
+            paper1 = client.get(f"/api/student/attempts/{att1['attempt_id']}").json()
+            oracle_paper_q = next(q for q in paper1["questions"] if q["question_id"] == oracle_qid)
+            self.assertGreaterEqual(len(oracle_paper_q["public_test_cases"]), 2)
+
+            # Chạy thử code mẫu trên câu Oracle ESSAY_CODE ngay trong phòng thi
+            sample_sol = json.loads(q_fields["correct_answer_json"])["sample_code"]
+            r_run_pub = client.post(
+                f"/api/student/attempts/{att1['attempt_id']}/run-code",
+                json={"question_id": oracle_qid, "code": sample_sol, "stdin": ""},
+            )
+            self.assertEqual(r_run_pub.status_code, 200, r_run_pub.text)
+            self.assertTrue(r_run_pub.json()["ok"])
+
+            sub1 = client.post(f"/api/student/attempts/{att1['attempt_id']}/submit", json={"answers": []})
+            self.assertEqual(sub1.status_code, 200)
+
+            res1 = client.get(f"/api/student/attempts/{att1['attempt_id']}/result").json()
+            self.assertFalse(res1["can_show_detail"])
+            self.assertTrue(res1["has_remaining_attempts"])
+            for item in res1["items"]:
+                self.assertNotIn("correct_answer", item)
+                self.assertIsNone(item["is_correct"])
+                self.assertIsNone(item["earned_score"])
+
+            # Nộp nốt lượt 2 -> hết lượt (2/2) -> cho phép mở đáp án và lời giải
+            att2 = client.post(f"/api/student/assignments/{assign_id}/start").json()
+            sub2 = client.post(
+                f"/api/student/attempts/{att2['attempt_id']}/submit",
+                json={"answers": [{"question_id": oracle_qid, "answer": {"code": sample_sol}}]},
+            )
+            self.assertEqual(sub2.status_code, 200)
+
+            res2 = client.get(f"/api/student/attempts/{att2['attempt_id']}/result").json()
+            self.assertTrue(res2["can_show_detail"])
+            self.assertFalse(res2["has_remaining_attempts"])
+            self.assertTrue(any("correct_answer" in it for it in res2["items"]))
+
+    def test_08_auth_cookie_secure_idor_csv_injection_role_guard_and_upload_cap(self) -> None:
+        with self.TestSessionLocal() as db:
+            if not db.query(User).filter(User.email == "teacher2@tinhoc10.edu.vn").first():
+                db.add(
+                    User(
+                        email="teacher2@tinhoc10.edu.vn",
+                        full_name="Giáo viên Thứ Hai",
+                        password_hash=hash_password("Teacher2@123"),
+                        role="TEACHER",
+                        is_active=True,
+                    )
+                )
+                db.commit()
+            exam1 = db.query(Exam).first()
+            cls1 = db.query(ClassRoom).first()
+            exam1_id, cls1_id = exam1.id, cls1.id
+
+        # 1) Cookie Secure động theo X-Forwarded-Proto
+        with self._make_client() as c_http:
+            r_local = self._login(c_http, "hs01@tinhoc10.edu.vn", "Student@123")
+            set_cookie_local = r_local.headers.get("set-cookie", "")
+            self.assertNotIn("Secure", set_cookie_local)
+
+        with self._make_client() as c_https:
+            r_tunnel = self._login(
+                c_https,
+                "hs01@tinhoc10.edu.vn",
+                "Student@123",
+                headers={"X-Forwarded-Proto": "https"},
+            )
+            set_cookie_https = r_tunnel.headers.get("set-cookie", "")
+            self.assertIn("Secure", set_cookie_https)
+
+        # 2) Chặn Cross-Teacher IDOR (Teacher 2 không được xem/xóa đề hay lớp của Teacher 1)
+        with self._make_client() as t2_client:
+            self._login(t2_client, "teacher2@tinhoc10.edu.vn", "Teacher2@123")
+            self.assertEqual(t2_client.get(f"/api/exams/{exam1_id}").status_code, 403)
+            self.assertEqual(t2_client.delete(f"/api/exams/{exam1_id}").status_code, 403)
+            self.assertEqual(t2_client.get(f"/api/teacher/classes/{cls1_id}/students").status_code, 403)
+
+        # 3) CSV Formula Injection + bảo vệ tài khoản ADMIN/TEACHER + trần upload
+        with self._make_client() as t1_client:
+            self._login(t1_client, "gv.tinhoc@tinhoc10.edu.vn", "Teacher@123")
+            csv_payload = (
+                "full_name,email,student_code,password\n"
+                "=CMD|' /C calc'!A0,csv_inj_student@tinhoc10.edu.vn,+BADCODE,Pass@123\n"
+                "Hacker Overwrite Admin,admin@tinhoc10.edu.vn,HS_HACK,Hacked@123\n"
+            ).encode("utf-8")
+            r_imp = t1_client.post(
+                f"/api/teacher/classes/{cls1_id}/import-students",
+                files={"file": ("students.csv", csv_payload, "text/csv")},
+            )
+            self.assertEqual(r_imp.status_code, 200, r_imp.text)
+            self.assertEqual(r_imp.json()["created"], 1)
+            self.assertGreaterEqual(r_imp.json().get("skipped_non_student", 0), 1)
+
+            with self.TestSessionLocal() as db:
+                inj_u = db.query(User).filter(User.email == "csv_inj_student@tinhoc10.edu.vn").first()
+                self.assertIsNotNone(inj_u)
+                self.assertTrue(inj_u.full_name.startswith("'="))
+                self.assertTrue((inj_u.student_code or "").startswith("'+"))
+                admin_u = db.query(User).filter(User.email == "admin@tinhoc10.edu.vn").first()
+                self.assertEqual(admin_u.role, "ADMIN")
+                self.assertNotEqual(admin_u.full_name, "Hacker Overwrite Admin")
+
+            orig_cap = lms_config.MAX_UPLOAD_BYTES
+            import backend.routers.teacher_router as tr_mod
+            tr_orig_cap = tr_mod.MAX_UPLOAD_BYTES
+            try:
+                tr_mod.MAX_UPLOAD_BYTES = 64
+                r_big = t1_client.post(
+                    f"/api/teacher/classes/{cls1_id}/import-students",
+                    files={"file": ("big.csv", b"a" * 200, "text/csv")},
+                )
+                self.assertEqual(r_big.status_code, 413)
+            finally:
+                lms_config.MAX_UPLOAD_BYTES = orig_cap
+                tr_mod.MAX_UPLOAD_BYTES = tr_orig_cap
+
+    def test_09_teacher_hitl_approve_edit_levenshtein_dwell_and_reject_taxonomy(self) -> None:
+        with self._make_client() as client:
+            self._login(client, "gv.tinhoc@tinhoc10.edu.vn", "Teacher@123")
+            exams = client.get("/api/exams").json()["exams"]
+            exam_id = exams[0]["id"]
+            detail = client.get(f"/api/exams/{exam_id}").json()
+            q0 = detail["questions"][0]
+            q1 = detail["questions"][1]
+            q2 = detail["questions"][2]
+
+            # Sửa nhanh câu q0 -> đo khoảng cách chỉnh sửa Levenshtein > 0 + dwell time
+            r_edit = client.patch(
+                f"/api/exams/{exam_id}/questions/{q0['id']}",
+                json={
+                    "stem_html": q0["stem_html"] + " (Đã hiệu đính thuật ngữ chuẩn SGK)",
+                    "review_dwell_sec": 12.4,
+                },
+            )
+            self.assertEqual(r_edit.status_code, 200, r_edit.text)
+            self.assertEqual(r_edit.json()["question"]["review_status"], "REVISE")
+            self.assertGreater(r_edit.json()["question"]["edit_distance"], 0)
+            self.assertGreaterEqual(r_edit.json()["question"]["review_dwell_sec"], 12.4)
+
+            # Từ chối thiếu mã lỗi -> HTTP 400
+            r_rej_bad = client.post(
+                f"/api/exams/{exam_id}/questions/{q1['id']}/review",
+                json={"action": "REJECT", "reject_reason": "", "review_dwell_sec": 5.0},
+            )
+            self.assertEqual(r_rej_bad.status_code, 400)
+
+            # Từ chối kèm mã Error Taxonomy hợp lệ -> HTTP 200
+            r_rej_ok = client.post(
+                f"/api/exams/{exam_id}/questions/{q1['id']}/review",
+                json={
+                    "action": "REJECT",
+                    "reject_reason": "COGNITIVE_MATRIX_MISMATCH",
+                    "review_dwell_sec": 6.5,
+                },
+            )
+            self.assertEqual(r_rej_ok.status_code, 200, r_rej_ok.text)
+            self.assertEqual(r_rej_ok.json()["question"]["review_status"], "REJECT")
+            self.assertEqual(r_rej_ok.json()["question"]["reject_reason"], "COGNITIVE_MATRIX_MISMATCH")
+
+            # Duyệt trực tiếp q2 -> DA_DUYET
+            r_app = client.post(
+                f"/api/exams/{exam_id}/questions/{q2['id']}/review",
+                json={"action": "APPROVE", "review_dwell_sec": 3.0},
+            )
+            self.assertEqual(r_app.status_code, 200, r_app.text)
+            self.assertEqual(r_app.json()["question"]["review_status"], "DA_DUYET")
+
+            analytics = client.get("/api/exams/hitl-analytics")
+            self.assertEqual(analytics.status_code, 200, analytics.text)
+            a_json = analytics.json()
+            self.assertGreaterEqual(a_json["approved_count"], 1)
+            self.assertGreaterEqual(a_json["revised_count"], 1)
+            self.assertGreaterEqual(a_json["rejected_count"], 1)
+            self.assertGreaterEqual(a_json["reject_taxonomy_counts"]["COGNITIVE_MATRIX_MISMATCH"], 1)
+
+    def test_10_seed_grade10_compliance_and_3_legal_matrix_presets(self) -> None:
+        gate = SecurityASTGate()
+        with self.TestSessionLocal() as db:
+            lessons_in_db = db.query(StudyLesson).all()
+            self.assertEqual(len(lessons_in_db), 17)
+            for sl in lessons_in_db:
+                if (sl.sample_code or "").strip():
+                    insp = gate.inspect(sl.sample_code, allowed_imports=("math", "random"), allow_global=True)
+                    self.assertTrue(insp.ok, f"StudyLesson {sl.lesson_code} vượt cấp: {insp.violations}")
+            seeded_qs = db.query(Question).all()
+            self.assertGreaterEqual(len(seeded_qs), 16)
+            for sq in seeded_qs:
+                if (sq.code_snippet or "").strip():
+                    insp = gate.inspect(sq.code_snippet, allowed_imports=("math", "random"), allow_global=True)
+                    self.assertTrue(insp.ok, f"Question {sq.id} code_snippet vượt cấp: {insp.violations}")
+                ans_obj = json.loads(sq.correct_answer_json or "{}")
+                if isinstance(ans_obj, dict) and ans_obj.get("sample_code"):
+                    insp = gate.inspect(ans_obj["sample_code"], allowed_imports=("math", "random"), allow_global=True)
+                    self.assertTrue(insp.ok, f"Question {sq.id} sample_code vượt cấp: {insp.violations}")
+
+        for preset_key, exp_cnt, exp_dur in (("45p", 19, 45), ("15p", 8, 15), ("tn_thpt", 28, 50)):
+            specs, pts, dur = build_specs_from_preset(preset_key)
+            self.assertEqual(len(specs), exp_cnt, f"Preset {preset_key} sai số câu: {len(specs)}")
+            self.assertEqual(dur, exp_dur)
+            self.assertIsNotNone(pts)
+            total_pts = sum(float(pts[sp["loai_cau_hoi"]]) for sp in specs)
+            self.assertAlmostEqual(total_pts, 10.0, places=2)
+
+    def test_11_core_validator_ssrf_cloud_fallback_and_agentic_retriever_isolated(self) -> None:
+        """Chạy kiểm thử `core.*` trong subprocess riêng để giữ 0% chromadb/langchain_community trên sys.modules cha."""
+        script = r"""
+import json, os, sys
+from unittest.mock import patch
+
+os.environ["CLOUD_MIN_INTERVAL_SEC"] = "0.0"
+os.environ["CLOUD_RETRY_BACKOFF_SCALE"] = "0.01"
+
+from core.validator import reverse_verify_dynamic_question
+from core.retriever import InsufficientEvidenceError, retrieve_evidence_package
+import core.generator as gen
+
+# 1) Kiểm tra vá TypeError thiếu `loai` tại validator.py & nhãn C1..C3 chuẩn Mẫu 2 §5.2.2
+ev = retrieve_evidence_package("Bài 19", "MCQ", use_glossary=True)
+assert ev["use_glossary"] is True and len(ev["glossary_terms"]) >= 1
+for ch in ev["sgk_chunks"]:
+    assert "6DL" not in ch["content"]
+
+ev_no_glo = retrieve_evidence_package("Bài 19", "MCQ", use_glossary=False)
+assert ev_no_glo["use_glossary"] is False and ev_no_glo["glossary_terms"] == []
+assert "THUẬT NGỮ CHUẨN SGK" not in ev_no_glo["formatted_context"]
+
+# Out-of-scope refusal
+for bad_args in (("Bài 10", "MCQ", "", True), ("Bài 19", "MCQ", "Lập trình hướng đối tượng class kế thừa", True)):
+    raised = False
+    try:
+        retrieve_evidence_package(bad_args[0], bad_args[1], chu_de_chi_tiet=bad_args[2], strict_refusal=bad_args[3])
+    except InsufficientEvidenceError:
+        raised = True
+    assert raised, f"Không từ chối truy vấn ngoài phạm vi: {bad_args}"
+
+# Agentic Query-Rewrite trên truy vấn hẹp
+ev_rw = retrieve_evidence_package("Bài 20", "MCQ", chu_de_chi_tiet="zzzz_khai_niem_hiem_khong_trung")
+assert ev_rw["agentic_trace"]["rewrite_count"] >= 1
+assert len(ev_rw["sgk_chunks"]) >= 1
+
+q_no_codemau = {
+    "cau_hoi": "Cho đoạn chương trình sau:\n```python\nx = 7\nif x > 5:\n    print('Lon')\nelse:\n    print('Nho')\n```\nKết quả in ra màn hình là gì?",
+    "A": "Nho",
+    "B": "Lon",
+    "C": "7",
+    "D": "5",
+    "dap_an": "A",
+    "giai_thich": "Vì x = 7 lớn hơn 5 nên nhánh if được thực hiện và in ra Lon.",
+    "trich_dan_sgk": ev["sgk_chunks"][0]["content"][:120],
+}
+rv = reverse_verify_dynamic_question(q_no_codemau, loai_cau_hoi="MCQ", evidence_package=ev, muc_do="TH")
+assert rv["sandbox_verified"] is True
+assert rv["question_json"]["dap_an"] == "B"
+r9 = rv["validation_result"]["rubric_9_criteria"]
+for gate_key in ("C1_DapAn_ChinhXac", "C2_BamSat_Nguon_SGK", "C3_TinhDonTri_KhongMoHo"):
+    assert gate_key in r9 and r9[gate_key]["cong_bat_buoc"] is True
+
+# 2) Chặn SSRF trên Base URL Cloud API
+for unsafe_url in (
+    "http://api.openai.com/v1",
+    "https://127.0.0.1:11434/v1",
+    "https://localhost/v1",
+    "https://169.254.169.254/latest/meta-data",
+    "https://192.168.1.1/v1",
+    "https://[::1]/v1",
+):
+    blocked = False
+    try:
+        gen.validate_safe_public_https_url(unsafe_url)
+    except gen.SSRFBlockedError:
+        blocked = True
+    assert blocked, f"SSRF không chặn URL nguy hiểm: {unsafe_url}"
+
+assert gen.validate_safe_public_https_url("https://generativelanguage.googleapis.com/v1beta/openai/") == "https://generativelanguage.googleapis.com/v1beta/openai"
+
+# 3) Cloud Fallback mở khóa cho HTTP 401/404/429 khi fallback_local=True + ẩn API key + lọc PII
+class DummyHTTPError(Exception):
+    def __init__(self, status_code, msg="Auth/Quota error sk-SUPERSECRETKEY123456"):
+        super().__init__(msg)
+        self.status_code = status_code
+
+class FakeCompletions:
+    def __init__(self, status_code):
+        self.status_code = status_code
+        self.calls = 0
+    def create(self, **kwargs):
+        self.calls += 1
+        user_msgs = json.dumps(kwargs.get("messages", []), ensure_ascii=False)
+        assert "0912345678" not in user_msgs, "PII số điện thoại rò rỉ lên Cloud API!"
+        assert "an.pii@thpt.edu.vn" not in user_msgs, "PII email rò rỉ lên Cloud API!"
+        raise DummyHTTPError(self.status_code)
+
+class FakeClient:
+    def __init__(self, status_code):
+        self.chat = type("Chat", (), {"completions": FakeCompletions(status_code)})()
+
+for code in (401, 404, 429):
+    fake_client = FakeClient(code)
+    with patch.object(gen, "_make_openai_client", return_value=fake_client), \
+         patch.object(gen, "call_ollama_json", return_value='{"giai_thich": "Giải thích chuẩn SGK từ Local Ollama.", "trich_dan_sgk": ""}'):
+        cloud_cfg_fb = {
+            "backend": "cloud",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "api_key": "sk-SUPERSECRETKEY123456",
+            "model_id": "gemini-2.5-flash",
+            "fallback_local": True,
+        }
+        raw_out, prov, used_fb, lbl = gen._invoke_llm_routed(
+            "Soạn câu hỏi cho HS: Nguyễn Văn An, SĐT 0912345678, email an.pii@thpt.edu.vn",
+            cloud_cfg_fb,
+            temperature=0.15,
+            num_predict=150,
+        )
+        assert used_fb is True and prov == "local_ollama_fallback"
+        if code == 429:
+            assert fake_client.chat.completions.calls == 4  # 1 lần gốc + 3 vòng backoff
+
+        # Khi fallback_local=False -> phải báo lỗi và ẩn tuyệt đối API key
+        cloud_cfg_nofb = dict(cloud_cfg_fb, fallback_local=False)
+        err_caught = ""
+        try:
+            gen._invoke_llm_routed("Test no fallback", cloud_cfg_nofb, temperature=0.15, num_predict=120)
+        except RuntimeError as exc:
+            err_caught = str(exc)
+        assert err_caught and "SUPERSECRETKEY" not in err_caught
+
+# 4) Chuẩn hóa chi_bao_NLc về list[str] trong _generate_batch_dynamic (dùng mẫu MCQ đọc code + code_mau tất định)
+ev17 = retrieve_evidence_package("Bài 17", "MCQ", use_glossary=True)
+code_b17 = "\n".join(["m = 3", "n = 6", "tong = m + n", "print(tong)"])
+skel17 = {
+    "slot_index": 1,
+    "cau_hoi": "Cho đoạn chương trình Python sau:\n" + code_b17 + "\nKết quả in ra màn hình sau khi thực hiện chương trình trên là gì?",
+    "code_mau": code_b17,
+    "A": "9",
+    "B": "18",
+    "C": "36",
+    "D": "3",
+    "dap_an": "A",
+    "giai_thich": "Trong Python, lệnh gán m = 3 và n = 6 rồi tính tong = m + n = 9 nên lệnh print(tong) in ra 9.",
+    "trich_dan_sgk": ev17["sgk_chunks"][0]["content"].splitlines()[0][:120],
+}
+batch_item_json = json.dumps({"items": [skel17]}, ensure_ascii=False)
+with patch.object(gen, "call_ollama_json", return_value=batch_item_json):
+    bres = gen._generate_batch_dynamic(
+        [{"slot_index": 1, "bai_hoc": "Bài 17", "loai_cau_hoi": "MCQ", "muc_do": "NB", "chi_bao_NLc": [{"ma": "CC1"}, {"ma": "CS1"}]}],
+        {"backend": "ollama"},
+        part_evidences=[ev17],
+    )
+    assert len(bres["items"]) == 1, f"failed_slots={bres['failed_slots']}"
+    assert bres["items"][0]["chi_bao_NLc"] == ["CC1", "CS1"]
+
+print("SUBPROCESS_CORE_TESTS_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("SUBPROCESS_CORE_TESTS_OK", proc.stdout)
+        self.assertNotIn("chromadb", sys.modules)
+        self.assertNotIn("langchain_community", sys.modules)
+
+    def test_12_external_oracle_anti_tautology_and_ablation_statistics_isolated(self) -> None:
+        """Kiểm chứng External Oracle bắt được đáp án sai T01 và kiểm định thống kê suy diễn chính xác."""
+        script = r"""
+from experiments.run_ablation import (
+    _evaluate_independent_external_oracle,
+    cochrans_q_test,
+    compute_ablation_statistical_tests,
+    compute_descriptive_stats,
+    friedman_chisquare_test,
+    holm_bonferroni_adjust,
+    mcnemar_exact_test,
+    wilcoxon_signed_rank_test,
+)
+
+# 1) Bắt buộc đánh trượt câu T01 Config_4 có đáp án sai (7 % 2 == 0 -> khai báo 'Chan' thay vì 'Le')
+t01_wrong = {
+    "cau_hoi": "Cho đoạn lệnh sau:\n```python\nso = 7\nif so % 2 == 0:\n    print('Chan')\nelse:\n    print('Le')\n```\nKết quả in ra màn hình là gì?",
+    "A": "Chan",
+    "B": "Le",
+    "C": "7",
+    "D": "0",
+    "dap_an": "A",
+    "giai_thich": "7 chia 2 dư 1 nên in ra Le.",
+    "trich_dan_sgk": "Câu lệnh rẽ nhánh if-else kiểm tra điều kiện lôgic.",
+}
+assert _evaluate_independent_external_oracle(t01_wrong, "MCQ", "Bài 19", muc_do="TH") is False
+
+t01_right = dict(t01_wrong, dap_an="B")
+assert _evaluate_independent_external_oracle(t01_right, "MCQ", "Bài 19", muc_do="TH") is True
+
+# 2) Kiểm định thống kê Cochran's Q, Exact McNemar, Friedman, Exact Wilcoxon & Holm-Bonferroni
+bin_mat = [[0, 0, 0, 1, 1] for _ in range(10)] + [[1, 0, 1, 1, 1] for _ in range(2)]
+cq = cochrans_q_test(bin_mat)
+assert cq["df"] == 4 and cq["q_stat"] > 20.0 and cq["p_value"] < 0.001
+
+mc = mcnemar_exact_test([0] * 10 + [1, 1], [1] * 12)
+assert mc["discordant_pairs"] == 10 and abs(mc["p_value"] - (2.0 * (0.5 ** 10))) < 1e-6
+
+score_mat = [[0.30, 0.35, 0.40, 0.65, 0.98] for _ in range(12)]
+fr = friedman_chisquare_test(score_mat)
+assert fr["df"] == 4 and fr["chi2_stat"] > 40.0 and fr["kendalls_w"] > 0.9 and fr["p_value"] < 0.0001
+
+wx = wilcoxon_signed_rank_test([0.35 + 0.01 * i for i in range(12)], [0.95 + 0.002 * i for i in range(12)])
+assert wx["n_nonzero"] == 12 and wx["w_stat"] == 0.0 and wx["p_value"] < 0.001
+
+adj = holm_bonferroni_adjust([0.001, 0.02, 0.04, 0.50])
+assert adj == [0.004, 0.06, 0.08, 0.5]
+
+desc = compute_descriptive_stats([1.0, 2.0, 3.0, 4.0, 5.0])
+assert desc["mean"] == 3.0 and desc["median"] == 3.0 and desc["iqr"] == 2.0 and desc["sd"] > 1.5
+
+rows = []
+cfgs = ["Config_1_LLM_Only", "Config_2_Naive_RAG", "Config_3_RAG_Glossary", "Config_4_Full_Agentic_RAG", "Config_5_NeuroSymbolic_v3"]
+for idx in range(1, 13):
+    for j, c in enumerate(cfgs):
+        rows.append({
+            "Task_ID": f"T{idx:02d}",
+            "Config": c,
+            "External_Oracle_Pass": (j == 4 or (j == 3 and idx <= 7) or (j < 3 and idx <= 3)),
+            "Rule_Pass": (j == 4 or idx <= 5),
+            "Fuzzy_Score": 0.35 + 0.14 * j,
+            "Latency_Sec": 8.0 - 0.5 * j,
+        })
+full_stats = compute_ablation_statistical_tests(rows, cfgs)
+assert full_stats["n_complete_tasks"] == 12
+assert len(full_stats["pairwise_vs_target"]) == 4
+assert full_stats["pairwise_vs_target"][0]["mcnemar_external_oracle"]["p_holm"] < 0.05
+assert full_stats["pairwise_vs_target"][0]["wilcoxon_fuzzy_score"]["p_holm"] < 0.01
+
+print("SUBPROCESS_ABLATION_STATS_OK")
+"""
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        self.assertEqual(proc.returncode, 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
+        self.assertIn("SUBPROCESS_ABLATION_STATS_OK", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

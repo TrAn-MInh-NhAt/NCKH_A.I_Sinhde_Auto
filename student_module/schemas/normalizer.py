@@ -21,6 +21,7 @@ from student_module.config import (
     VALID_LESSONS,
     VALID_NLC_CODES,
     VALID_QUESTION_TYPES,
+    default_repo_root,
 )
 from student_module.schemas.models import (
     CanonicalQuestion,
@@ -30,6 +31,66 @@ from student_module.schemas.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Fallback nội bộ trùng khớp 100% từng ký tự với `data/ma_tran_de.json:84-134` (ARCH-05 / NCKH-02)
+_FALLBACK_NLC_LABELS: dict[str, str] = {
+    "CC1": "CC1 — Biết được các cấu trúc dữ liệu cơ bản",
+    "CC2": "CC2 — Biết các thuật toán sắp xếp và tìm kiếm cơ bản",
+    "CC4": "CC4 — Viết được chương trình",
+    "CS1": "CS1 — Hiểu và vận dụng được các phương pháp làm mịn dần, thiết kế mô đun trong lập trình",
+    "CS2": "CS2 — Xác định được cấu trúc dữ liệu thích hợp để biểu diễn thông tin, lựa chọn và xây dựng được thuật toán hiệu quả để giải quyết vấn đề",
+    "CS3": "CS3 — Sử dụng được ngôn ngữ lập trình bậc cao, qua đó phát triển tư duy điều khiển và tự động hoá",
+}
+
+
+def load_nlc_labels(ma_tran_path: Optional[Path | str] = None) -> dict[str, str]:
+    """
+    Đọc động nhãn 6 chỉ báo năng lực `NLc` trực tiếp từ `data/ma_tran_de.json` (`ARCH-05`, `NCKH-02`).
+    Tách khỏi `streamlit_views.py` để tầng FastAPI Bridge sử dụng không phụ thuộc `streamlit`.
+    """
+    path = (
+        Path(ma_tran_path)
+        if ma_tran_path is not None
+        else (default_repo_root() / "data" / "ma_tran_de.json")
+    )
+    if not path.is_file():
+        return dict(_FALLBACK_NLC_LABELS)
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        chi_bao = data.get("chi_bao_nang_luc_NLc", {}).get("chi_bao", {})
+        if not isinstance(chi_bao, Mapping) or not chi_bao:
+            return dict(_FALLBACK_NLC_LABELS)
+        labels: dict[str, str] = {}
+        for code, info in chi_bao.items():
+            if not isinstance(info, Mapping):
+                continue
+            code_str = str(code).strip().upper()
+            desc = str(info.get("bieu_hien_chuan") or "").strip()
+            if code_str and desc:
+                labels[code_str] = f"{code_str} — {desc}"
+        return labels if labels else dict(_FALLBACK_NLC_LABELS)
+    except Exception:
+        return dict(_FALLBACK_NLC_LABELS)
+
+
+def clean_sgk_ocr_artifacts(text: str) -> str:
+    """
+    Khử nhiễu ký tự Glyph-ID còn sót trên sơ đồ khối & bảng phép so sánh SGK Tin học 10 KNTT
+    (đặc biệt trang 102 Bài 19: `6DL` -> `Sai` do dịch GID -29, `BÀI19` -> `BÀI 19`, `nhỏ hơn ! lớn hơn`).
+    """
+    s = str(text or "")
+    if not s:
+        return ""
+    s = re.sub(r"\b6DL\b", "Sai", s)
+    s = re.sub(r"\bBÀI(\d{1,2})\b", r"BÀI \1", s)
+    s = re.sub(
+        r"nhỏ hơn\s*!\s*lớn hơn",
+        "< (nhỏ hơn), > (lớn hơn), == (bằng nhau), <= (nhỏ hơn hoặc bằng), >= (nhỏ hơn hoặc bằng), != (khác nhau)",
+        s,
+        flags=re.IGNORECASE,
+    )
+    return s
 
 _VALID_LESSON_SET = frozenset(VALID_LESSONS)
 _VALID_NLC_SET = frozenset(VALID_NLC_CODES)
@@ -1134,6 +1195,9 @@ class SchemaNormalizer:
 
 __all__ = [
     "SchemaNormalizer",
+    "_FALLBACK_NLC_LABELS",
+    "clean_sgk_ocr_artifacts",
+    "load_nlc_labels",
     "normalize_lesson",
     "normalize_question_type",
     "normalize_difficulty",

@@ -16,7 +16,7 @@ from openpyxl import Workbook, load_workbook
 from sqlalchemy.orm import Session
 
 from backend.auth import hash_password, require_roles
-from backend.config import EXPORTS_DIR
+from backend.config import EXPORTS_DIR, MAX_UPLOAD_BYTES
 from backend.core_adapter import get_core_status
 from backend.database import get_db
 from backend.models import (
@@ -37,6 +37,41 @@ from backend.schemas import (
 )
 
 router = APIRouter(prefix="/api/teacher", tags=["Teacher"])
+
+_FORMULA_INJECTION_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_spreadsheet_cell(val: Any) -> Any:
+    """Chặn lỗ hổng CSV / Excel Formula Injection (OWASP CSV Injection) trên dữ liệu người dùng nhập."""
+    if not isinstance(val, str) or not val:
+        return val
+    stripped = val.lstrip(" ")
+    if stripped.startswith(_FORMULA_INJECTION_PREFIXES) or val.startswith(_FORMULA_INJECTION_PREFIXES):
+        return f"'{val}"
+    return val
+
+
+def _assert_class_owner(cls: ClassRoom, current_user: User) -> None:
+    if current_user.role.upper() == "ADMIN":
+        return
+    if cls.teacher_id is not None and cls.teacher_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn chỉ có quyền quản lý danh sách học sinh của lớp do chính mình phụ trách.",
+        )
+
+
+def _assert_assignment_owner(assign: Assignment, current_user: User) -> None:
+    if current_user.role.upper() == "ADMIN":
+        return
+    cls_owner = assign.classroom.teacher_id if assign.classroom else None
+    exam_owner = assign.exam.teacher_id if assign.exam else None
+    owners = {oid for oid in (cls_owner, exam_owner) if oid is not None}
+    if owners and current_user.id not in owners:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn không có quyền sửa/xóa hoặc chấm điểm bài giao của giáo viên khác.",
+        )
 
 
 @router.get("/dashboard")
@@ -145,9 +180,12 @@ def teacher_dashboard(
 @router.get("/classes")
 def list_classes(
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
-    classes = db.query(ClassRoom).order_by(ClassRoom.id.desc()).all()
+    q_cls = db.query(ClassRoom)
+    if current_user.role.upper() != "ADMIN":
+        q_cls = q_cls.filter(ClassRoom.teacher_id == current_user.id)
+    classes = q_cls.order_by(ClassRoom.id.desc()).all()
     return {
         "classes": [
             {
@@ -203,11 +241,12 @@ def create_class(
 def list_class_students(
     class_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     cls = db.query(ClassRoom).filter(ClassRoom.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+    _assert_class_owner(cls, current_user)
     return {
         "classroom": {"id": cls.id, "name": cls.name, "join_code": cls.join_code},
         "students": [
@@ -228,14 +267,20 @@ async def import_students_csv_xlsx(
     class_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     cls = db.query(ClassRoom).filter(ClassRoom.id == class_id).first()
     if not cls:
         raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+    _assert_class_owner(cls, current_user)
 
     ext = Path(file.filename or "").suffix.lower()
-    raw = await file.read()
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Dung lượng danh sách tải lên vượt quá giới hạn an toàn {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
     rows: list[dict[str, str]] = []
     if ext == ".csv":
         text = raw.decode("utf-8-sig", errors="replace")
@@ -256,16 +301,23 @@ async def import_students_csv_xlsx(
 
     created = 0
     updated = 0
+    skipped_non_student = 0
     default_pw = hash_password("Student@123")
     for r in rows:
         email = (r.get("email") or "").strip().lower()
-        name = (r.get("full_name") or r.get("ho_ten") or r.get("họ tên") or "").strip()
-        scode = (r.get("student_code") or r.get("ma_hs") or r.get("mã hs") or "").strip() or None
+        raw_name = (r.get("full_name") or r.get("ho_ten") or r.get("họ tên") or "").strip()
+        raw_scode = (r.get("student_code") or r.get("ma_hs") or r.get("mã hs") or "").strip()
         pw = (r.get("password") or r.get("mat_khau") or "").strip()
-        if not email or not name:
+        if not email or not raw_name:
             continue
+        name = str(_sanitize_spreadsheet_cell(raw_name))
+        scode = str(_sanitize_spreadsheet_cell(raw_scode)) if raw_scode else None
         existing = db.query(User).filter(User.email == email).first()
         if existing:
+            # Chặn ghi đè class_id / student_code lên tài khoản ADMIN hoặc TEACHER
+            if existing.role.upper() != "STUDENT":
+                skipped_non_student += 1
+                continue
             existing.class_id = cls.id
             if scode:
                 existing.student_code = scode
@@ -284,7 +336,12 @@ async def import_students_csv_xlsx(
             )
             created += 1
     db.commit()
-    return {"ok": True, "created": created, "updated": updated}
+    return {
+        "ok": True,
+        "created": created,
+        "updated": updated,
+        "skipped_non_student": skipped_non_student,
+    }
 
 
 @router.get("/assignments")
@@ -324,17 +381,19 @@ def list_assignments(
 def create_assignment(
     payload: AssignmentCreateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     exam = db.query(Exam).filter(Exam.id == payload.exam_id).first()
     cls = db.query(ClassRoom).filter(ClassRoom.id == payload.class_id).first()
     if not exam or not cls:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi hoặc lớp học.")
+    _assert_class_owner(cls, current_user)
     if payload.close_at <= payload.open_at:
         raise HTTPException(status_code=400, detail="Thời gian đóng bài phải sau thời gian mở bài.")
 
     if exam.status == "DRAFT":
-        exam.status = "PUBLISHED"
+        if current_user.role.upper() == "ADMIN" or exam.teacher_id in (None, current_user.id):
+            exam.status = "PUBLISHED"
 
     open_dt = (
         payload.open_at.astimezone(timezone.utc).replace(tzinfo=None)
@@ -373,11 +432,12 @@ def create_assignment(
 def delete_assignment(
     assignment_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     assign = db.query(Assignment).filter(Assignment.id == assignment_id).first()
     if not assign:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài giao.")
+    _assert_assignment_owner(assign, current_user)
     db.delete(assign)
     db.commit()
     return {"ok": True}
@@ -489,12 +549,14 @@ def manual_grade_answer(
     answer_id: int,
     payload: ManualGradeRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles("TEACHER", "ADMIN")),
+    current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     att = db.query(Attempt).filter(Attempt.id == attempt_id).first()
     ans = db.query(AttemptAnswer).filter(AttemptAnswer.id == answer_id, AttemptAnswer.attempt_id == attempt_id).first()
     if not att or not ans:
         raise HTTPException(status_code=404, detail="Không tìm thấy bài làm hoặc câu trả lời.")
+    if att.assignment is not None:
+        _assert_assignment_owner(att.assignment, current_user)
     max_pts = float(ans.question.points) if ans.question else 10.0
     if payload.manual_score > max_pts + 1e-6:
         raise HTTPException(status_code=400, detail=f"Điểm chấm tay không được vượt quá {max_pts}đ.")
@@ -615,15 +677,15 @@ def export_assignment_scores(
         st = a.student
         data_rows.append([
             idx,
-            (st.student_code if st else "") or "",
-            st.full_name if st else "",
-            assign.classroom.name if assign.classroom else "",
+            _sanitize_spreadsheet_cell((st.student_code if st else "") or ""),
+            _sanitize_spreadsheet_cell(st.full_name if st else ""),
+            _sanitize_spreadsheet_cell(assign.classroom.name if assign.classroom else ""),
             a.attempt_no,
             a.status,
             a.total_score if a.total_score is not None else "",
             a.tab_switch_count,
             a.submitted_at.strftime("%Y-%m-%d %H:%M") if a.submitted_at else "",
-            a.teacher_note or "",
+            _sanitize_spreadsheet_cell(a.teacher_note or ""),
         ])
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
