@@ -1,0 +1,22 @@
+# Danh muc thu vien gon sach cho goi Portable Windows TinHoc10 LMS + Core Neuro-Symbolic
+# Giu nguyen toan bo chuc nang sinh de, ChromaDB RAG, Sandbox 4 lop, Xuat Word/Excel, Cloudflare Tunnel
+# Loai bo cac goi OCR/Streamlit nang khong dung o giao dien Web LMS (giam tu ~1.85 GB xuong ~350 MB)
+
+fastapi>=0.111.0
+uvicorn>=0.29.0
+sqlalchemy>=2.0.0
+python-dotenv>=1.0.0
+python-multipart>=0.0.9
+openpyxl>=3.1.2
+python-docx>=1.1.0
+requests>=2.31.0
+openai>=1.30.0
+httpx>=0.27.0
+
+ollama>=0.1.7
+langgraph>=0.0.39
+langchain>=0.1.16
+langchain-community>=0.0.34
+langchain-core>=0.1.50
+langchain-text-splitters>=0.0.1
+chromadb>=0.4.24

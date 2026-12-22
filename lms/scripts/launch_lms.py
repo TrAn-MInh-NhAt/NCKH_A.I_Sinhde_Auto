@@ -1,6 +1,7 @@
-"""Trình khởi chạy TinHoc10 LMS:
+"""Trình khởi chạy TinHoc10 LMS (ưu tiên chạy Local trọn gói):
 1) Mở web cục bộ (http://127.0.0.1:8000) lên ngay lập tức.
-2) Tiến trình đăng ký link Cloudflare Tunnel chạy sau trong nền (không làm chậm mở web),
+2) Tự kiểm tra & khởi động nền dịch vụ Local Ollama (nếu đã cài trên máy).
+3) Tiến trình đăng ký link Cloudflare Tunnel chạy sau trong nền (không làm chậm mở web),
    khi hoàn tất sẽ tự động copy link vào bộ nhớ tạm (Clipboard) để gửi cho học sinh.
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,11 +19,85 @@ import webbrowser
 from pathlib import Path
 
 LMS_DIR = Path(__file__).resolve().parent.parent
+ROOT_DIR = LMS_DIR.parent
 TUNNEL_STATE_FILE = LMS_DIR / "storage" / "tunnel_state.json"
 HOST = "127.0.0.1"
 PORT = 8000
 URL = f"http://{HOST}:{PORT}"
 HEALTH_URL = f"{URL}/api/health"
+OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").strip().rstrip("/")
+
+
+def _find_ollama_bin() -> str:
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if os.name == "nt":
+        candidates = [
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe",
+            Path(os.environ.get("ProgramFiles", "")) / "Ollama" / "ollama.exe",
+        ]
+        for c in candidates:
+            if c.is_file():
+                return str(c)
+    return ""
+
+
+def _fetch_ollama_models() -> list[str] | None:
+    try:
+        with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=1.5) as resp:
+            if resp.status != 200:
+                return None
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return [str(m.get("name", "")) for m in payload.get("models", [])]
+    except Exception:
+        return None
+
+
+def _ensure_local_ai_bg() -> None:
+    """Tự bật Ollama nền (nếu có sẵn) và báo rõ trạng thái mô hình Local cho người dùng."""
+    models = _fetch_ollama_models()
+    if models is None:
+        ollama_bin = _find_ollama_bin()
+        if not ollama_bin:
+            print(
+                "[LOCAL AI] May chua cai Ollama -> Chay 'Cai_Dat_Local_AI.bat' de cai 1-click "
+                "(hien tai van dung duoc 157 Blueprints & LMS binh thuong).",
+                flush=True,
+            )
+            return
+        print("[LOCAL AI] Dang tu khoi dong dich vu Ollama cuc bo trong nen...", flush=True)
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        try:
+            subprocess.Popen(
+                [ollama_bin, "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except Exception as exc:
+            print(f"[LOCAL AI] Khong the bat Ollama tu dong ({exc}).", flush=True)
+            return
+        for _ in range(16):
+            time.sleep(0.5)
+            models = _fetch_ollama_models()
+            if models is not None:
+                break
+
+    if models is None:
+        print("[LOCAL AI] Ollama phan hoi cham, he thong van mo Web LMS binh thuong.", flush=True)
+        return
+
+    has_main = any("llama3.2_tinhoc10" in m for m in models)
+    has_embed = any("nomic-embed-text" in m for m in models)
+    if has_main and has_embed:
+        print("[LOCAL AI] San sang 100% offline: Ollama + llama3.2_tinhoc10 + nomic-embed-text.", flush=True)
+    else:
+        print(
+            "[LOCAL AI] Ollama da chay nhung thieu model chuyen biet (llama3.2_tinhoc10 / nomic-embed-text). "
+            "Hay chay 'Cai_Dat_Local_AI.bat' de tai & tao model tu dong.",
+            flush=True,
+        )
 
 
 def _is_server_up() -> bool:
@@ -86,6 +162,11 @@ def _wait_and_open_browser() -> None:
 
 
 def main() -> int:
+    # Đảm bảo import được cả core/, student_module/ lẫn lms/backend/ dù chạy từ Python Portable
+    for p in (str(ROOT_DIR), str(LMS_DIR)):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
     os.chdir(str(LMS_DIR))
     print("==============================================================")
     print("  TINHOC10 LMS - HE THONG HOC TAP VA KHAO THI TIN HOC 10")
@@ -108,11 +189,12 @@ def main() -> int:
                 pass
         return 0
 
+    threading.Thread(target=_ensure_local_ai_bg, daemon=True).start()
     opener = threading.Thread(target=_wait_and_open_browser, daemon=True)
     opener.start()
 
     print("[INFO] Buoc 1: Mo may chu Web cuc bo & trinh duyet ngay lap tuc...")
-    print("[INFO] Buoc 2: Dang ky link Cloudflare ngam va tu dong copy vao Clipboard...")
+    print("[INFO] Buoc 2: Kiem tra Local AI Ollama & dang ky link Cloudflare ngam...")
     print("[TIP]  Giu cua so nay mo khi cho hoc sinh lam bai qua mang. Nhan Ctrl+C de tat.")
     print()
 

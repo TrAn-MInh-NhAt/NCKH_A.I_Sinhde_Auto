@@ -71,4 +71,8 @@ lms/storage/exports/*
 lms/storage/uploads/*
 !lms/storage/uploads/.gitkeep
 
+# Build dong goi Portable (khong day file nen dung luong lon len Git)
+dist/
+packaging/.cache/
+
 
