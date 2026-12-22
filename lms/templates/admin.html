@@ -18,12 +18,29 @@
       <div class="page-header">
         <div>
           <h1 class="page-title">Quản trị hệ thống TinHoc10 LMS</h1>
-          <p class="page-subtitle">Quản lý tài khoản 3 vai trò, giám sát hàng đợi sinh đề AI, kiểm tra lõi <code>D:\AI_Agent_NCKH</code> và sao lưu SQLite.</p>
+          <p class="page-subtitle">Quản lý tài khoản 3 vai trò, giám sát hàng đợi sinh đề AI, xuất dữ liệu thực nghiệm SPSS/HITL (0% PII) và sao lưu SQLite.</p>
         </div>
-        <a class="btn btn-emerald" href="/api/admin/backup-db">Tải sao lưu storage/lms.db</a>
+        <a class="btn btn-emerald" href="/api/admin/backup-db">Tải sao lưu CSDL SQLite (.db)</a>
       </div>
 
       <section class="bento-grid" id="adm-kpis" style="margin-bottom:16px;"></section>
+
+      <div class="card card-featured kpi-accent-indigo" style="margin-bottom:16px;">
+        <div class="card-header" style="flex-wrap:wrap;">
+          <div>
+            <h2 class="card-title">Trích xuất Dữ liệu Thực nghiệm NCKH &amp; Thẩm định HITL (1-Click · Chuẩn Điều 20 NĐ 13/2023/NĐ-CP)</h2>
+            <p class="kpi-meta" style="margin-top:4px;">Tự động giả danh hóa <code>HS_C{class}_{id}</code>, ghép điểm Pre-test/Post-test từ cả LMS &amp; Gia sư Socratic, nạp thẳng vào IBM SPSS / Python.</p>
+          </div>
+          <span class="badge badge-emerald">0% PII · UTF-8-SIG</span>
+        </div>
+        <div class="inline-actions" style="flex-wrap:wrap; gap:10px;">
+          <a class="btn btn-primary" href="/api/socratic/admin/export/merged">1. Tải SPSS Ghép 43 cột (merged .csv)</a>
+          <a class="btn" href="/api/socratic/admin/export/survey">2. Tải Khảo sát SUS/TAM 34 cột (.csv)</a>
+          <a class="btn" href="/api/socratic/admin/export/attempts">3. Tải Nhật ký Socratic 29 cột (.csv)</a>
+          <a class="btn" href="/api/exams/hitl-analytics?download=1" download="hitl_analytics.json">4. Tải Thống kê Duyệt đề GV HITL (.json)</a>
+          <a class="btn btn-emerald" href="/api/admin/backup-db">5. Sao lưu CSDL SQLite (.db)</a>
+        </div>
+      </div>
 
       <div class="bento-grid">
         <div class="card card-featured span-5">

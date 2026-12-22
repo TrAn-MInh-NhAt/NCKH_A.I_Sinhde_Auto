@@ -2034,12 +2034,20 @@ class TelemetryStorage:
         return buf.getvalue().encode("utf-8-sig")
 
     def export_merged_research_spss_csv_bytes(
-        self, cohort_tag: Optional[str] = None
+        self,
+        cohort_tag: Optional[str] = None,
+        *,
+        external_pre_scores: Optional[Mapping[str, tuple[str, float]]] = None,
+        external_post_scores: Optional[Mapping[str, tuple[str, float]]] = None,
+        external_class_ids: Optional[Mapping[str, str]] = None,
     ) -> bytes:
         """
         Xuất bảng nghiên cứu ghép sẵn 1 dòng / 1 học sinh theo `student_pseudonym_id`
         (`merged_research_spss.csv`, đúng 43 cột `MERGED_RESEARCH_COLUMNS`):
         - Điểm `Pre-test`, `Post-test` và độ tiến bộ `Delta = Post - Pre` (để trống `SYSMIS` nếu chưa thi).
+        - Hỗ trợ ghép chỉ-đọc `external_pre_scores` / `external_post_scores` từ bảng `attempts` của `lms.db`
+          (chỉ bổ sung khi học sinh chưa có điểm tương ứng trong `exam_sessions` của `student_telemetry.db`,
+          tuyệt đối không ghi đè dữ liệu hiện có và 0% PII).
         - Số lượt luyện tập, `Elo` trung bình, `Mastery (%)` trung bình, `HDI` trung bình, số bài chuyển giao Tầng 3.
         - `sus_score` (0..100), điểm trung bình 4 nhân tố `TAM` (`PU`, `PEOU`, `SOC`, `BI`), toàn bộ biến quan sát gốc
           `sus_q1..10`, `tam_*` và `open_feedback` sạch PII để nạp thẳng vào IBM SPSS chạy ANCOVA / Wilcoxon / Cronbach's alpha.
@@ -2120,6 +2128,34 @@ class TelemetryStorage:
             elif mode == "POST_TEST" and pid not in latest_post:
                 latest_post[pid] = (str(aid_raw or ""), round(float(score_raw), 4))
 
+        if external_pre_scores:
+            for ext_pid_raw, (ext_aid, ext_score) in external_pre_scores.items():
+                ext_pid = _validate_pseudonym_id(str(ext_pid_raw))
+                all_pids.add(ext_pid)
+                if ext_pid not in latest_pre:
+                    latest_pre[ext_pid] = (
+                        str(ext_aid or ""),
+                        round(max(0.0, min(10.0, float(ext_score))), 4),
+                    )
+
+        if external_post_scores:
+            for ext_pid_raw, (ext_aid, ext_score) in external_post_scores.items():
+                ext_pid = _validate_pseudonym_id(str(ext_pid_raw))
+                all_pids.add(ext_pid)
+                if ext_pid not in latest_post:
+                    latest_post[ext_pid] = (
+                        str(ext_aid or ""),
+                        round(max(0.0, min(10.0, float(ext_score))), 4),
+                    )
+
+        safe_ext_classes: dict[str, str] = {}
+        if external_class_ids:
+            for ext_pid_raw, ext_cls_raw in external_class_ids.items():
+                ext_pid = _validate_pseudonym_id(str(ext_pid_raw))
+                cls_clean = re.sub(r"[^A-Za-z0-9_\-]", "", str(ext_cls_raw or "").strip())[:24]
+                if cls_clean:
+                    safe_ext_classes[ext_pid] = cls_clean
+
         attempt_stats: dict[str, tuple[int, float]] = {}
         for pid_raw, cnt_raw, avg_hdi_raw in attempt_stats_rows:
             pid = str(pid_raw)
@@ -2157,6 +2193,8 @@ class TelemetryStorage:
 
         for pid in sorted(all_pids):
             stu_cohort, stu_class = student_meta.get(pid, ("", ""))
+            if not stu_class and pid in safe_ext_classes:
+                stu_class = safe_ext_classes[pid]
             srv = surveys_by_pid.get(pid)
             effective_cohort = stu_cohort or (srv.cohort_tag if srv else "")
             if filter_cohort and effective_cohort != filter_cohort:

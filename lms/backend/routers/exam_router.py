@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from sqlalchemy.orm import Session
 
 from backend.auth import require_roles
@@ -341,6 +341,7 @@ def list_exams(
 
 @router.get("/api/exams/hitl-analytics")
 def get_hitl_analytics(
+    download: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
@@ -383,7 +384,7 @@ def get_hitl_analytics(
 
     reviewed_total = approved + revised + rejected
     denom = max(1, reviewed_total)
-    return {
+    payload = {
         "ok": True,
         "taxonomy_labels": REJECT_ERROR_TAXONOMY,
         "total_exams": len(exams),
@@ -405,6 +406,15 @@ def get_hitl_analytics(
         ),
         "reject_taxonomy_counts": taxonomy_counts,
     }
+    if download:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        fname = f"hitl_analytics_{stamp}.json"
+        return Response(
+            content=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    return payload
 
 
 @router.get("/api/exams/{exam_id}")

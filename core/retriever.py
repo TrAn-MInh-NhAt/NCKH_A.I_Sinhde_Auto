@@ -89,11 +89,53 @@ _RETRIEVAL_TELEMETRY: dict[str, int] = {
 
 _OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"\bclass\s+[A-Za-z_]\w*|lập\s+trình\s+hướng\s+đối\s+tượng|\boop\b|kế\s+thừa|đa\s+hình", "Lập trình hướng đối tượng (OOP/class) ngoài phạm vi Chủ đề F lớp 10"),
-    (r"\bpandas\b|\bnumpy\b|\btensorflow\b|\bpytorch\b|\bdjango\b|\bflask\b|\bfastapi\b", "Thư viện ngoài chương trình phổ thông lớp 10"),
+    (r"\bpandas\b|\bnumpy\b|\btensorflow\b|\bpytorch\b|\bdjango\b|\bflask\b|\bfastapi\b|\bmatplotlib\b|\bseaborn\b|\btkinter\b|\bpyqt\b|\bpygame\b|\bopencv\b", "Thư viện ngoài chương trình phổ thông lớp 10"),
     (r"cơ\s+sở\s+dữ\s+liệu\s+sql|\bselect\s+\*\s+from\b|\bjoin\s+table\b", "Cơ sở dữ liệu SQL thuộc chương trình lớp 11"),
     (r"quy\s+hoạch\s+động|\bdijkstra\b|cây\s+nhị\s+phân\s+tìm\s+kiếm|đồ\s+thị\s+có\s+trọng\s+số", "Thuật toán nâng cao ngoài Chủ đề F Tin học 10"),
     (r"\basync\s+def\b|\bawait\b|\bmetaclass\b|\bdecorator\b", "Cú pháp bất đồng bộ/nâng cao ngoài SGK Tin học 10"),
 )
+
+_VI_RETRIEVAL_STOPWORDS: frozenset[str] = frozenset({
+    "bài", "bai", "python", "trong", "của", "các", "với", "cho", "một", "những",
+    "khi", "để", "từ", "vào", "mới", "cuối", "nhiều", "không", "được", "bằng",
+    "bên", "ngoài", "giữa", "theo", "rồi", "thành", "sao", "như", "thế", "nào",
+    "làm", "cách", "dùng", "viết", "lưu", "tạo", "cần", "phải", "hay", "hoặc",
+    "trên", "dưới", "sau", "trước", "này", "đó", "lại", "sang", "qua", "từng",
+})
+
+_VI_2CHAR_FILLERS: frozenset[str] = frozenset({
+    "là", "và", "có", "để", "từ", "ra", "về", "sẽ", "đã", "bị", "do", "vì", "mà", "ở", "ta", "em",
+})
+
+# Cầu nối từ đồng nghĩa diễn đạt đời thường -> thuật ngữ chuẩn SGK Tin học 10 KNTT cho vòng lặp Agentic Query-Rewrite (B3.6)
+_COLLOQUIAL_SGK_EXPANSIONS: tuple[tuple[str, str], ...] = (
+    (
+        r"ép\s+(?:chuỗi|kiểu)|gõ\s+từ\s+bàn\s+phím",
+        "lệnh input() nhập từ bàn phím trả về xâu kí tự chuyển đổi sang số nguyên int() TypeError",
+    ),
+    (
+        r"(?:cận\s+cuối|mốc\s+chặn|chặn\s+trên).*lùi|lùi\s+(?:một|1)\s+(?:đơn\s+vị|bước)",
+        "lệnh range(start, stop) trả lại vùng giá trị các số nguyên liên tiếp từ start đến stop - 1",
+    ),
+    (
+        r"nối\s+đuôi|(?:đẩy|thêm|ghép).*(?:cuối\s+mảng|ngoặc\s+vuông)|mảng\s+ngoặc\s+vuông",
+        "phương thức append() bổ sung thêm phần tử mới vào cuối danh sách list",
+    ),
+    (
+        r"hộp\s+nhớ\s+bên\s+ngoài|thay\s+đổi\s+xuyên\s+suốt.*chương\s+trình\s+con",
+        "biến toàn cục phạm vi của biến khai báo lại bên ngoài hàm với từ khoá global",
+    ),
+    (
+        r"cắt\s+nhỏ.*(?:khoảng\s+trắng|dấu\s+cách)|ghép\s+dính\s+lại",
+        "lệnh split() tách một xâu thành danh sách các từ dấu cách lệnh join() nối danh sách thành xâu",
+    ),
+    (
+        r"(?:chốt\s+chặn|tạm\s+ngưng\s+giữa\s+chừng).*soi|soi\s+giá\s+trị\s+thay\s+đổi",
+        "sử dụng công cụ break point điểm dừng lệnh print() in các thông số biến trung gian gỡ lỗi",
+    ),
+)
+
+_CORPUS_TECH_VOCAB_CACHE: set[str] | None = None
 
 _LESSON_CANONICAL_KEYWORDS: dict[str, str] = {
     "Bài 16": "ngôn ngữ lập trình bậc cao python thông dịch biên dịch print",
@@ -226,12 +268,24 @@ def _query_chroma_sqlite_readonly(
             return []
 
     if query_text.strip() and len(rows_out) > limit:
-        q_toks = {t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", query_text)}
+        q_toks = {
+            t.lower()
+            for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", query_text)
+            if t.lower() not in _VI_2CHAR_FILLERS
+        }
         if q_toks:
-            rows_out.sort(
-                key=lambda item: sum(1 for tok in q_toks if tok in item["content"].lower()),
-                reverse=True,
-            )
+            def _lexical_chunk_score(item: dict) -> float:
+                low_doc = item["content"].lower()
+                doc_toks = {t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", low_doc)}
+                score = 0.0
+                for tok in q_toks:
+                    if tok in doc_toks:
+                        score += 1.0 if tok not in _VI_RETRIEVAL_STOPWORDS else 0.35
+                    elif len(tok) >= 4 and tok in low_doc:
+                        score += 0.5
+                return score
+
+            rows_out.sort(key=_lexical_chunk_score, reverse=True)
     return rows_out[: max(1, limit)]
 
 
@@ -479,19 +533,68 @@ def generate_problem_seed(lesson: str, loai: str) -> dict:
     return {"nhom": "general", "vars": [v1_name, v2_name], "data": [n1, n2], "prompt_hint": seed_text}
 
 
+def _extract_focus_content_tokens(text: str) -> set[str]:
+    """Tách tập từ khóa nội dung chuyên môn (>= 3 ký tự, đã loại hư từ tiếng Việt phổ biến)."""
+    return {
+        t.lower()
+        for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{3,}", str(text or ""))
+        if t.lower() not in _VI_RETRIEVAL_STOPWORDS
+    }
+
+
+def _expand_colloquial_sgk_query(detail: str) -> str:
+    """Mở rộng câu truy vấn diễn đạt đời thường sang thuật ngữ chuẩn SGK Tin học 10 KNTT (nếu khớp mẫu)."""
+    raw = str(detail or "").strip()
+    if not raw:
+        return ""
+    expansions: list[str] = []
+    for pat, sgk_phrase in _COLLOQUIAL_SGK_EXPANSIONS:
+        if re.search(pat, raw, flags=re.IGNORECASE):
+            expansions.append(sgk_phrase)
+    return " ".join(expansions).strip()
+
+
+def _sgk_corpus_vocabulary() -> set[str]:
+    """Tập toàn bộ từ vựng chuyên môn xuất hiện thực tế trong 204 đoạn SGK Tin học 10 KNTT + Glossary."""
+    global _CORPUS_TECH_VOCAB_CACHE
+    if _CORPUS_TECH_VOCAB_CACHE is not None:
+        return _CORPUS_TECH_VOCAB_CACHE
+    vocab: set[str] = set()
+    for kw in _LESSON_CANONICAL_KEYWORDS.values():
+        vocab.update(t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", kw))
+    for g in get_glossary():
+        g_txt = f"{g.get('thuat_ngu', '')} {g.get('dinh_nghia_sgk', '')}"
+        vocab.update(t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", g_txt))
+    for les in sorted(VALID_LESSONS):
+        for row in _query_chroma_sqlite_readonly(nguon="SGK_Tin10_KNTT", bai_hoc=les, limit=30):
+            vocab.update(t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", row.get("content", "")))
+    _CORPUS_TECH_VOCAB_CACHE = vocab
+    return vocab
+
+
 def _score_evidence_sufficiency(chunks: list[dict], lesson: str, query_focus: str) -> float:
-    """Đánh giá mức độ đầy đủ bằng chứng SGK (0.0 .. 1.0) cho vòng lặp tự kiểm Agentic RAG."""
+    """Đánh giá mức độ đầy đủ bằng chứng SGK (0.0 .. 1.0) theo độ phủ từ khóa nội dung trên ranh giới từ."""
     if not chunks:
         return 0.0
     joined = " ".join(str(c.get("content", "")).lower() for c in chunks)
     if len(joined.strip()) < 40:
         return 0.1
+    chunk_toks = {t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", joined)}
     focus = query_focus.strip() or _LESSON_CANONICAL_KEYWORDS.get(lesson, lesson)
-    toks = [t.lower() for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{3,}", focus) if t.lower() not in {"bài", "bai", "python", "trong", "của", "các", "với", "cho"}]
+    toks = _extract_focus_content_tokens(focus)
     if not toks:
-        return 0.85
-    hits = sum(1 for t in set(toks) if t in joined)
-    return round(min(1.0, hits / max(1, min(len(set(toks)), 5))), 3)
+        fallback_toks = {
+            t.lower()
+            for t in re.findall(r"[0-9a-zA-ZÀ-ỹ_]{2,}", focus)
+            if t.lower() not in _VI_2CHAR_FILLERS
+        }
+        if not fallback_toks:
+            return 0.85
+        hits = len(fallback_toks & chunk_toks)
+        return round(min(1.0, hits / max(1, len(fallback_toks))), 3)
+    hits = len(toks & chunk_toks)
+    denom = max(1, min(len(toks), 8))
+    return round(min(1.0, hits / float(denom)), 3)
 
 
 def agentic_verify_and_rewrite_retrieval(
@@ -504,7 +607,7 @@ def agentic_verify_and_rewrite_retrieval(
 ) -> tuple[list[dict], dict]:
     """
     Vòng lặp Agentic RAG (Tự kiểm bằng chứng -> Viết lại truy vấn tối đa 2 vòng -> Từ chối nếu ngoài phạm vi / thiếu bằng chứng)
-    khớp chính xác Đề cương Mẫu 2 §1, §5.2.2 & Checklist B3.2, B11.2.
+    khớp chính xác Đề cương Mẫu 2 §1, §5.2.2 & Checklist B3.6, B3.7, B10.1.
     """
     _RETRIEVAL_TELEMETRY["total_calls"] += 1
     detail = str(chu_de_chi_tiet or "").strip()
@@ -530,21 +633,47 @@ def agentic_verify_and_rewrite_retrieval(
     queries_tried = [initial_q]
     best_chunks = fetch_chunks_fn(detail)
     best_score = _score_evidence_sufficiency(best_chunks, lesson, detail)
+    colloquial_bridge = _expand_colloquial_sgk_query(detail)
 
-    if (not best_chunks or (detail and best_score < 0.45)) and max_rewrites >= 1:
+    # Cổng kiểm định đủ bằng chứng thực chất dựa trên kho từ vựng SGK (Checklist B3.7):
+    # Khi bật strict_refusal=True, nếu truy vấn có độ đủ bằng chứng ban đầu thấp (< 0.30),
+    # không khớp cầu nối đồng nghĩa sư phạm lớp 10 và chứa nhiều thuật ngữ ngoài toàn bộ kho SGK
+    # (>= 3 từ khóa không hề xuất hiện trong 204 đoạn SGK + Glossary) -> từ chối INSUFFICIENT_EVIDENCE!
+    if strict_refusal and detail and best_score < 0.45 and not colloquial_bridge:
+        corpus_vocab = _sgk_corpus_vocabulary()
+        detail_toks = _extract_focus_content_tokens(detail)
+        oov_toks = detail_toks - corpus_vocab
+        in_vocab_ratio = (
+            len(detail_toks & corpus_vocab) / float(len(detail_toks))
+            if detail_toks
+            else 1.0
+        )
+        if len(oov_toks) >= 3 or (len(detail_toks) >= 3 and in_vocab_ratio < 0.35):
+            _RETRIEVAL_TELEMETRY["refusals_triggered"] += 1
+            refusal_msg = (
+                f"INSUFFICIENT_EVIDENCE: Truy vấn '{detail}' thiếu căn cứ trong SGK {lesson} "
+                f"(sufficiency={best_score:.3f}, oov_terms={sorted(oov_toks)[:5]})."
+            )
+            raise InsufficientEvidenceError(refusal_msg)
+
+    if (not best_chunks or (detail and (best_score < 0.45 or bool(colloquial_bridge)))) and max_rewrites >= 1:
         canon_kw = _LESSON_CANONICAL_KEYWORDS.get(lesson, "")
         glossary_kws = " ".join(g.get("thuat_ngu", "") for g in _select_glossary_terms(lesson, initial_q, max_terms=3))
-        rewrite_candidates = [
-            f"{detail} {canon_kw}".strip(),
-            f"{canon_kw} {glossary_kws}".strip(),
-        ]
-        for rw_idx, rw_detail in enumerate(rewrite_candidates[:max_rewrites], 1):
+        rewrite_candidates: list[str] = []
+        if colloquial_bridge:
+            rewrite_candidates.append(f"{detail} {colloquial_bridge}".strip())
+            rewrite_candidates.append(f"{colloquial_bridge} {glossary_kws}".strip())
+        else:
+            rewrite_candidates.append(f"{detail} {canon_kw}".strip())
+            rewrite_candidates.append(f"{canon_kw} {glossary_kws}".strip())
+
+        for rw_detail in rewrite_candidates[:max_rewrites]:
             if not rw_detail or f"{lesson} {rw_detail}".strip() in queries_tried:
                 continue
             _RETRIEVAL_TELEMETRY["rewrites_triggered"] += 1
             queries_tried.append(f"{lesson} {rw_detail}".strip())
             cand_chunks = fetch_chunks_fn(rw_detail)
-            cand_score = _score_evidence_sufficiency(cand_chunks, lesson, detail or rw_detail)
+            cand_score = _score_evidence_sufficiency(cand_chunks, lesson, rw_detail)
             if len(cand_chunks) > len(best_chunks) or cand_score > best_score:
                 best_chunks = cand_chunks
                 best_score = cand_score

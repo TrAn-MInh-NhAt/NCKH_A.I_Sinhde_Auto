@@ -9,7 +9,7 @@ Tất cả các thay đổi và bản phát hành quan trọng của dự án Ng
 
 **Đề tài NCKH:** Hệ thống AI Agent cục bộ kết hợp kiến trúc Neuro-Symbolic hỗ trợ sinh và kiểm định đề kiểm tra Tin học 10 – Chủ đề F  
 **Nhóm tác giả:** Trần Minh Nhật (Trưởng nhóm), Phạm Kỳ Hải, Nguyễn Hữu Lộc (Lớp 23SPT, Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng)  
-**Giảng viên hướng dẫn:** ThS. Đoàn Duy Bình  
+**Giảng viên hướng dẫn:** TS. Đoàn Duy Bình  
 **Kho mã nguồn:** https://github.com/TrAn-MInh-NhAt/NCKH_A.I_Sinhde_Auto
 
 ### Điểm nâng cấp đột phá ở phiên bản 3.0
@@ -42,7 +42,7 @@ Tất cả các thay đổi và bản phát hành quan trọng của dự án Ng
 
 **Đề tài NCKH:** Hệ thống AI Agent cục bộ kết hợp kiến trúc Neuro-Symbolic hỗ trợ sinh và kiểm định đề kiểm tra Tin học 10 – Chủ đề F  
 **Nhóm tác giả:** Trần Minh Nhật (Trưởng nhóm), Phạm Kỳ Hải, Nguyễn Hữu Lộc (Lớp 23SPT, Khoa Toán – Tin, Trường Đại học Sư phạm – Đại học Đà Nẵng)  
-**Giảng viên hướng dẫn:** ThS. Đoàn Duy Bình  
+**Giảng viên hướng dẫn:** TS. Đoàn Duy Bình  
 **Kho mã nguồn:** https://github.com/TrAn-MInh-NhAt/NCKH_A.I_Sinhde_Auto
 
 ### Điểm nâng cấp đột phá ở phiên bản 2.0
