@@ -16,6 +16,7 @@ Tuân thủ nghiêm ngặt:
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import threading
 from datetime import datetime
@@ -36,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from backend.auth import get_current_user, require_roles
 from backend.database import get_db
-from backend.models import PracticeLog, User
+from backend.models import Assignment, Attempt, PracticeLog, User
 
 from student_module.adaptive.mastery_engine import MasteryEngine
 from student_module.adaptive.recommender import (
@@ -882,17 +883,133 @@ def submit_sus_tam_survey(
     }
 
 
+_LMS_PRE_TEST_RE = re.compile(
+    r"(?:\bpre\s+test\b|\bpretest(?:\d+[a-z0-9]*)?\b|\bpre\s+chude\b|^pre\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|\bđầu\s+vào\b|\bdau\s+vao\b)",
+    flags=re.IGNORECASE,
+)
+_LMS_POST_TEST_RE = re.compile(
+    r"(?:\bpost\s+test\b|\bposttest(?:\d+[a-z0-9]*)?\b|\bpost\s+chude\b|^post\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|\bđầu\s+ra\b|\bdau\s+ra\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _classify_single_exam_label(raw_label: Optional[str]) -> Optional[str]:
+    norm = re.sub(r"[_\-\s:/()\[\].,;|]+", " ", str(raw_label or "").strip().lower()).strip()
+    if not norm:
+        return None
+    is_pre = bool(_LMS_PRE_TEST_RE.search(norm))
+    is_post = bool(_LMS_POST_TEST_RE.search(norm))
+    if is_pre and is_post:
+        return None
+    if is_pre:
+        return "PRE_TEST"
+    if is_post:
+        return "POST_TEST"
+    return None
+
+
+def classify_lms_assignment_mode(assignment: Optional[Assignment]) -> Optional[str]:
+    """
+    Nhận diện bài giao khảo thí Đầu vào (`PRE_TEST`) hoặc Đầu ra (`POST_TEST`) trên `TinHoc10_LMS`.
+    Ưu tiên tên/mã bài giao (`Assignment.title`, `Assignment.access_code`) trước tên/mã đề gốc (`Exam.title`, `Exam.code`)
+    để giáo viên nhân bản đề thi cho đợt sau vẫn phân loại chính xác, đồng thời bỏ qua bài kiểm tra thường kỳ.
+    """
+    if assignment is None:
+        return None
+    exam = getattr(assignment, "exam", None)
+    candidates = (
+        getattr(assignment, "title", None),
+        getattr(assignment, "access_code", None),
+        getattr(exam, "title", None) if exam is not None else None,
+        getattr(exam, "code", None) if exam is not None else None,
+    )
+    for cand in candidates:
+        mode = _classify_single_exam_label(cand)
+        if mode is not None:
+            return mode
+    return None
+
+
+def collect_lms_pre_post_scores_readonly(
+    db: Session,
+) -> tuple[dict[str, tuple[str, float]], dict[str, tuple[str, float]], dict[str, str]]:
+    """
+    Truy vấn CHỈ-ĐỌC (`0` ghi đè `lms.db` hay `student_telemetry.db`, `0%` PII) bảng `attempts`/`assignments`
+    của `TinHoc10_LMS` để quy đổi điểm `total_score / max_score * 10.0` theo khóa giả danh `resolve_student_pseudonym(user)`.
+    """
+    pre_scores: dict[str, tuple[str, float]] = {}
+    post_scores: dict[str, tuple[str, float]] = {}
+    class_ids: dict[str, str] = {}
+
+    completed_attempts = (
+        db.query(Attempt)
+        .filter(
+            Attempt.status.in_(("SUBMITTED", "GRADED", "AUTO_SUBMITTED")),
+            Attempt.total_score.isnot(None),
+        )
+        .all()
+    )
+    sorted_attempts = sorted(
+        completed_attempts,
+        key=lambda a: (
+            a.submitted_at or a.started_at or datetime.min,
+            int(a.id or 0),
+        ),
+        reverse=True,
+    )
+
+    for att in sorted_attempts:
+        stu = att.student
+        if stu is None or str(getattr(stu, "role", "") or "").upper() != "STUDENT":
+            continue
+        assign = att.assignment
+        mode = classify_lms_assignment_mode(assign)
+        if mode not in ("PRE_TEST", "POST_TEST"):
+            continue
+
+        pid = resolve_student_pseudonym(stu)
+        if stu.class_id is not None and pid not in class_ids:
+            class_ids[pid] = f"C{int(stu.class_id)}"
+
+        exam = assign.exam if assign is not None else None
+        raw_max = float(exam.total_points or 0.0) if exam is not None else 0.0
+        q_sum = (
+            sum(float(q.points or 0.0) for q in exam.questions)
+            if (exam is not None and exam.questions)
+            else 0.0
+        )
+        raw_total = float(att.total_score or 0.0)
+        if raw_max > 0.0 and not (q_sum > raw_max and raw_total > raw_max):
+            max_score = raw_max
+        elif q_sum > 0.0:
+            max_score = q_sum
+        else:
+            max_score = 10.0
+
+        score_10 = round(max(0.0, min(10.0, (raw_total / max_score) * 10.0)), 4)
+        asg_code = f"LMS_ASG_{int(assign.id)}" if (assign is not None and assign.id is not None) else "LMS_ASG"
+
+        if mode == "PRE_TEST" and pid not in pre_scores:
+            pre_scores[pid] = (asg_code, score_10)
+        elif mode == "POST_TEST" and pid not in post_scores:
+            post_scores[pid] = (asg_code, score_10)
+
+    return pre_scores, post_scores, class_ids
+
+
 @router.get("/admin/export/{kind}")
 def export_research_spss_csv(
     kind: str,
     cohort_tag: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
     _user: User = Depends(require_roles("TEACHER", "ADMIN")),
 ):
     """
     Xuất trực tiếp 3 bộ dữ liệu CSV UTF-8-SIG sạch PII nạp thẳng vào IBM SPSS:
     - `attempts`: 29 cột `student_telemetry_spss_29cols.csv`
     - `survey`: 34 cột `survey_spss.csv`
-    - `merged`: 43 cột `merged_research_spss.csv`
+    - `merged`: 43 cột `merged_research_spss.csv` (tự động ghép chỉ-đọc điểm `PRE_TEST`/`POST_TEST` từ `lms.db`
+      khi `student_telemetry.db` chưa có điểm tương ứng, 0% PII, không ghi đè).
     """
     bridge = get_lms_student_bridge()
     k = str(kind or "").strip().lower()
@@ -904,7 +1021,13 @@ def export_research_spss_csv(
         data = bridge.storage.export_survey_spss_csv_bytes(cohort_tag=cohort_tag)
         fname = f"survey_spss_34cols_{stamp}.csv"
     elif k == "merged":
-        data = bridge.storage.export_merged_research_spss_csv_bytes(cohort_tag=cohort_tag)
+        lms_pre, lms_post, lms_classes = collect_lms_pre_post_scores_readonly(db)
+        data = bridge.storage.export_merged_research_spss_csv_bytes(
+            cohort_tag=cohort_tag,
+            external_pre_scores=lms_pre,
+            external_post_scores=lms_post,
+            external_class_ids=lms_classes,
+        )
         fname = f"merged_research_spss_43cols_{stamp}.csv"
     else:
         raise HTTPException(

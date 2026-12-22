@@ -1644,6 +1644,385 @@ print("SUBPROCESS_RQ3_ISOLATION_OK")
                     q_restore.stem_html = orig_stem
                     db.commit()
 
+    def test_15_lms_pre_post_readonly_merge_into_spss_without_pii_or_overwrite(self) -> None:
+        from backend.models import Attempt as LMSAttempt
+        from student_module.api.lms_bridge_router import (
+            classify_lms_assignment_mode,
+            resolve_student_pseudonym,
+        )
+
+        # 1) Kiểm thử biên bộ phân loại bài giao PRE_TEST / POST_TEST
+        dummy_pre_exam = Exam(title="Đề Pre-test gốc Chủ đề F", code="PRE-01")
+        self.assertEqual(
+            classify_lms_assignment_mode(Assignment(title="Bài kiểm tra Đầu vào Chủ đề F")),
+            "PRE_TEST",
+        )
+        self.assertEqual(
+            classify_lms_assignment_mode(Assignment(title="PRE_TEST_10A1")),
+            "PRE_TEST",
+        )
+        self.assertEqual(
+            classify_lms_assignment_mode(Assignment(title="Pretest01")),
+            "PRE_TEST",
+        )
+        post_asg_cloned = Assignment(title="Kiểm tra Đầu ra (Post-test)")
+        post_asg_cloned.exam = dummy_pre_exam
+        self.assertEqual(classify_lms_assignment_mode(post_asg_cloned), "POST_TEST")
+        self.assertEqual(
+            classify_lms_assignment_mode(Assignment(title="POST_TEST_CHUDEF")),
+            "POST_TEST",
+        )
+        self.assertIsNone(
+            classify_lms_assignment_mode(Assignment(title="Kiểm tra giữa kì II – Preset 45p"))
+        )
+        self.assertIsNone(
+            classify_lms_assignment_mode(Assignment(title="Đề mẫu Pre-test và Post-test"))
+        )
+        self.assertIsNone(classify_lms_assignment_mode(None))
+
+        # 2) Dựng dữ liệu thi LMS (thang 20 điểm -> quy đổi thang 10) + đối chiếu không ghi đè telemetry
+        now = datetime.utcnow()
+        created_exam_id = None
+        created_user_ids: list[int] = []
+        with self.TestSessionLocal() as db:
+            cls_room = db.query(ClassRoom).first()
+            teacher = db.query(User).filter(User.email == "gv.tinhoc@tinhoc10.edu.vn").first()
+
+            stu_lms_only = User(
+                full_name="Trần Thị Bích Ngọc",
+                email="hs_lms_only@tinhoc10.edu.vn",
+                student_code="HS_LMS_91",
+                password_hash=hash_password("Student@123"),
+                role="STUDENT",
+                class_id=cls_room.id,
+                is_active=True,
+            )
+            stu_hybrid = User(
+                full_name="Lê Hoàng Minh Quân",
+                email="hs_hybrid@tinhoc10.edu.vn",
+                student_code="HS_LMS_92",
+                password_hash=hash_password("Student@123"),
+                role="STUDENT",
+                class_id=cls_room.id,
+                is_active=True,
+            )
+            db.add_all([stu_lms_only, stu_hybrid])
+            db.flush()
+            created_user_ids = [stu_lms_only.id, stu_hybrid.id]
+            pid_lms_only = resolve_student_pseudonym(stu_lms_only)
+            pid_hybrid = resolve_student_pseudonym(stu_hybrid)
+
+            exam20 = Exam(
+                title="Đề Khảo thí Thang 20",
+                code=f"TH10-SCALE20-{stu_lms_only.id}",
+                duration_min=45,
+                total_points=20.0,
+                status="PUBLISHED",
+                teacher_id=teacher.id,
+            )
+            db.add(exam20)
+            db.flush()
+            created_exam_id = exam20.id
+
+            asg_pre = Assignment(
+                exam_id=exam20.id,
+                class_id=cls_room.id,
+                title="Bài kiểm tra Đầu vào Chủ đề F",
+                open_at=now - timedelta(hours=3),
+                close_at=now + timedelta(hours=3),
+                duration_min=45,
+                max_attempts=3,
+            )
+            asg_post = Assignment(
+                exam_id=exam20.id,
+                class_id=cls_room.id,
+                title="POST_TEST_CHUDEF (Đầu ra)",
+                open_at=now - timedelta(hours=2),
+                close_at=now + timedelta(hours=3),
+                duration_min=45,
+                max_attempts=3,
+            )
+            asg_regular = Assignment(
+                exam_id=exam20.id,
+                class_id=cls_room.id,
+                title="Kiểm tra 15 phút Preset thường kỳ",
+                open_at=now - timedelta(hours=2),
+                close_at=now + timedelta(hours=3),
+                duration_min=15,
+                max_attempts=2,
+            )
+            db.add_all([asg_pre, asg_post, asg_regular])
+            db.flush()
+            asg_pre_id = asg_pre.id
+            asg_post_id = asg_post.id
+
+            db.add_all(
+                [
+                    # Lượt cũ của stu_lms_only (9/20 = 4.5) và lượt nộp mới hơn (11/20 = 5.5 -> phải lấy 5.5)
+                    LMSAttempt(
+                        assignment_id=asg_pre.id,
+                        student_id=stu_lms_only.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=90),
+                        deadline_at=now - timedelta(minutes=45),
+                        submitted_at=now - timedelta(minutes=60),
+                        status="SUBMITTED",
+                        total_score=9.0,
+                    ),
+                    LMSAttempt(
+                        assignment_id=asg_pre.id,
+                        student_id=stu_lms_only.id,
+                        attempt_no=2,
+                        started_at=now - timedelta(minutes=55),
+                        deadline_at=now - timedelta(minutes=10),
+                        submitted_at=now - timedelta(minutes=30),
+                        status="GRADED",
+                        total_score=11.0,
+                    ),
+                    # Lượt đang làm dở IN_PROGRESS không được phép ghép vào SPSS
+                    LMSAttempt(
+                        assignment_id=asg_pre.id,
+                        student_id=stu_lms_only.id,
+                        attempt_no=3,
+                        started_at=now - timedelta(minutes=5),
+                        deadline_at=now + timedelta(minutes=40),
+                        submitted_at=None,
+                        status="IN_PROGRESS",
+                        total_score=19.0,
+                    ),
+                    # Bài Đầu ra của stu_lms_only (17/20 = 8.5 -> delta = 3.0)
+                    LMSAttempt(
+                        assignment_id=asg_post.id,
+                        student_id=stu_lms_only.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=25),
+                        deadline_at=now + timedelta(minutes=20),
+                        submitted_at=now - timedelta(minutes=5),
+                        status="AUTO_SUBMITTED",
+                        total_score=17.0,
+                    ),
+                    # Bài thường kỳ không phải Pre/Post -> bỏ qua
+                    LMSAttempt(
+                        assignment_id=asg_regular.id,
+                        student_id=stu_lms_only.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=20),
+                        deadline_at=now + timedelta(minutes=10),
+                        submitted_at=now - timedelta(minutes=2),
+                        status="SUBMITTED",
+                        total_score=20.0,
+                    ),
+                    # stu_hybrid thi cả Pre (4/20 = 2.0) và Post (18/20 = 9.0) trên LMS,
+                    # nhưng đã có điểm Pre-test = 6.25 trong student_telemetry.db -> cấm ghi đè 6.25!
+                    LMSAttempt(
+                        assignment_id=asg_pre.id,
+                        student_id=stu_hybrid.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=50),
+                        deadline_at=now - timedelta(minutes=5),
+                        submitted_at=now - timedelta(minutes=20),
+                        status="SUBMITTED",
+                        total_score=4.0,
+                    ),
+                    LMSAttempt(
+                        assignment_id=asg_post.id,
+                        student_id=stu_hybrid.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=15),
+                        deadline_at=now + timedelta(minutes=30),
+                        submitted_at=now - timedelta(minutes=1),
+                        status="SUBMITTED",
+                        total_score=18.0,
+                    ),
+                    # Giáo viên chạy thử phòng thi -> tuyệt đối không xuất vào bảng học sinh SPSS
+                    LMSAttempt(
+                        assignment_id=asg_pre.id,
+                        student_id=teacher.id,
+                        attempt_no=1,
+                        started_at=now - timedelta(minutes=40),
+                        deadline_at=now + timedelta(minutes=5),
+                        submitted_at=now - timedelta(minutes=10),
+                        status="SUBMITTED",
+                        total_score=20.0,
+                    ),
+                ]
+            )
+            db.commit()
+            pid_teacher = resolve_student_pseudonym(teacher)
+
+        # Ghi 1 phiên PRE_TEST chuẩn vào student_telemetry.db cho stu_hybrid
+        tele_conn = sqlite3.connect(str(self.stu_cfg.telemetry_db_path))
+        try:
+            tele_conn.execute(
+                """
+                INSERT INTO students(student_pseudonym_id, cohort_tag, class_id, created_at)
+                VALUES (?, 'THPT_10_PILOT', '10A1_TELE', '2026-12-20T08:00:00Z')
+                ON CONFLICT(student_pseudonym_id) DO NOTHING;
+                """,
+                (pid_hybrid,),
+            )
+            tele_conn.execute(
+                """
+                INSERT INTO exam_sessions(
+                    exam_session_id, student_pseudonym_id, assignment_id, exam_code,
+                    assessment_mode, item_uids_json, answers_json, started_at, deadline_at,
+                    submitted_at, total_score_10, correct_ratio, status
+                ) VALUES (?, ?, 'TELE_PRE_01', 'EX_PRE_01', 'PRE_TEST', '[]', '{}',
+                          '2026-12-20T08:00:00Z', '2026-12-20T08:45:00Z',
+                          '2026-12-20T08:40:00Z', 6.25, 0.625, 'SUBMITTED');
+                """,
+                (f"EXS_HYBRID_{pid_hybrid}", pid_hybrid),
+            )
+            tele_conn.commit()
+            before_tele_cnt = tele_conn.execute("SELECT COUNT(*) FROM exam_sessions;").fetchone()[0]
+        finally:
+            tele_conn.close()
+
+        try:
+            with self._make_client() as admin_client:
+                self._login(admin_client, "admin@tinhoc10.edu.vn", "Admin@123")
+                resp = admin_client.get("/api/socratic/admin/export/merged")
+                self.assertEqual(resp.status_code, 200, resp.text)
+                csv_text = resp.content.decode("utf-8-sig")
+
+                for pii_str in (
+                    "Trần Thị Bích Ngọc",
+                    "Lê Hoàng Minh Quân",
+                    "hs_lms_only@tinhoc10.edu.vn",
+                    "hs_hybrid@tinhoc10.edu.vn",
+                ):
+                    self.assertNotIn(pii_str, csv_text)
+
+                rows = list(csv.DictReader(io.StringIO(csv_text)))
+                by_pid = {r["student_pseudonym_id"]: r for r in rows}
+
+                self.assertNotIn(pid_teacher, by_pid)
+                self.assertIn(pid_lms_only, by_pid)
+                r_lms = by_pid[pid_lms_only]
+                self.assertEqual(r_lms["pre_test_assignment_id"], f"LMS_ASG_{asg_pre_id}")
+                self.assertAlmostEqual(float(r_lms["pre_test_score"]), 5.5, places=4)
+                self.assertEqual(r_lms["post_test_assignment_id"], f"LMS_ASG_{asg_post_id}")
+                self.assertAlmostEqual(float(r_lms["post_test_score"]), 8.5, places=4)
+                self.assertAlmostEqual(float(r_lms["delta_score"]), 3.0, places=4)
+                self.assertTrue(r_lms["class_id"].startswith("C"))
+
+                self.assertIn(pid_hybrid, by_pid)
+                r_hyb = by_pid[pid_hybrid]
+                self.assertEqual(r_hyb["pre_test_assignment_id"], "TELE_PRE_01")
+                self.assertAlmostEqual(float(r_hyb["pre_test_score"]), 6.25, places=4)
+                self.assertEqual(r_hyb["post_test_assignment_id"], f"LMS_ASG_{asg_post_id}")
+                self.assertAlmostEqual(float(r_hyb["post_test_score"]), 9.0, places=4)
+                self.assertAlmostEqual(float(r_hyb["delta_score"]), 2.75, places=4)
+                self.assertEqual(r_hyb["class_id"], "10A1_TELE")
+
+            # Khẳng định 100% chỉ-đọc: không tự ý ghi thêm dòng vào exam_sessions của student_telemetry.db
+            tele_conn2 = sqlite3.connect(str(self.stu_cfg.telemetry_db_path))
+            try:
+                after_tele_cnt = tele_conn2.execute("SELECT COUNT(*) FROM exam_sessions;").fetchone()[0]
+                self.assertEqual(before_tele_cnt, after_tele_cnt)
+            finally:
+                tele_conn2.close()
+        finally:
+            with self.TestSessionLocal() as db:
+                if created_exam_id is not None:
+                    ex_del = db.query(Exam).filter(Exam.id == created_exam_id).first()
+                    if ex_del:
+                        db.delete(ex_del)
+                for uid in created_user_ids:
+                    u_del = db.query(User).filter(User.id == uid).first()
+                    if u_del:
+                        db.delete(u_del)
+                db.commit()
+
+    def test_16_admin_backup_db_respects_engine_url_and_admin_1click_exports(self) -> None:
+        before_exports = set(lms_config.EXPORTS_DIR.glob("lms_backup_*.db"))
+        try:
+            with self._make_client() as admin_client:
+                self._login(admin_client, "admin@tinhoc10.edu.vn", "Admin@123")
+
+                admin_html_resp = admin_client.get("/admin")
+                self.assertEqual(admin_html_resp.status_code, 200)
+                html_txt = admin_html_resp.text
+                for expected_href in (
+                    "/api/socratic/admin/export/merged",
+                    "/api/socratic/admin/export/survey",
+                    "/api/socratic/admin/export/attempts",
+                    "/api/exams/hitl-analytics?download=1",
+                    "/api/admin/backup-db",
+                ):
+                    self.assertIn(expected_href, html_txt)
+
+                hitl_dl = admin_client.get("/api/exams/hitl-analytics?download=1")
+                self.assertEqual(hitl_dl.status_code, 200, hitl_dl.text)
+                self.assertIn("attachment;", hitl_dl.headers.get("content-disposition", ""))
+                self.assertTrue(json.loads(hitl_dl.content.decode("utf-8"))["ok"])
+
+                bkp_resp = admin_client.get("/api/admin/backup-db")
+                self.assertEqual(bkp_resp.status_code, 200, bkp_resp.text)
+                self.assertTrue(bkp_resp.content.startswith(b"SQLite format 3\x00"))
+
+                verify_db_path = self.tmp_path / "verified_downloaded_backup.db"
+                verify_db_path.write_bytes(bkp_resp.content)
+                conn = sqlite3.connect(str(verify_db_path))
+                try:
+                    integrity = conn.execute("PRAGMA integrity_check;").fetchone()[0]
+                    self.assertEqual(str(integrity).lower(), "ok")
+                    emails = {r[0] for r in conn.execute("SELECT email FROM users;").fetchall()}
+                    self.assertIn("admin@tinhoc10.edu.vn", emails)
+                finally:
+                    conn.close()
+        finally:
+            after_exports = set(lms_config.EXPORTS_DIR.glob("lms_backup_*.db"))
+            for new_f in after_exports - before_exports:
+                try:
+                    new_f.unlink()
+                except OSError:
+                    pass
+
+    def test_17_zero_vram_retrieval_metrics_and_gold_set_integrity(self) -> None:
+        # Chạy trong tiến trình con cô lập để không nạp `langchain_community` vào sys.modules
+        # của tiến trình unittest chính (bảo toàn kiểm định 0-dependency `TestZeroVramSGKStore`).
+        script = (
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
+            "from experiments.eval_retrieval_metrics import render_markdown_report, run_retrieval_evaluation\n"
+            "res = run_retrieval_evaluation(mode='zero_vram')\n"
+            "md = render_markdown_report(res)\n"
+            "print(json.dumps({'res': res, 'has_tags': all(t in md for t in ('B3.7', 'B10.1', 'B10.2'))}))\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertTrue(payload["has_tags"])
+        res = payload["res"]
+
+        gs = res["gold_set_integrity"]
+        self.assertTrue(gs["valid"])
+        self.assertEqual(gs["corpus_sgk_chunks"], 204)
+        self.assertEqual(gs["covered_lessons_count"], 17)
+        self.assertGreaterEqual(gs["in_scope_count"], 34)
+        self.assertGreaterEqual(gs["out_of_scope_count"], 16)
+
+        unfiltered = res["systems"]["unfiltered_corpus_lexical"]
+        proposed = res["systems"]["proposed_lesson_locked_agentic"]
+        self.assertGreater(proposed["hit@3"], unfiltered["hit@3"])
+        self.assertGreater(proposed["precision@3"], unfiltered["precision@3"])
+        self.assertGreater(proposed["recall@3"], unfiltered["recall@3"])
+        self.assertLess(proposed["precision@3"], 1.0)
+
+        gate = res["insufficient_evidence_gate_b3_7"]
+        self.assertEqual(gate["tp_out_of_scope_refused"], gate["out_of_scope_queries"])
+        self.assertEqual(gate["fp_in_scope_falsely_refused"], 0)
+        self.assertEqual(gate["fn_out_of_scope_leaked"], 0)
+        self.assertEqual(gate["overall_gate_accuracy"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

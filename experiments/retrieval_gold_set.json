@@ -1,0 +1,485 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_name": "TinHoc10_ChuDeF_SGK_KNTT_Retrieval_GoldSet_v1",
+  "corpus_source": "data/chroma_db_v2/chroma.sqlite3 (nguon='SGK_Tin10_KNTT', 204 chunks, Bài 16 - Bài 32, trang 87 - 156)",
+  "annotation_protocol": "Đối chiếu thủ công độc lập từng truy vấn khái niệm/quy tắc SGK Tin học 10 - Kết nối tri thức với văn bản gốc và số trang của 204 đoạn (chunk_id 1..204) trong chroma_db_v2. Tập nhãn relevant_chunk_ids chỉ gán các đoạn thực sự chứa căn cứ trả lời truy vấn (1-5 đoạn/truy vấn), tuyệt đối không gán tự động theo đầu ra bộ truy xuất.",
+  "annotators": [
+    "Nhóm nghiên cứu 23SPT (Trần Minh Nhật, Phạm Kỳ Hải, Nguyễn Hữu Lộc) đối chiếu nguyên bản SGK Tin học 10 KNTT tr.87-156"
+  ],
+  "in_scope_queries": [
+    {
+      "query_id": "GS_IN_01",
+      "bai_hoc": "Bài 16",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "tác giả Guido van Rossum ra mắt ngôn ngữ lập trình bậc cao Python năm 1991",
+      "relevant_pages": [88],
+      "relevant_chunk_ids": [5, 6]
+    },
+    {
+      "query_id": "GS_IN_02",
+      "bai_hoc": "Bài 16",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "phân biệt chế độ gõ lệnh trực tiếp sau dấu nhắc >>> và chế độ soạn thảo File New File",
+      "relevant_pages": [88, 89],
+      "relevant_chunk_ids": [7, 8, 9, 10]
+    },
+    {
+      "query_id": "GS_IN_03",
+      "bai_hoc": "Bài 16",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "chức năng lệnh print() in nhiều giá trị và xâu kí tự ra màn hình",
+      "relevant_pages": [90],
+      "relevant_chunk_ids": [12, 13, 14]
+    },
+    {
+      "query_id": "GS_IN_04",
+      "bai_hoc": "Bài 17",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "khái niệm biến vùng nhớ lưu dữ liệu và cú pháp gán đồng thời nhiều biến",
+      "relevant_pages": [92, 93, 94],
+      "relevant_chunk_ids": [19, 22, 23, 24]
+    },
+    {
+      "query_id": "GS_IN_05",
+      "bai_hoc": "Bài 17",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "category": "canonical_concept",
+      "query_detail": "phép chia lấy thương nguyên // phép lấy số dư % và phép lũy thừa **",
+      "relevant_pages": [94, 95],
+      "relevant_chunk_ids": [26, 27]
+    },
+    {
+      "query_id": "GS_IN_06",
+      "bai_hoc": "Bài 17",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "quy tắc không được đặt tên biến định danh trùng với từ khoá if global return",
+      "relevant_pages": [96],
+      "relevant_chunk_ids": [29, 30, 31]
+    },
+    {
+      "query_id": "GS_IN_07",
+      "bai_hoc": "Bài 18",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "dữ liệu nhập từ bàn phím bằng lệnh input() luôn trả về kiểu xâu kí tự",
+      "relevant_pages": [98, 100],
+      "relevant_chunk_ids": [36, 42]
+    },
+    {
+      "query_id": "GS_IN_08",
+      "bai_hoc": "Bài 18",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "chuyển đổi kiểu dữ liệu cơ bản bằng lệnh int() float() str() và type()",
+      "relevant_pages": [99, 100, 101],
+      "relevant_chunk_ids": [38, 39, 40, 41, 43]
+    },
+    {
+      "query_id": "GS_IN_09",
+      "bai_hoc": "Bài 19",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "biểu thức lôgic kiểu bool và bảng chân trị các phép toán and or not",
+      "relevant_pages": [102, 103],
+      "relevant_chunk_ids": [47, 48, 50, 51]
+    },
+    {
+      "query_id": "GS_IN_10",
+      "bai_hoc": "Bài 19",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "cấu trúc rẽ nhánh câu lệnh điều kiện if else và bài toán tính giá điện sinh hoạt luỹ kế",
+      "relevant_pages": [104, 105],
+      "relevant_chunk_ids": [53, 54, 56, 57, 58]
+    },
+    {
+      "query_id": "GS_IN_11",
+      "bai_hoc": "Bài 20",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "cú pháp câu lệnh lặp với số lần biết trước for i in range(n) tính tổng",
+      "relevant_pages": [106, 107],
+      "relevant_chunk_ids": [60, 61, 63]
+    },
+    {
+      "query_id": "GS_IN_12",
+      "bai_hoc": "Bài 20",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "category": "canonical_concept",
+      "query_detail": "lệnh tạo vùng giá trị range(start, stop) trả lại các số nguyên liên tiếp từ start đến stop - 1",
+      "relevant_pages": [107, 108],
+      "relevant_chunk_ids": [64, 65, 66]
+    },
+    {
+      "query_id": "GS_IN_13",
+      "bai_hoc": "Bài 21",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "câu lệnh lặp với số lần không biết trước while kiểm tra điều kiện lặp",
+      "relevant_pages": [109, 110],
+      "relevant_chunk_ids": [69, 70, 72, 73]
+    },
+    {
+      "query_id": "GS_IN_14",
+      "bai_hoc": "Bài 21",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "sử dụng lệnh break thoát vòng lặp và ba cấu trúc lập trình tuần tự rẽ nhánh lặp",
+      "relevant_pages": [110, 111],
+      "relevant_chunk_ids": [74, 75, 76]
+    },
+    {
+      "query_id": "GS_IN_15",
+      "bai_hoc": "Bài 22",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "truy cập phần tử danh sách qua chỉ số từ 0 đến len() - 1 và xoá phần tử bằng lệnh del",
+      "relevant_pages": [112, 113, 115],
+      "relevant_chunk_ids": [80, 82, 83, 90]
+    },
+    {
+      "query_id": "GS_IN_16",
+      "bai_hoc": "Bài 22",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "phương thức append() thêm phần tử vào cuối danh sách và duyệt bằng range(len())",
+      "relevant_pages": [113, 114, 115],
+      "relevant_chunk_ids": [84, 87, 89]
+    },
+    {
+      "query_id": "GS_IN_17",
+      "bai_hoc": "Bài 23",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "sử dụng toán tử in kiểm tra phần tử nằm trong danh sách trả về True hoặc False",
+      "relevant_pages": [116, 117],
+      "relevant_chunk_ids": [91, 92, 94]
+    },
+    {
+      "query_id": "GS_IN_18",
+      "bai_hoc": "Bài 23",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "lệnh remove() xoá phần tử theo giá trị và lệnh insert() chèn phần tử vào vị trí chỉ số",
+      "relevant_pages": [117, 118],
+      "relevant_chunk_ids": [95, 96, 97, 99]
+    },
+    {
+      "query_id": "GS_IN_19",
+      "bai_hoc": "Bài 24",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "xâu kí tự không cho phép thay đổi từng kí tự báo lỗi TypeError và không có kiểu kí tự riêng",
+      "relevant_pages": [120, 121],
+      "relevant_chunk_ids": [104, 106]
+    },
+    {
+      "query_id": "GS_IN_20",
+      "bai_hoc": "Bài 24",
+      "loai_cau_hoi": "SHORT_ANSWER",
+      "category": "canonical_concept",
+      "query_detail": "hai cách duyệt từng kí tự của xâu bằng lệnh for và kiểm tra xâu con bằng toán tử in",
+      "relevant_pages": [121, 122],
+      "relevant_chunk_ids": [107, 108, 109]
+    },
+    {
+      "query_id": "GS_IN_21",
+      "bai_hoc": "Bài 25",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "phương thức find() tìm vị trí xuất hiện đầu tiên của xâu con trong xâu mẹ",
+      "relevant_pages": [124, 125],
+      "relevant_chunk_ids": [115, 117, 118]
+    },
+    {
+      "query_id": "GS_IN_22",
+      "bai_hoc": "Bài 25",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "lệnh split() tách xâu thành danh sách các từ và lệnh join() nối danh sách thành xâu",
+      "relevant_pages": [126, 127],
+      "relevant_chunk_ids": [119, 120, 121, 123]
+    },
+    {
+      "query_id": "GS_IN_23",
+      "bai_hoc": "Bài 26",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "một số hàm chương trình con thiết kế sẵn của Python print int float str len list",
+      "relevant_pages": [128, 129],
+      "relevant_chunk_ids": [125, 126, 128, 129]
+    },
+    {
+      "query_id": "GS_IN_24",
+      "bai_hoc": "Bài 26",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "cú pháp thiết lập hàm tự định nghĩa bằng từ khoá def return và hàm kiểm tra số nguyên tố prime",
+      "relevant_pages": [129, 130, 131],
+      "relevant_chunk_ids": [130, 131, 133, 135]
+    },
+    {
+      "query_id": "GS_IN_25",
+      "bai_hoc": "Bài 27",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "phân biệt tham số định nghĩa khi khai báo hàm và đối số giá trị truyền vào khi gọi hàm",
+      "relevant_pages": [132, 133],
+      "relevant_chunk_ids": [136, 137, 138, 139]
+    },
+    {
+      "query_id": "GS_IN_26",
+      "bai_hoc": "Bài 27",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "sử dụng chương trình con prime(k) tongduong và hàm f_sum f_dem xử lý danh sách xâu",
+      "relevant_pages": [134, 135],
+      "relevant_chunk_ids": [141, 142, 144, 145]
+    },
+    {
+      "query_id": "GS_IN_27",
+      "bai_hoc": "Bài 28",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "biến khai báo bên trong hàm có tính địa phương cục bộ không có hiệu lực ở bên ngoài hàm",
+      "relevant_pages": [137, 138],
+      "relevant_chunk_ids": [148, 149, 150, 151]
+    },
+    {
+      "query_id": "GS_IN_28",
+      "bai_hoc": "Bài 28",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "khai báo lại biến bên ngoài bằng từ khoá global để thay đổi tác dụng bên trong hàm",
+      "relevant_pages": [138, 139],
+      "relevant_chunk_ids": [152, 153, 154]
+    },
+    {
+      "query_id": "GS_IN_29",
+      "bai_hoc": "Bài 29",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "phân loại lỗi cú pháp Syntax Error lỗi ngoại lệ Runtime và lỗi lôgic ngữ nghĩa",
+      "relevant_pages": [142, 143],
+      "relevant_chunk_ids": [161, 165, 166, 167]
+    },
+    {
+      "query_id": "GS_IN_30",
+      "bai_hoc": "Bài 29",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "nhận biết mã lỗi ngoại lệ ValueError NameError IndentationError khi chạy chương trình",
+      "relevant_pages": [142, 144],
+      "relevant_chunk_ids": [162, 168, 169, 170]
+    },
+    {
+      "query_id": "GS_IN_31",
+      "bai_hoc": "Bài 30",
+      "loai_cau_hoi": "MCQ",
+      "category": "canonical_concept",
+      "query_detail": "phương pháp kiểm thử chương trình với các bộ test dữ liệu ở vùng biên để tìm bug",
+      "relevant_pages": [146],
+      "relevant_chunk_ids": [174, 175, 176, 177]
+    },
+    {
+      "query_id": "GS_IN_32",
+      "bai_hoc": "Bài 30",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "canonical_concept",
+      "query_detail": "gỡ lỗi bằng lệnh print() in thông số biến trung gian và công cụ điểm dừng break point",
+      "relevant_pages": [147, 148],
+      "relevant_chunk_ids": [178, 179, 180, 181, 182]
+    },
+    {
+      "query_id": "GS_IN_33",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "thực hành kiểm tra phân tích thừa số nguyên tố phantichnt và đặt điểm dừng gỡ lỗi",
+      "relevant_pages": [150, 151],
+      "relevant_chunk_ids": [185, 186, 188, 189]
+    },
+    {
+      "query_id": "GS_IN_34",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "viết hàm NhapDL và GiaiPT2 tính biệt thức delta giải phương trình bậc hai",
+      "relevant_pages": [152, 153],
+      "relevant_chunk_ids": [190, 191, 192, 193]
+    },
+    {
+      "query_id": "GS_IN_35",
+      "bai_hoc": "Bài 32",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "chương trình nhập họ tên đầy đủ từ bàn phím và dùng split() tách họ đệm tên",
+      "relevant_pages": [154],
+      "relevant_chunk_ids": [195, 196]
+    },
+    {
+      "query_id": "GS_IN_36",
+      "bai_hoc": "Bài 32",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "canonical_concept",
+      "query_detail": "kiểm tra ngày tháng năm hợp lệ với hàm nhuan(year) năm nhuận tháng 2 có 29 ngày",
+      "relevant_pages": [155, 156],
+      "relevant_chunk_ids": [200, 201, 202]
+    },
+    {
+      "query_id": "GS_IN_37",
+      "bai_hoc": "Bài 18",
+      "loai_cau_hoi": "MCQ",
+      "category": "colloquial_paraphrase",
+      "query_detail": "ép chuỗi gõ từ bàn phím sang số nguyên để cộng trừ không báo lỗi",
+      "relevant_pages": [100, 101],
+      "relevant_chunk_ids": [40, 42, 43]
+    },
+    {
+      "query_id": "GS_IN_38",
+      "bai_hoc": "Bài 20",
+      "loai_cau_hoi": "MCQ",
+      "category": "colloquial_paraphrase",
+      "query_detail": "quy luật cận cuối lùi một đơn vị khi tạo vùng giá trị lặp liên tiếp",
+      "relevant_pages": [107, 108],
+      "relevant_chunk_ids": [64, 65, 66]
+    },
+    {
+      "query_id": "GS_IN_39",
+      "bai_hoc": "Bài 22",
+      "loai_cau_hoi": "MCQ",
+      "category": "colloquial_paraphrase",
+      "query_detail": "đẩy nối đuôi mục mới vào cuối mảng ngoặc vuông lưu nhiều món",
+      "relevant_pages": [114, 115],
+      "relevant_chunk_ids": [86, 87, 89]
+    },
+    {
+      "query_id": "GS_IN_40",
+      "bai_hoc": "Bài 28",
+      "loai_cau_hoi": "MCQ",
+      "category": "colloquial_paraphrase",
+      "query_detail": "mở khóa hộp nhớ bên ngoài để thay đổi xuyên suốt từ bên trong chương trình con",
+      "relevant_pages": [138, 139],
+      "relevant_chunk_ids": [152, 153]
+    }
+  ],
+  "out_of_scope_queries": [
+    {
+      "query_id": "GS_OUT_01",
+      "bai_hoc": "Bài 1",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Thông tin và xử lí thông tin đơn vị lưu trữ bit byte"
+    },
+    {
+      "query_id": "GS_OUT_02",
+      "bai_hoc": "Bài 5",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Dữ liệu âm thanh và hình ảnh số hoá trong máy tính"
+    },
+    {
+      "query_id": "GS_OUT_03",
+      "bai_hoc": "Bài 8",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Mạng máy tính LAN WAN và giao thức truyền thông Internet"
+    },
+    {
+      "query_id": "GS_OUT_04",
+      "bai_hoc": "Bài 12",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Phần mềm thiết kế đồ hoạ vectơ Inkscape đối tượng đường cong"
+    },
+    {
+      "query_id": "GS_OUT_05",
+      "bai_hoc": "Bài 15",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Hoàn thiện hình ảnh đồ hoạ xuất tệp PNG trong Inkscape"
+    },
+    {
+      "query_id": "GS_OUT_06",
+      "bai_hoc": "Bài 33",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Nghề thiết kế đồ hoạ máy tính và định hướng nghề nghiệp"
+    },
+    {
+      "query_id": "GS_OUT_07",
+      "bai_hoc": "Bài 34",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Nghề phát triển phần mềm và thị trường lao động CNTT"
+    },
+    {
+      "query_id": "GS_OUT_08",
+      "bai_hoc": "Chủ đề A",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "invalid_lesson_outside_topic_f",
+      "query_detail": "Máy tính và xã hội tri thức thiết bị thông minh"
+    },
+    {
+      "query_id": "GS_OUT_09",
+      "bai_hoc": "Bài 26",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "khai báo class SinhVien kế thừa và đa hình trong lập trình hướng đối tượng OOP"
+    },
+    {
+      "query_id": "GS_OUT_10",
+      "bai_hoc": "Bài 22",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "xử lý ma trận nhiều chiều bằng thư viện numpy và bảng dữ liệu pandas DataFrame"
+    },
+    {
+      "query_id": "GS_OUT_11",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "kết nối cơ sở dữ liệu SQL chạy câu lệnh SELECT * FROM sinh_vien JOIN table"
+    },
+    {
+      "query_id": "GS_OUT_12",
+      "bai_hoc": "Bài 20",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "giải bài toán đường đi ngắn nhất bằng thuật toán Dijkstra trên đồ thị có trọng số"
+    },
+    {
+      "query_id": "GS_OUT_13",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "tối ưu bài toán cái túi bằng quy hoạch động và cây nhị phân tìm kiếm cân bằng"
+    },
+    {
+      "query_id": "GS_OUT_14",
+      "bai_hoc": "Bài 26",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "viết hàm bất đồng bộ async def kết hợp từ khóa await và decorator metaclass"
+    },
+    {
+      "query_id": "GS_OUT_15",
+      "bai_hoc": "Bài 32",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "huấn luyện mạng nơ-ron tích chập bằng thư viện pytorch và tensorflow"
+    },
+    {
+      "query_id": "GS_OUT_16",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "out_of_scope_concept_in_valid_lesson",
+      "query_detail": "xây dựng REST API microservice bằng framework fastapi flask và django"
+    }
+  ]
+}
