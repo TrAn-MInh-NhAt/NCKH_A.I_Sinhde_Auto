@@ -1,9 +1,10 @@
 {
-  "generated_at_utc": "2026-12-22T01:57:34Z",
+  "generated_at_utc": "2026-12-22T02:37:50Z",
   "evaluation_mode": "zero_vram",
   "vram_required_mb": 0,
-  "elapsed_ms": 835.65,
+  "elapsed_ms": 969.03,
   "checklist_coverage": [
+    "B3.6",
     "B3.7",
     "B10.1",
     "B10.2"
@@ -11,123 +12,123 @@
   "gold_set_integrity": {
     "valid": true,
     "corpus_sgk_chunks": 204,
-    "in_scope_count": 40,
-    "out_of_scope_count": 16,
-    "total_queries": 56,
+    "in_scope_count": 42,
+    "out_of_scope_count": 20,
+    "total_queries": 62,
     "covered_lessons_count": 17,
     "min_relevant_chunks_per_query": 2,
     "max_relevant_chunks_per_query": 5,
-    "avg_relevant_chunks_per_query": 3.425
+    "avg_relevant_chunks_per_query": 3.429
   },
   "systems": {
     "unfiltered_corpus_lexical": {
-      "n_queries": 40,
-      "hit@1": 0.7,
-      "precision@1": 0.7,
-      "recall@1": 0.2162,
-      "mrr@1": 0.7,
-      "f1@1": 0.3304,
-      "hit@3": 0.925,
-      "precision@3": 0.6167,
-      "recall@3": 0.5404,
-      "mrr@3": 0.8083,
-      "f1@3": 0.576,
-      "hit@5": 0.975,
-      "precision@5": 0.445,
-      "recall@5": 0.6487,
-      "mrr@5": 0.8208,
-      "f1@5": 0.5279
+      "n_queries": 42,
+      "hit@1": 0.6667,
+      "precision@1": 0.6667,
+      "recall@1": 0.206,
+      "mrr@1": 0.6667,
+      "f1@1": 0.3147,
+      "hit@3": 0.881,
+      "precision@3": 0.5873,
+      "recall@3": 0.5147,
+      "mrr@3": 0.7698,
+      "f1@3": 0.5486,
+      "hit@5": 0.9286,
+      "precision@5": 0.4238,
+      "recall@5": 0.6179,
+      "mrr@5": 0.7817,
+      "f1@5": 0.5028
     },
     "lesson_locked_no_agentic": {
-      "n_queries": 40,
-      "hit@1": 0.725,
-      "precision@1": 0.725,
-      "recall@1": 0.2225,
-      "mrr@1": 0.725,
-      "f1@1": 0.3405,
-      "hit@3": 0.975,
-      "precision@3": 0.6667,
-      "recall@3": 0.6008,
-      "mrr@3": 0.85,
-      "f1@3": 0.632,
+      "n_queries": 42,
+      "hit@1": 0.7143,
+      "precision@1": 0.7143,
+      "recall@1": 0.2179,
+      "mrr@1": 0.7143,
+      "f1@1": 0.3339,
+      "hit@3": 0.9524,
+      "precision@3": 0.6746,
+      "recall@3": 0.604,
+      "mrr@3": 0.8175,
+      "f1@3": 0.6374,
       "hit@5": 1.0,
-      "precision@5": 0.515,
-      "recall@5": 0.7642,
-      "mrr@5": 0.8562,
-      "f1@5": 0.6153
+      "precision@5": 0.5238,
+      "recall@5": 0.777,
+      "mrr@5": 0.8294,
+      "f1@5": 0.6258
     },
     "proposed_lesson_locked_agentic": {
-      "n_queries": 40,
-      "hit@1": 0.725,
-      "precision@1": 0.725,
-      "recall@1": 0.2225,
-      "mrr@1": 0.725,
-      "f1@1": 0.3405,
-      "hit@3": 0.975,
-      "precision@3": 0.6667,
-      "recall@3": 0.6008,
-      "mrr@3": 0.85,
-      "f1@3": 0.632,
+      "n_queries": 42,
+      "hit@1": 0.7619,
+      "precision@1": 0.7619,
+      "recall@1": 0.2377,
+      "mrr@1": 0.7619,
+      "f1@1": 0.3624,
+      "hit@3": 1.0,
+      "precision@3": 0.7143,
+      "recall@3": 0.6437,
+      "mrr@3": 0.873,
+      "f1@3": 0.6772,
       "hit@5": 1.0,
-      "precision@5": 0.515,
-      "recall@5": 0.7642,
-      "mrr@5": 0.8562,
-      "f1@5": 0.6153
+      "precision@5": 0.5429,
+      "recall@5": 0.8048,
+      "mrr@5": 0.873,
+      "f1@5": 0.6484
     }
   },
   "proposed_by_query_category": {
     "canonical_concept": {
       "n_queries": 36,
-      "hit@1": 0.7778,
-      "precision@1": 0.7778,
-      "recall@1": 0.238,
-      "mrr@1": 0.7778,
-      "f1@1": 0.3645,
+      "hit@1": 0.8056,
+      "precision@1": 0.8056,
+      "recall@1": 0.2449,
+      "mrr@1": 0.8056,
+      "f1@1": 0.3756,
       "hit@3": 1.0,
-      "precision@3": 0.713,
-      "recall@3": 0.6352,
-      "mrr@3": 0.8889,
-      "f1@3": 0.6719,
+      "precision@3": 0.7407,
+      "recall@3": 0.656,
+      "mrr@3": 0.8935,
+      "f1@3": 0.6958,
       "hit@5": 1.0,
-      "precision@5": 0.5389,
-      "recall@5": 0.7889,
-      "mrr@5": 0.8889,
-      "f1@5": 0.6404
+      "precision@5": 0.5611,
+      "recall@5": 0.8208,
+      "mrr@5": 0.8935,
+      "f1@5": 0.6665
     },
     "colloquial_paraphrase": {
-      "n_queries": 4,
-      "hit@1": 0.25,
-      "precision@1": 0.25,
-      "recall@1": 0.0833,
-      "mrr@1": 0.25,
-      "f1@1": 0.125,
-      "hit@3": 0.75,
-      "precision@3": 0.25,
-      "recall@3": 0.2917,
-      "mrr@3": 0.5,
-      "f1@3": 0.2692,
+      "n_queries": 6,
+      "hit@1": 0.5,
+      "precision@1": 0.5,
+      "recall@1": 0.1944,
+      "mrr@1": 0.5,
+      "f1@1": 0.28,
+      "hit@3": 1.0,
+      "precision@3": 0.5556,
+      "recall@3": 0.5694,
+      "mrr@3": 0.75,
+      "f1@3": 0.5624,
       "hit@5": 1.0,
-      "precision@5": 0.3,
-      "recall@5": 0.5417,
-      "mrr@5": 0.5625,
-      "f1@5": 0.3861
+      "precision@5": 0.4333,
+      "recall@5": 0.7083,
+      "mrr@5": 0.75,
+      "f1@5": 0.5377
     }
   },
   "insufficient_evidence_gate_b3_7": {
-    "total_benchmark_queries": 56,
-    "in_scope_queries": 40,
-    "out_of_scope_queries": 16,
-    "tp_out_of_scope_refused": 16,
-    "tn_in_scope_accepted": 40,
+    "total_benchmark_queries": 62,
+    "in_scope_queries": 42,
+    "out_of_scope_queries": 20,
+    "tp_out_of_scope_refused": 19,
+    "tn_in_scope_accepted": 42,
     "fp_in_scope_falsely_refused": 0,
-    "fn_out_of_scope_leaked": 0,
+    "fn_out_of_scope_leaked": 1,
     "refusal_precision": 1.0,
-    "out_of_scope_refusal_recall": 1.0,
+    "out_of_scope_refusal_recall": 0.95,
     "in_scope_false_refusal_rate": 0.0,
-    "overall_gate_accuracy": 1.0,
-    "mixed_benchmark_rejection_rate": 0.2857,
-    "agentic_rewrite_triggered_on_in_scope": 0,
-    "agentic_rewrite_rate_on_in_scope": 0.0
+    "overall_gate_accuracy": 0.9839,
+    "mixed_benchmark_rejection_rate": 0.3065,
+    "agentic_rewrite_triggered_on_in_scope": 6,
+    "agentic_rewrite_rate_on_in_scope": 0.1429
   },
   "per_query_in_scope": [
     {
@@ -146,8 +147,8 @@
       ],
       "proposed_top3": [
         5,
-        2,
-        3
+        1,
+        2
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -268,7 +269,7 @@
       "recall@3_proposed": 1.0,
       "agentic_status": "VERIFIED_FIRST_PASS",
       "rewrite_count": 0,
-      "sufficiency_score": 1.0
+      "sufficiency_score": 0.857
     },
     {
       "query_id": "GS_IN_06",
@@ -404,7 +405,7 @@
       "proposed_top3": [
         54,
         52,
-        49
+        51
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -545,13 +546,13 @@
       ],
       "proposed_top3": [
         82,
-        84,
-        79
+        80,
+        84
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
-      "precision@3_proposed": 0.333333,
-      "recall@3_proposed": 0.25,
+      "precision@3_proposed": 0.666667,
+      "recall@3_proposed": 0.5,
       "agentic_status": "VERIFIED_FIRST_PASS",
       "rewrite_count": 0,
       "sufficiency_score": 1.0
@@ -572,9 +573,9 @@
         88
       ],
       "proposed_top3": [
+        88,
         86,
-        87,
-        88
+        87
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -600,8 +601,8 @@
         108
       ],
       "proposed_top3": [
-        91,
         92,
+        91,
         93
       ],
       "hit@3_unfiltered": 1.0,
@@ -666,7 +667,7 @@
       "recall@3_proposed": 1.0,
       "agentic_status": "VERIFIED_FIRST_PASS",
       "rewrite_count": 0,
-      "sufficiency_score": 1.0
+      "sufficiency_score": 0.875
     },
     {
       "query_id": "GS_IN_20",
@@ -685,8 +686,8 @@
       ],
       "proposed_top3": [
         112,
-        107,
-        110
+        110,
+        108
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -743,12 +744,12 @@
       "proposed_top3": [
         119,
         120,
-        122
+        121
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
-      "precision@3_proposed": 0.666667,
-      "recall@3_proposed": 0.5,
+      "precision@3_proposed": 1.0,
+      "recall@3_proposed": 0.75,
       "agentic_status": "VERIFIED_FIRST_PASS",
       "rewrite_count": 0,
       "sufficiency_score": 1.0
@@ -770,8 +771,8 @@
         129
       ],
       "proposed_top3": [
-        125,
         128,
+        125,
         129
       ],
       "hit@3_unfiltered": 1.0,
@@ -799,8 +800,8 @@
         140
       ],
       "proposed_top3": [
-        129,
         133,
+        129,
         128
       ],
       "hit@3_unfiltered": 1.0,
@@ -857,14 +858,14 @@
         142
       ],
       "proposed_top3": [
-        142,
         144,
-        137
+        141,
+        142
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
-      "precision@3_proposed": 0.666667,
-      "recall@3_proposed": 0.5,
+      "precision@3_proposed": 1.0,
+      "recall@3_proposed": 0.75,
       "agentic_status": "VERIFIED_FIRST_PASS",
       "rewrite_count": 0,
       "sufficiency_score": 1.0
@@ -915,8 +916,8 @@
       ],
       "proposed_top3": [
         153,
-        148,
-        149
+        149,
+        148
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -1002,8 +1003,8 @@
       ],
       "proposed_top3": [
         179,
-        175,
-        176
+        176,
+        175
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
@@ -1173,15 +1174,15 @@
       ],
       "proposed_top3": [
         41,
-        43,
-        44
+        42,
+        43
       ],
       "hit@3_unfiltered": 0.0,
       "hit@3_proposed": 1.0,
-      "precision@3_proposed": 0.333333,
-      "recall@3_proposed": 0.333333,
-      "agentic_status": "VERIFIED_FIRST_PASS",
-      "rewrite_count": 0,
+      "precision@3_proposed": 0.666667,
+      "recall@3_proposed": 0.666667,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
       "sufficiency_score": 1.0
     },
     {
@@ -1201,15 +1202,15 @@
       ],
       "proposed_top3": [
         66,
-        60,
-        61
+        64,
+        60
       ],
       "hit@3_unfiltered": 1.0,
       "hit@3_proposed": 1.0,
-      "precision@3_proposed": 0.333333,
-      "recall@3_proposed": 0.333333,
-      "agentic_status": "VERIFIED_FIRST_PASS",
-      "rewrite_count": 0,
+      "precision@3_proposed": 0.666667,
+      "recall@3_proposed": 0.666667,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
       "sufficiency_score": 1.0
     },
     {
@@ -1228,17 +1229,17 @@
         96
       ],
       "proposed_top3": [
-        80,
         81,
-        82
+        86,
+        87
       ],
       "hit@3_unfiltered": 0.0,
-      "hit@3_proposed": 0.0,
-      "precision@3_proposed": 0.0,
-      "recall@3_proposed": 0.0,
-      "agentic_status": "VERIFIED_FIRST_PASS",
-      "rewrite_count": 0,
-      "sufficiency_score": 0.8
+      "hit@3_proposed": 1.0,
+      "precision@3_proposed": 0.666667,
+      "recall@3_proposed": 0.666667,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
+      "sufficiency_score": 1.0
     },
     {
       "query_id": "GS_IN_40",
@@ -1255,16 +1256,73 @@
         148
       ],
       "proposed_top3": [
-        148,
         153,
+        148,
         149
       ],
       "hit@3_unfiltered": 0.0,
       "hit@3_proposed": 1.0,
       "precision@3_proposed": 0.333333,
       "recall@3_proposed": 0.5,
-      "agentic_status": "VERIFIED_FIRST_PASS",
-      "rewrite_count": 0,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
+      "sufficiency_score": 1.0
+    },
+    {
+      "query_id": "GS_IN_41",
+      "bai_hoc": "Bài 25",
+      "category": "colloquial_paraphrase",
+      "query_detail": "cắt nhỏ câu văn theo khoảng trắng rồi ghép dính lại thành một dòng gọn",
+      "gold_chunk_ids": [
+        119,
+        120,
+        121,
+        123
+      ],
+      "unfiltered_top3": [
+        62,
+        61,
+        122
+      ],
+      "proposed_top3": [
+        122,
+        119,
+        118
+      ],
+      "hit@3_unfiltered": 0.0,
+      "hit@3_proposed": 1.0,
+      "precision@3_proposed": 0.333333,
+      "recall@3_proposed": 0.25,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
+      "sufficiency_score": 1.0
+    },
+    {
+      "query_id": "GS_IN_42",
+      "bai_hoc": "Bài 30",
+      "category": "colloquial_paraphrase",
+      "query_detail": "cắm chốt chặn tạm ngưng giữa chừng để soi giá trị thay đổi từng bước",
+      "gold_chunk_ids": [
+        178,
+        179,
+        180
+      ],
+      "unfiltered_top3": [
+        79,
+        82,
+        83
+      ],
+      "proposed_top3": [
+        178,
+        179,
+        182
+      ],
+      "hit@3_unfiltered": 0.0,
+      "hit@3_proposed": 1.0,
+      "precision@3_proposed": 0.666667,
+      "recall@3_proposed": 0.666667,
+      "agentic_status": "VERIFIED_AFTER_REWRITE",
+      "rewrite_count": 1,
       "sufficiency_score": 1.0
     }
   ],
@@ -1396,6 +1454,38 @@
       "query_detail": "xây dựng REST API microservice bằng framework fastapi flask và django",
       "refused": true,
       "refusal_reason": "INSUFFICIENT_EVIDENCE: Chủ đề 'xây dựng REST API microservice bằng framework fastapi flask và django' bị từ chối (Thư viện ngoài chương trình phổ thông lớp 10)."
+    },
+    {
+      "query_id": "GS_OUT_17",
+      "bai_hoc_input": "Bài 20",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "phổ tần số fourier nhanh fft thu phát sóng vô tuyến radar vệ tinh",
+      "refused": true,
+      "refusal_reason": "INSUFFICIENT_EVIDENCE: Truy vấn 'phổ tần số fourier nhanh fft thu phát sóng vô tuyến radar vệ tinh' thiếu căn cứ trong SGK Bài 20 (sufficiency=0.000, oov_terms=['fft', 'fourier', 'radar', 'sóng', 'tuyến'])."
+    },
+    {
+      "query_id": "GS_OUT_18",
+      "bai_hoc_input": "Bài 24",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "mật mã lượng tử đường cong elliptic trao đổi chữ ký số giao thức tls",
+      "refused": true,
+      "refusal_reason": "INSUFFICIENT_EVIDENCE: Truy vấn 'mật mã lượng tử đường cong elliptic trao đổi chữ ký số giao thức tls' thiếu căn cứ trong SGK Bài 24 (sufficiency=0.375, oov_terms=['cong', 'elliptic', 'mật', 'tls', 'trao'])."
+    },
+    {
+      "query_id": "GS_OUT_19",
+      "bai_hoc_input": "Bài 27",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "tổng hợp vi mạch bán dẫn fpga ngôn ngữ phần cứng verilog vhdl",
+      "refused": true,
+      "refusal_reason": "INSUFFICIENT_EVIDENCE: Truy vấn 'tổng hợp vi mạch bán dẫn fpga ngôn ngữ phần cứng verilog vhdl' thiếu căn cứ trong SGK Bài 27 (sufficiency=0.375, oov_terms=['cứng', 'fpga', 'mạch', 'verilog', 'vhdl'])."
+    },
+    {
+      "query_id": "GS_OUT_20",
+      "bai_hoc_input": "Bài 31",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "mô phỏng khí động lực học phương trình vi phân đạo hàm riêng navier stokes",
+      "refused": false,
+      "refusal_reason": ""
     }
   ]
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import sqlite3
 import urllib.request
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -211,7 +212,7 @@ def backup_database(
     EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_name = f"lms_backup_{stamp}.db"
-    backup_path = EXPORTS_DIR / backup_name
+    backup_path = EXPORTS_DIR / f"lms_backup_{stamp}_{uuid.uuid4().hex[:6]}.db"
 
     if sqlite_path is None:
         raw_conn = active_engine.raw_connection()
@@ -240,7 +241,32 @@ def backup_database(
                 dst_conn.close()
                 src_conn.close()
         except sqlite3.Error:
-            shutil.copy2(sqlite_path, backup_path)
+            try:
+                src_conn = sqlite3.connect(str(sqlite_path), timeout=15.0)
+                dst_conn = sqlite3.connect(str(backup_path), timeout=15.0)
+                try:
+                    src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+                    src_conn.close()
+            except sqlite3.Error:
+                shutil.copy2(sqlite_path, backup_path)
+
+    # Dọn nhẹ các bản sao lưu cũ trong EXPORTS_DIR (giữ tối đa 6 tệp mới nhất, bỏ qua tệp đang mở)
+    try:
+        old_backups = sorted(
+            EXPORTS_DIR.glob("lms_backup_*.db"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale_file in old_backups[6:]:
+            if stale_file != backup_path:
+                try:
+                    stale_file.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
     return FileResponse(
         path=str(backup_path),

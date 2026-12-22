@@ -15,6 +15,7 @@ Tuân thủ nghiêm ngặt:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sys
@@ -36,8 +37,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.auth import get_current_user, require_roles
+from backend.code_grader import grade_code_submission
 from backend.database import get_db
-from backend.models import Assignment, Attempt, PracticeLog, User
+from backend.models import Assignment, Attempt, PracticeLog, User, utcnow
+from backend.scoring import score_mcq, score_short_answer, score_true_false_2025
 
 from student_module.adaptive.mastery_engine import MasteryEngine
 from student_module.adaptive.recommender import (
@@ -743,7 +746,8 @@ def get_adaptive_mastery_dashboard(
     """
     bridge = get_lms_student_bridge()
     pid = resolve_student_pseudonym(current_user)
-    bridge.storage.ensure_student(pid)
+    cls_label = f"C{int(current_user.class_id)}" if current_user.class_id is not None else ""
+    bridge.storage.ensure_student(pid, class_id=cls_label)
 
     snaps = bridge.mastery_engine.recompute_student_mastery(pid, persist=True)
     lesson_snaps = snaps.get("lesson", [])
@@ -883,12 +887,34 @@ def submit_sus_tam_survey(
     }
 
 
+# Loại trừ cụm từ thuật ngữ Vào/Ra lập trình Python (Bài 18, 26, 27, 30) như "dữ liệu đầu vào",
+# "tham số đầu vào", "kết quả đầu ra", "in đầu ra" để không phân loại nhầm bài kiểm tra 15p thường kỳ.
+_PYTHON_IO_COLLOCATION_RE = re.compile(
+    r"\b(?:dữ\s+liệu|du\s+lieu|tham\s+số|tham\s+so|đối\s+số|doi\s+so|giá\s+trị|gia\s+tri|"
+    r"biến|bien|chuỗi|chuoi|xâu|xau|số|so|dãy|day|mảng|mang|danh\s+sách|danh\s+sach|"
+    r"luồng|luong|tệp|tep|file|thiết\s+bị|thiet\s+bi|màn\s+hình|man\s+hinh|kết\s+quả|ket\s+qua|"
+    r"lệnh|lenh|hàm|ham|nhập|nhap|xuất|xuat|in|gán|gan|đọc|doc|ghi|trả\s+về|tra\s+ve)\s+"
+    r"(?:của\s+|cua\s+|cho\s+|từ\s+|tu\s+)?(?:đầu\s+vào|dau\s+vao|đầu\s+ra|dau\s+ra)\b",
+    flags=re.IGNORECASE,
+)
+_REGULAR_PERIODIC_QUIZ_RE = re.compile(
+    r"\b(?:15\s*phút|15\s*p|giữa\s+kì|giua\s+ki|giữa\s+kỳ|giua\s+ky|"
+    r"cuối\s+kì|cuoi\s+ki|cuối\s+kỳ|cuoi\s+ky|thường\s+kỳ|thuong\s+ky|"
+    r"thường\s+xuyên|thuong\s+xuyen|ôn\s+tập|on\s+tap|bài\s+tập\s+về\s+nhà|bai\s+tap\s+ve\s+nha)\b",
+    flags=re.IGNORECASE,
+)
 _LMS_PRE_TEST_RE = re.compile(
-    r"(?:\bpre\s+test\b|\bpretest(?:\d+[a-z0-9]*)?\b|\bpre\s+chude\b|^pre\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|\bđầu\s+vào\b|\bdau\s+vao\b)",
+    r"(?:\bpre\s+test\b|\bpretest(?:\d+[a-z0-9]*)?\b|\bpre\s+chude\b|"
+    r"(?:^|\b)pre\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|"
+    r"\b(?:trước\s+thực\s+nghiệm|truoc\s+thuc\s+nghiem|trước\s+tác\s+động|truoc\s+tac\s+dong)\b|"
+    r"\bđầu\s+vào\b|\bdau\s+vao\b)",
     flags=re.IGNORECASE,
 )
 _LMS_POST_TEST_RE = re.compile(
-    r"(?:\bpost\s+test\b|\bposttest(?:\d+[a-z0-9]*)?\b|\bpost\s+chude\b|^post\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|\bđầu\s+ra\b|\bdau\s+ra\b)",
+    r"(?:\bpost\s+test\b|\bposttest(?:\d+[a-z0-9]*)?\b|\bpost\s+chude\b|"
+    r"(?:^|\b)post\s+(?:f\b|chủ\s+đề|chu\s+de|10|\d)|"
+    r"\b(?:sau\s+thực\s+nghiệm|sau\s+thuc\s+nghiem|sau\s+tác\s+động|sau\s+tac\s+dong)\b|"
+    r"\bđầu\s+ra\b|\bdau\s+ra\b)",
     flags=re.IGNORECASE,
 )
 
@@ -897,8 +923,9 @@ def _classify_single_exam_label(raw_label: Optional[str]) -> Optional[str]:
     norm = re.sub(r"[_\-\s:/()\[\].,;|]+", " ", str(raw_label or "").strip().lower()).strip()
     if not norm:
         return None
-    is_pre = bool(_LMS_PRE_TEST_RE.search(norm))
-    is_post = bool(_LMS_POST_TEST_RE.search(norm))
+    sanitized = _PYTHON_IO_COLLOCATION_RE.sub(" ", norm)
+    is_pre = bool(_LMS_PRE_TEST_RE.search(sanitized))
+    is_post = bool(_LMS_POST_TEST_RE.search(sanitized))
     if is_pre and is_post:
         return None
     if is_pre:
@@ -912,22 +939,106 @@ def classify_lms_assignment_mode(assignment: Optional[Assignment]) -> Optional[s
     """
     Nhận diện bài giao khảo thí Đầu vào (`PRE_TEST`) hoặc Đầu ra (`POST_TEST`) trên `TinHoc10_LMS`.
     Ưu tiên tên/mã bài giao (`Assignment.title`, `Assignment.access_code`) trước tên/mã đề gốc (`Exam.title`, `Exam.code`)
-    để giáo viên nhân bản đề thi cho đợt sau vẫn phân loại chính xác, đồng thời bỏ qua bài kiểm tra thường kỳ.
+    để giáo viên nhân bản đề thi cho đợt sau vẫn phân loại chính xác, đồng thời chặn bài kiểm tra thường kỳ
+    hoặc bài kiểm tra Bài 18/27 có cụm từ lập trình "dữ liệu đầu vào / kết quả đầu ra".
     """
     if assignment is None:
         return None
-    exam = getattr(assignment, "exam", None)
-    candidates = (
-        getattr(assignment, "title", None),
-        getattr(assignment, "access_code", None),
-        getattr(exam, "title", None) if exam is not None else None,
-        getattr(exam, "code", None) if exam is not None else None,
-    )
-    for cand in candidates:
+    asg_title = getattr(assignment, "title", None)
+    asg_code = getattr(assignment, "access_code", None)
+    for cand in (asg_title, asg_code):
         mode = _classify_single_exam_label(cand)
         if mode is not None:
             return mode
+
+    asg_norm = re.sub(r"[_\-\s:/()\[\].,;|]+", " ", str(asg_title or "").strip().lower()).strip()
+    if asg_norm and _REGULAR_PERIODIC_QUIZ_RE.search(asg_norm):
+        return None
+
+    exam = getattr(assignment, "exam", None)
+    if exam is not None:
+        for cand in (getattr(exam, "title", None), getattr(exam, "code", None)):
+            mode = _classify_single_exam_label(cand)
+            if mode is not None:
+                return mode
     return None
+
+
+def _compute_attempt_score_readonly(att: Attempt, now_utc: datetime) -> Optional[float]:
+    """
+    Trích xuất điểm thô của lượt thi LMS ở chế độ CHỈ-ĐỌC 100% (`0` ghi vào `lms.db`):
+    - Với lượt đã hoàn tất (`SUBMITTED | GRADED | AUTO_SUBMITTED`): dùng `att.total_score`.
+    - Với lượt hết giờ (`status == 'IN_PROGRESS'` và `deadline_at <= now_utc`) khi Admin tải SPSS thẳng từ `/admin`
+      trước khi Giáo viên mở `/teacher`: chấm trong bộ nhớ theo đúng quy tắc `backend.scoring.grade_attempt_answers`
+      mà không gọi `db.add()` hay `db.commit()`.
+    """
+    st = str(getattr(att, "status", "") or "").upper()
+    if st in ("SUBMITTED", "GRADED", "AUTO_SUBMITTED"):
+        return float(att.total_score) if att.total_score is not None else None
+    if st != "IN_PROGRESS":
+        return None
+    deadline = getattr(att, "deadline_at", None)
+    if deadline is None or now_utc < deadline:
+        return None
+    if att.total_score is not None:
+        return float(att.total_score)
+
+    assign = getattr(att, "assignment", None)
+    exam = getattr(assign, "exam", None) if assign is not None else None
+    if exam is None or not getattr(exam, "questions", None):
+        return 0.0
+
+    try:
+        opt_maps: dict[str, dict[str, str]] = json.loads(att.option_maps_json or "{}")
+    except Exception:
+        opt_maps = {}
+    ans_by_qid = {a.question_id: a for a in (att.answers or [])}
+
+    total = 0.0
+    for q in exam.questions:
+        ans_row = ans_by_qid.get(q.id)
+        if ans_row is not None and ans_row.manual_score is not None:
+            total += float(ans_row.manual_score)
+            continue
+        if ans_row is not None and ans_row.auto_score is not None:
+            total += float(ans_row.auto_score)
+            continue
+        if ans_row is None:
+            continue
+        try:
+            user_ans = json.loads(ans_row.answer_json or "{}")
+        except Exception:
+            user_ans = {}
+        try:
+            corr = json.loads(q.correct_answer_json or "{}")
+        except Exception:
+            corr = {}
+
+        if q.q_type == "MCQ":
+            sc, _ = score_mcq(
+                user_ans.get("answer", ""),
+                corr.get("answer", ""),
+                opt_maps.get(str(q.id)),
+                q.points,
+            )
+            total += float(sc)
+        elif q.q_type == "TRUE_FALSE":
+            sc, _, _ = score_true_false_2025(user_ans, corr, q.points)
+            total += float(sc)
+        elif q.q_type == "SHORT_ANSWER":
+            sc, _ = score_short_answer(user_ans.get("answer", ""), corr.get("answer", ""), q.points)
+            total += float(sc)
+        else:
+            code_str = str(user_ans.get("code") or "")
+            if code_str.strip():
+                try:
+                    tcs = json.loads(q.test_cases_json or "[]")
+                except Exception:
+                    tcs = []
+                rep = grade_code_submission(code_str, tcs, max_points=q.points, include_hidden=True)
+                total += float(rep.get("score") or 0.0)
+
+    return round(total, 2)
 
 
 def collect_lms_pre_post_scores_readonly(
@@ -940,25 +1051,34 @@ def collect_lms_pre_post_scores_readonly(
     pre_scores: dict[str, tuple[str, float]] = {}
     post_scores: dict[str, tuple[str, float]] = {}
     class_ids: dict[str, str] = {}
+    now_utc = utcnow()
 
-    completed_attempts = (
+    for stu_row in db.query(User).filter(User.role == "STUDENT", User.class_id.isnot(None)).all():
+        class_ids[resolve_student_pseudonym(stu_row)] = f"C{int(stu_row.class_id)}"
+
+    candidate_attempts = (
         db.query(Attempt)
         .filter(
-            Attempt.status.in_(("SUBMITTED", "GRADED", "AUTO_SUBMITTED")),
-            Attempt.total_score.isnot(None),
+            Attempt.status.in_(("SUBMITTED", "GRADED", "AUTO_SUBMITTED", "IN_PROGRESS")),
         )
         .all()
     )
-    sorted_attempts = sorted(
-        completed_attempts,
-        key=lambda a: (
-            a.submitted_at or a.started_at or datetime.min,
-            int(a.id or 0),
-        ),
-        reverse=True,
-    )
+    scored_candidates: list[tuple[datetime, int, Attempt, float]] = []
+    for att in candidate_attempts:
+        raw_total = _compute_attempt_score_readonly(att, now_utc)
+        if raw_total is None:
+            continue
+        eff_time = (
+            att.submitted_at
+            or (att.deadline_at if str(att.status or "").upper() == "IN_PROGRESS" else None)
+            or att.started_at
+            or datetime.min
+        )
+        scored_candidates.append((eff_time, int(att.id or 0), att, raw_total))
 
-    for att in sorted_attempts:
+    scored_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+    for _eff_time, _aid, att, raw_total in scored_candidates:
         stu = att.student
         if stu is None or str(getattr(stu, "role", "") or "").upper() != "STUDENT":
             continue
@@ -978,7 +1098,6 @@ def collect_lms_pre_post_scores_readonly(
             if (exam is not None and exam.questions)
             else 0.0
         )
-        raw_total = float(att.total_score or 0.0)
         if raw_max > 0.0 and not (q_sum > raw_max and raw_total > raw_max):
             max_score = raw_max
         elif q_sum > 0.0:

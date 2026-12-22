@@ -366,6 +366,24 @@
       "query_detail": "mở khóa hộp nhớ bên ngoài để thay đổi xuyên suốt từ bên trong chương trình con",
       "relevant_pages": [138, 139],
       "relevant_chunk_ids": [152, 153]
+    },
+    {
+      "query_id": "GS_IN_41",
+      "bai_hoc": "Bài 25",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "category": "colloquial_paraphrase",
+      "query_detail": "cắt nhỏ câu văn theo khoảng trắng rồi ghép dính lại thành một dòng gọn",
+      "relevant_pages": [126, 127],
+      "relevant_chunk_ids": [119, 120, 121, 123]
+    },
+    {
+      "query_id": "GS_IN_42",
+      "bai_hoc": "Bài 30",
+      "loai_cau_hoi": "TRUE_FALSE",
+      "category": "colloquial_paraphrase",
+      "query_detail": "cắm chốt chặn tạm ngưng giữa chừng để soi giá trị thay đổi từng bước",
+      "relevant_pages": [147],
+      "relevant_chunk_ids": [178, 179, 180]
     }
   ],
   "out_of_scope_queries": [
@@ -480,6 +498,34 @@
       "loai_cau_hoi": "MCQ",
       "refusal_type": "out_of_scope_concept_in_valid_lesson",
       "query_detail": "xây dựng REST API microservice bằng framework fastapi flask và django"
+    },
+    {
+      "query_id": "GS_OUT_17",
+      "bai_hoc": "Bài 20",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "phổ tần số fourier nhanh fft thu phát sóng vô tuyến radar vệ tinh"
+    },
+    {
+      "query_id": "GS_OUT_18",
+      "bai_hoc": "Bài 24",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "mật mã lượng tử đường cong elliptic trao đổi chữ ký số giao thức tls"
+    },
+    {
+      "query_id": "GS_OUT_19",
+      "bai_hoc": "Bài 27",
+      "loai_cau_hoi": "MCQ",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "tổng hợp vi mạch bán dẫn fpga ngôn ngữ phần cứng verilog vhdl"
+    },
+    {
+      "query_id": "GS_OUT_20",
+      "bai_hoc": "Bài 31",
+      "loai_cau_hoi": "ESSAY_CODE",
+      "refusal_type": "zero_evidence_alien_domain_in_valid_lesson",
+      "query_detail": "mô phỏng khí động lực học phương trình vi phân đạo hàm riêng navier stokes"
     }
   ]
 }

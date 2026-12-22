@@ -280,6 +280,30 @@ def run_retrieval_evaluation(
         if mode == "zero_vram":
             retriever_mod._HAS_LANGCHAIN_CHROMA = False
             retriever_mod._VECTOR_DB = None
+        elif mode == "ollama_embed":
+            # Fail-closed preflight: cấm tuyệt đối âm thầm rơi về SQLite 0-VRAM rồi gắn nhãn giả 'ollama_embed'
+            if not orig_has_lc or retriever_mod.OllamaEmbeddings is None:
+                raise RuntimeError(
+                    "Chế độ '--mode ollama_embed' yêu cầu gói 'langchain_community' (Chroma + OllamaEmbeddings). "
+                    "Hãy chạy trên môi trường GPU đầy đủ hoặc dùng '--mode zero_vram'."
+                )
+            ollama_host = (
+                os.environ.get("OLLAMA_HOST", "http://localhost:11434").strip()
+                or "http://localhost:11434"
+            )
+            try:
+                probe_emb = retriever_mod.OllamaEmbeddings(
+                    model="nomic-embed-text", base_url=ollama_host
+                )
+                vec = probe_emb.embed_query("python")
+                if not vec:
+                    raise RuntimeError("Vector embedding trả về rỗng.")
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Không kết nối được Ollama 'nomic-embed-text' tại '{ollama_host}' cho '--mode ollama_embed': {exc}. "
+                    "Hãy bật 'ollama serve' + 'ollama pull nomic-embed-text' trước, hoặc chạy '--mode zero_vram'."
+                ) from exc
+            retriever_mod._VECTOR_DB = None
 
         retriever_mod._SGK_CHUNK_CACHE.clear()
         retriever_mod._RETRIEVAL_TELEMETRY.update(
@@ -481,7 +505,7 @@ def run_retrieval_evaluation(
             "evaluation_mode": mode,
             "vram_required_mb": 0 if mode == "zero_vram" else 380,
             "elapsed_ms": elapsed_ms,
-            "checklist_coverage": ["B3.7", "B10.1", "B10.2"],
+            "checklist_coverage": ["B3.6", "B3.7", "B10.1", "B10.2"],
             "gold_set_integrity": integrity,
             "systems": {
                 "unfiltered_corpus_lexical": _aggregate_query_metrics(baseline_rows, ks=ks),
@@ -532,14 +556,14 @@ def render_markdown_report(result: dict[str, Any]) -> str:
     lines = [
         "# Báo cáo Thực nghiệm Định lượng Tầng Truy xuất SGK & Cổng Từ chối `INSUFFICIENT_EVIDENCE`",
         "",
-        f"- **Hạng mục Checklist đáp ứng:** `B3.7`, `B10.1`, `B10.2` (Đề cương chi tiết Mẫu 2 §5.1, §5.2.2, §7.2)",
+        f"- **Hạng mục Checklist đáp ứng:** `B3.6`, `B3.7`, `B10.1`, `B10.2` (Đề cương chi tiết Mẫu 2 §5.1, §5.2.2, §7.2)",
         f"- **Kho ngữ liệu đánh giá:** `data/chroma_db_v2/chroma.sqlite3` (`{gs['corpus_sgk_chunks']}` đoạn văn bản SGK Tin học 10 – Kết nối tri thức, phủ kín `{gs['covered_lessons_count']}/17` bài Chủ đề F, trang 87–156)",
         f"- **Bộ tham chiếu chuẩn (Gold Set – B10.2):** `experiments/retrieval_gold_set.json` gồm **`{gs['total_queries']}` truy vấn** (`{gs['in_scope_count']}` truy vấn hợp lệ trong Chủ đề F với trung bình `{gs['avg_relevant_chunks_per_query']}` đoạn chuẩn/truy vấn + `{gs['out_of_scope_count']}` truy vấn ngoài phạm vi / vượt chương trình lớp 10)",
         f"- **Chế độ vận hành:** `{result['evaluation_mode']}` (`{result['vram_required_mb']} MB VRAM`, thời gian chạy `{result['elapsed_ms']} ms`, truy cập SQLite chỉ-đọc `?mode=ro`)",
         "",
         "## 1. Bảng Kết quả Truy xuất Ngữ cảnh SGK tại `k = 3` và mở rộng `k ∈ {1, 3, 5}` (Checklist B10.1)",
         "",
-        "| Cấu hình Truy xuất (`N = 40` truy vấn Chủ đề F) | Hit@1 | Hit@3 | Precision@3 | Recall@3 | F1@3 | MRR@3 | Hit@5 | Recall@5 |",
+        f"| Cấu hình Truy xuất (`N = {gs['in_scope_count']}` truy vấn Chủ đề F) | Hit@1 | Hit@3 | Precision@3 | Recall@3 | F1@3 | MRR@3 | Hit@5 | Recall@5 |",
         "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         (
             f"| 1. Truy xuất toàn kho không khóa `bai_hoc` (Baseline) | "
@@ -591,14 +615,14 @@ def render_markdown_report(result: dict[str, Any]) -> str:
 
     lines.extend(
         [
-            "## 2. Kiểm định Cổng Kiểm tra Đủ Bằng chứng & Từ chối `INSUFFICIENT_EVIDENCE` (Checklist B3.7)",
+            "## 2. Kiểm định Cổng Kiểm tra Đủ Bằng chứng & Từ chối `INSUFFICIENT_EVIDENCE` (Checklist B3.6, B3.7)",
             "",
-            "| Chỉ số Đánh giá Cổng Từ chối (`N = 56` truy vấn hỗn hợp) | Giá trị | Diễn giải |",
+            f"| Chỉ số Đánh giá Cổng Từ chối (`N = {gate['total_benchmark_queries']}` truy vấn hỗn hợp) | Giá trị | Diễn giải |",
             "| :--- | :---: | :--- |",
-            f"| Số truy vấn ngoài phạm vi bị chặn đúng (`TP`) | `{gate['tp_out_of_scope_refused']} / {gate['out_of_scope_queries']}` | Chặn bài ngoài Bài 16–32 & cú pháp OOP/SQL/NumPy/Async/Dijkstra |",
+            f"| Số truy vấn ngoài phạm vi bị chặn đúng (`TP`) | `{gate['tp_out_of_scope_refused']} / {gate['out_of_scope_queries']}` | Chặn bài ngoài Bài 16–32, cú pháp vượt chương trình & miền tri thức 0 bằng chứng SGK |",
             f"| Số truy vấn hợp lệ Chủ đề F được cấp bằng chứng (`TN`) | `{gate['tn_in_scope_accepted']} / {gate['in_scope_queries']}` | Không làm gãy luồng sinh đề hợp lệ của giáo viên |",
             f"| Số truy vấn hợp lệ bị từ chối nhầm (`FP`) | `{gate['fp_in_scope_falsely_refused']}` | Tỷ lệ từ chối nhầm = `{gate['in_scope_false_refusal_rate']*100:.2f}%` |",
-            f"| Số truy vấn ngoài phạm vi lọt qua cổng (`FN`) | `{gate['fn_out_of_scope_leaked']}` | `0` truy vấn ngoài phạm vi lọt xuống LLM |",
+            f"| Số truy vấn ngoài phạm vi lọt qua cổng (`FN`) | `{gate['fn_out_of_scope_leaked']}` | `{gate['fn_out_of_scope_leaked']}` truy vấn ngoài phạm vi lọt qua tầng từ vựng 0-VRAM |",
             f"| Độ nhạy chặn truy vấn thiếu căn cứ (`Refusal Recall`) | **`{gate['out_of_scope_refusal_recall']*100:.2f}%`** | Tỷ lệ chặn thành công yêu cầu ngoài SGK Chủ đề F |",
             f"| Độ chuẩn xác khi từ chối (`Refusal Precision`) | **`{gate['refusal_precision']*100:.2f}%`** | Mọi lệnh từ chối phát ra đều đúng mục tiêu |",
             f"| Độ chính xác tổng thể của cổng kiểm tra (`Gate Accuracy`) | **`{gate['overall_gate_accuracy']*100:.2f}%`** | `(TP + TN) / Tổng số truy vấn kiểm định` |",
